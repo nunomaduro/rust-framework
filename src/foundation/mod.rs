@@ -14,6 +14,7 @@ mod boot;
 mod commands;
 mod connections;
 mod console;
+mod coverage;
 mod inspiring;
 mod kernel;
 pub(crate) mod logging;

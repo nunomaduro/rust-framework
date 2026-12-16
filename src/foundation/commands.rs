@@ -1,7 +1,10 @@
+use std::io::IsTerminal as _;
 use std::path::Path;
+use std::process::Stdio;
 
 use comfy_table::Cell;
 
+use super::coverage::{Coverage, Reporter};
 use super::{Application, ServiceProvider};
 use crate::ErrorContext as _;
 use crate::config::dotenv;
@@ -24,6 +27,7 @@ impl ServiceProvider for ConsoleServiceProvider {
         commands.add::<RouteList>();
         commands.add::<EventList>();
         commands.add::<KeyGenerate>();
+        commands.add::<Test>();
         commands.add::<List>();
         commands.add::<Help>();
         crate::schedule::commands::register(commands);
@@ -250,6 +254,124 @@ impl KeyGenerate {
 
         Ok(0)
     }
+}
+
+/// Run the application's tests.
+#[derive(clap::Parser)]
+#[command(name = "test")]
+struct Test {
+    /// Measure which lines the tests run, with `cargo llvm-cov`.
+    #[arg(long)]
+    coverage: bool,
+    /// How to report coverage: `console` for people, or `json` for agents and tools.
+    #[arg(
+        long,
+        value_enum,
+        value_name = "REPORTER",
+        default_value = "console",
+        requires = "coverage"
+    )]
+    coverage_report: Reporter,
+    /// Fail when coverage is below this percentage.
+    #[arg(long, value_name = "PERCENT", requires = "coverage")]
+    min: Option<f64>,
+    /// Arguments for `cargo test`, such as part of a test's name or `-- --nocapture`.
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true, value_name = "ARGS")]
+    args: Vec<String>,
+}
+
+#[crate::console::command]
+impl Test {
+    async fn handle(self, app: &Application, console: &mut Console) -> crate::Result<u8> {
+        if console.is_captured() {
+            console.error("The `test` command requires the application's binary. Run `cargo test` instead.");
+            return Ok(1);
+        }
+
+        let base_path = &app.config().app.base_path;
+        if !self.coverage {
+            return cargo(base_path, ["test"], &self.args, Stdio::inherit()).await;
+        }
+
+        let installed = tokio::process::Command::new("cargo")
+            .args(["llvm-cov", "--version"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .await
+            .is_ok_and(|status| status.success());
+        if !installed {
+            console.error("Coverage requires `cargo-llvm-cov`. Install it with `cargo install cargo-llvm-cov`.");
+            return Ok(1);
+        }
+
+        // Test output goes to stderr with the JSON reporter, so stdout holds only the report...
+        let output = match self.coverage_report {
+            Reporter::Console => Stdio::inherit(),
+            Reporter::Json => std::io::stderr().into(),
+        };
+        let lcov = std::env::temp_dir().join(format!("laravel-coverage-{}.info", std::process::id()));
+        let lcov_path = lcov.display().to_string();
+        let status = cargo(
+            base_path,
+            ["llvm-cov", "--lcov", "--output-path", &lcov_path],
+            &self.args,
+            output,
+        )
+        .await?;
+        if status != 0 {
+            return Ok(status);
+        }
+
+        let report = std::fs::read_to_string(&lcov).with_context(|| format!("failed to read `{lcov_path}`"))?;
+        let _ = std::fs::remove_file(&lcov);
+        let root = std::fs::canonicalize(base_path).unwrap_or_else(|_| base_path.clone());
+        let coverage = Coverage::from_lcov(&report, &root);
+
+        match self.coverage_report {
+            Reporter::Console => {
+                let width = if std::io::stdout().is_terminal() {
+                    ::console::Term::stdout().size().1.into()
+                } else {
+                    80
+                };
+                console.new_line();
+                console.line(coverage.render(width, console.stdout_colors()));
+            }
+            Reporter::Json => console.line(serde_json::to_string(&coverage)?),
+        }
+
+        if let Some(min) = self.min
+            && coverage.total() < min
+        {
+            console.error(format!(
+                "Code coverage below expected: {:.1}%. Minimum: {min:.1}%.",
+                coverage.total()
+            ));
+            return Ok(1);
+        }
+
+        Ok(0)
+    }
+}
+
+/// Run `cargo` in `base_path` with the given arguments, and return its exit status.
+async fn cargo<'a>(
+    base_path: &Path,
+    command: impl IntoIterator<Item = &'a str>,
+    args: &[String],
+    stdout: Stdio,
+) -> crate::Result<u8> {
+    let status = tokio::process::Command::new("cargo")
+        .args(command)
+        .args(args)
+        .current_dir(base_path)
+        .stdout(stdout)
+        .status()
+        .await
+        .context("failed to run `cargo`")?;
+
+    Ok(status.code().and_then(|code| u8::try_from(code).ok()).unwrap_or(1))
 }
 
 /// List the available commands.
