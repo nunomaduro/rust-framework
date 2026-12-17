@@ -34,6 +34,7 @@
 //! To learn how to configure tests, refresh the database between them, and use fakes, check
 //! out the [testing guide](https://github.com/laravel/rust-framework/blob/0.x/docs/testing.md).
 
+mod browser;
 mod console;
 #[cfg(feature = "database")]
 mod database;
@@ -44,6 +45,7 @@ mod request;
 mod response;
 mod workflow;
 
+pub use self::browser::{OneOrMany, Page, PendingPage};
 pub use self::console::{MakesConsoleRequests, TestCommand, TestCommandResult};
 #[cfg(feature = "database")]
 pub use self::database::{DatabaseAssertion, InteractsWithDatabase};
