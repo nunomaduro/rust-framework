@@ -45,7 +45,7 @@ impl Browser {
     async fn start(application: &Application) -> Self {
         // A missing driver should fail at once, not after waiting for a slot...
         super::driver::check_version().await;
-        let slot = lease().await;
+        let (slot, number) = lease().await;
 
         let listener = tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
             .await
@@ -60,7 +60,7 @@ impl Browser {
             let _ = stopped.await;
         }));
 
-        let driver = Driver::new();
+        let driver = Driver::new(number);
         if let Err(failure) = driver.launch().await {
             driver.close();
             panic!("the browser couldn't start: {failure}");
@@ -113,7 +113,7 @@ impl Browser {
 
 impl Drop for Browser {
     fn drop(&mut self) {
-        self.driver.close();
+        self.driver.release();
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
@@ -195,7 +195,7 @@ fn router(application: &Application, served: Arc<Served>) -> axum::Router {
 }
 
 /// Wait for a browser slot, so every test process together runs at most `BROWSER_MAX_SESSIONS` browsers.
-async fn lease() -> File {
+async fn lease() -> (File, usize) {
     let max = std::env::var("BROWSER_MAX_SESSIONS")
         .ok()
         .and_then(|max| max.trim().parse::<usize>().ok())
@@ -219,7 +219,7 @@ async fn lease() -> File {
                 .open(&path)
                 .unwrap_or_else(|error| panic!("the browser slot `{}` couldn't be opened: {error}", path.display()));
             match file.try_lock() {
-                Ok(()) => return file,
+                Ok(()) => return (file, number),
                 Err(TryLockError::WouldBlock) => {}
                 Err(TryLockError::Error(error)) => {
                     panic!("the browser slot `{}` couldn't be locked: {error}", path.display())
