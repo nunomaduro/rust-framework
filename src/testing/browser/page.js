@@ -1,10 +1,6 @@
-// Runs in the page for each browser test step. The test calls it with an operation's name and
-// arguments, and it returns `{ ok: value }` or `{ fail: message }`. It finds elements by the rules
-// of Pest's `GuessLocator`, and checks assertions without waiting: the test retries them.
+// Runs one operation of a browser test step, and returns `{ ok: value }` or `{ fail: message }`.
 async (name, args) => {
-  // Track whether an action started a navigation to another document. The Navigation API fires
-  // `navigate` for each navigation, and `navigatesuccess` or `navigateerror` only for ones that
-  // stay in the document, so the flag stays set until the next document replaces this one.
+  // A navigation to another document never settles, so the flag stays set until the page is replaced.
   const state = (window.__laravelBrowser ??= (() => {
     const state = { navigating: false, marks: 0 };
     if (window.navigation) {
@@ -43,9 +39,7 @@ async (name, args) => {
     return text;
   };
 
-  // The elements in `roots` whose text matches, leaving out an element when one of its children
-  // matches too, as Playwright's `getByText` does. Exact text is case-sensitive; other text is a
-  // case-insensitive substring. Both compare text with its whitespace collapsed.
+  // The innermost elements whose text matches: exactly, or as a case-insensitive substring.
   const byText = (roots, needle, exact) => {
     const wanted = normalize(needle);
     const matches = exact
@@ -63,7 +57,6 @@ async (name, args) => {
     return [...found];
   };
 
-  // Pest's `Selector::isExplicit`: whether the string is a CSS selector rather than a name or text.
   const isCss = (selector) => {
     if (['#', '.', '[', 'internal:'].some((prefix) => selector.startsWith(prefix))) return true;
     if (selector.endsWith('[]')) return false;
@@ -79,8 +72,7 @@ async (name, args) => {
     }
   };
 
-  // Pest's `GuessLocator::for`: CSS, then `@name` for `data-testid` and `data-test`, then `id`,
-  // then `name`, then the element whose visible text is exactly the selector.
+  // CSS, then `@name` for `data-testid` and `data-test`, then `id`, then `name`, then exact text.
   const find = (selector, value = null) => {
     const withValue = value === null ? '' : `[value=${quote(value)}]`;
     if (isCss(selector)) return all(selector + withValue);
@@ -97,7 +89,6 @@ async (name, args) => {
 
   const describe = (selector, value = null) =>
     value === null ? `\`${selector}\`` : `\`${selector}\` with the value \`${value}\``;
-  // Pest reads a bare word, such as `h1`, as an id, name, or text. Say how to use it as CSS.
   const noMatch = (selector, value = null) => {
     let message = `no element matches ${describe(selector, value)}`;
     if (!isCss(selector) && !selector.startsWith('@')) {
@@ -139,7 +130,7 @@ async (name, args) => {
     ],
   };
 
-  // A URL part matches a pattern in which `*` matches anything, as in Pest's URL assertions.
+  // In a URL pattern, `*` matches anything.
   const wildcard = (pattern, actual) =>
     new RegExp(`^${pattern.split('*').map((part) => part.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')).join('.*')}$`, 'u').test(actual);
   const url = () => new URL(location.href);
@@ -147,10 +138,8 @@ async (name, args) => {
   const check = (passes, message) => (passes ? null : fail(message));
 
   const operations = {
-    // Wait a moment for an action's navigation to start, then report whether one is under way.
     navigating: () =>
       new Promise((resolve) => setTimeout(() => setTimeout(() => resolve(state.navigating || document.readyState === 'loading'), 0), 0)),
-    // Mark the first element that the action can use, so the action can find it with CSS.
     locate: (selector, value, need, press, keep) => {
       let found = find(selector, value);
       if (press) {
@@ -170,7 +159,6 @@ async (name, args) => {
     attribute: (selector, attribute) => first(selector).getAttribute(attribute),
     url: () => location.href,
     content: () => (document.doctype ? new XMLSerializer().serializeToString(document.doctype) : '') + document.documentElement.outerHTML,
-    // Put the caret after the field's value, so typing adds to it.
     caretToEnd: (selector) => {
       const element = first(selector);
       element.focus();
@@ -179,12 +167,11 @@ async (name, args) => {
       } catch {}
       return null;
     },
-    // The center of the element, after scrolling it into view, for a click with another button.
     center: (selector) => {
       const element = first(selector);
       element.scrollIntoView({ block: 'center', inline: 'center' });
       const box = element.getBoundingClientRect();
-      return [box.x + box.width / 2, box.y + box.height / 2];
+      return [Math.floor(box.x + box.width / 2), Math.floor(box.y + box.height / 2)];
     },
     setValue: (selector, value) => {
       const element = first(selector);

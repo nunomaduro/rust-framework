@@ -1,5 +1,3 @@
-//! Ports of Pest's browser tests for the URL assertions and the methods that move between pages.
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -42,8 +40,6 @@ async fn origin(page: &laravel::testing::Page) -> String {
         .map_or(url.len(), |slash| after_scheme + slash);
     url[..end].to_owned()
 }
-
-// URL
 
 #[test]
 fn may_assert_the_current_url_in_full_by_path_and_with_wildcards() {
@@ -109,8 +105,6 @@ fn url_returns_the_current_url_after_a_click() {
         },
     );
 }
-
-// Scheme, host, and port
 
 #[test]
 fn may_assert_the_scheme_host_and_port() {
@@ -181,8 +175,6 @@ fn may_fail_when_asserting_the_port_is_not_but_it_is() {
     });
 }
 
-// Path
-
 #[test]
 fn may_assert_the_path() {
     browse(pages(), async |app: Application| {
@@ -246,8 +238,6 @@ fn may_fail_when_asserting_the_path_contains_but_it_does_not() {
     });
 }
 
-// Route
-
 #[test]
 fn may_assert_the_path_matches_a_route_with_or_without_parameters() {
     browse(pages(), async |app: Application| {
@@ -280,8 +270,6 @@ fn may_fail_when_asserting_a_route_with_the_wrong_parameters() {
             .await;
     });
 }
-
-// Query string
 
 #[test]
 fn may_assert_the_query_string() {
@@ -329,8 +317,6 @@ fn may_fail_when_asserting_a_query_string_parameter_is_missing_but_it_is_not() {
     });
 }
 
-// Fragment
-
 #[test]
 fn may_assert_the_fragment() {
     browse(pages(), async |app: Application| {
@@ -376,8 +362,6 @@ fn may_fail_when_asserting_the_fragment_is_not_but_it_is() {
             .await;
     });
 }
-
-// Navigate, back, forward, and refresh
 
 #[test]
 fn may_navigate_back_and_forward() {

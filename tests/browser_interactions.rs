@@ -1,6 +1,3 @@
-//! Ports of Pest's browser tests for the methods that use the page: typing, clicking, choosing,
-//! and the getters that read the result.
-
 use std::time::{Duration, Instant};
 
 use laravel::Application;
@@ -8,8 +5,6 @@ use laravel::axum::response::Html;
 use serde_json::json;
 
 use crate::browser_support::{browse, html, remove, routes, temporary_file};
-
-// Append
 
 #[test]
 fn may_append_text_to_an_input_field() {
@@ -43,8 +38,6 @@ fn may_append_text_to_a_textarea() {
         },
     );
 }
-
-// Clear
 
 #[test]
 fn may_clear_an_input_field() {
@@ -83,8 +76,6 @@ fn may_clear_a_field_and_then_type_new_text() {
         },
     );
 }
-
-// Fill and type
 
 #[test]
 fn may_fill_text_in_an_input_field_and_a_textarea() {
@@ -200,8 +191,6 @@ fn type_slowly_types_non_ascii_characters_and_a_newline_into_a_textarea() {
     );
 }
 
-// The selector rules of Pest's `GuessLocator`
-
 #[test]
 fn a_selector_finds_an_id_before_a_name_and_a_name_before_text() {
     browse(
@@ -238,8 +227,6 @@ fn an_at_selector_finds_data_test_and_data_testid() {
     );
 }
 
-// Elements that appear late
-
 #[test]
 fn steps_wait_for_an_element_that_a_script_adds_late() {
     browse(
@@ -269,8 +256,6 @@ fn steps_wait_for_an_element_that_a_script_adds_late() {
         },
     );
 }
-
-// Click
 
 #[test]
 fn may_click_a_link() {
@@ -401,8 +386,6 @@ fn a_click_on_a_disabled_button_waits_and_fails() {
     );
 }
 
-// Right click
-
 #[test]
 fn can_right_click_an_element_by_id_and_by_text() {
     browse(
@@ -504,8 +487,6 @@ fn can_assert_a_context_menu_opens_on_right_click() {
     );
 }
 
-// Press
-
 #[test]
 fn may_press_a_button_by_text_name_and_data_test() {
     browse(
@@ -565,8 +546,6 @@ fn press_prefers_a_button_to_other_elements_with_the_same_text() {
     );
 }
 
-// Submit
-
 #[test]
 fn may_submit_a_form() {
     browse(
@@ -610,8 +589,6 @@ fn submits_only_once_when_the_page_takes_longer_than_an_attempt_to_handle_the_su
         },
     );
 }
-
-// Check, uncheck, and radio
 
 #[test]
 fn may_check_a_checkbox_whether_or_not_it_is_checked() {
@@ -735,8 +712,6 @@ fn may_select_a_radio_button_by_name_and_by_id() {
     );
 }
 
-// Select
-
 #[test]
 fn may_select_an_option_by_value_or_label() {
     browse(
@@ -798,8 +773,6 @@ fn may_not_select_an_option_that_does_not_exist() {
     );
 }
 
-// Keys
-
 #[test]
 fn may_send_keys_to_an_element() {
     browse(
@@ -837,14 +810,11 @@ fn keys_wait_for_the_navigation_they_start() {
         }),
         async |app: Application| {
             let page = app.visit("/").await.fill("q", "rust").keys("q", "Enter").await;
-            // The navigation finished before the step returned, so a read that doesn't retry sees it.
             let url = page.script("location.pathname + location.search").await;
             assert_eq!(url, json!("/search?q=rust"));
         },
     );
 }
-
-// Hover and drag
 
 #[test]
 fn may_hover_an_element() {
@@ -903,8 +873,6 @@ fn may_drag_an_element_to_another_element_using_element_names() {
         assert_eq!(page.text("#result").await, "Element was dragged and dropped");
     });
 }
-
-// Attach
 
 #[test]
 fn may_attach_a_file_by_name_and_by_id() {
@@ -965,8 +933,6 @@ fn attaching_a_missing_file_fails_at_once() {
     );
 }
 
-// Getters
-
 #[test]
 fn may_get_the_text_of_an_element_with_nested_elements() {
     browse(
@@ -1022,8 +988,6 @@ fn runs_a_script_only_once_when_it_takes_longer_than_a_second() {
     });
 }
 
-// Unawaited steps
-
 #[test]
 #[should_panic(expected = "the browser step `assert_see(\"Hello\")` never ran: await the page")]
 fn steps_that_are_never_awaited_panic_when_the_page_drops() {
@@ -1040,8 +1004,6 @@ fn a_page_whose_steps_all_ran_drops_quietly() {
         drop(page);
     });
 }
-
-// Resize
 
 #[test]
 fn may_set_the_viewport_size() {

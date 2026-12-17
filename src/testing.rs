@@ -81,8 +81,7 @@ pub fn __run<F: Future>(future: F) -> F::Output {
         .block_on(future)
 }
 
-/// Run the test that [`crate::test`] generates, as [`__run`] does. A browser page whose steps
-/// never ran fails the test after it ends, after printing any error the test returned.
+/// Run the test that [`crate::test`] generates, and fail it when a browser page's steps never ran.
 #[doc(hidden)]
 pub fn __run_test<F>(future: F) -> F::Output
 where
@@ -91,13 +90,12 @@ where
 {
     let unawaited = browser::Unawaited::collect();
     let output = __run(future);
-    let steps = unawaited.take();
-    drop(unawaited);
 
-    if let Some(first) = steps.first() {
+    if let Some(step) = unawaited.finish().first() {
         let _ = std::process::Termination::report(output);
-        panic!("{first}");
+        panic!("{step}");
     }
+
     output
 }
 

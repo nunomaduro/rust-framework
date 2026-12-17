@@ -1,5 +1,4 @@
-//! The browser driver: the `agent-browser` command-line tool, run as a child process for each
-//! command. Only this module knows about the tool, so another driver changes only this file.
+//! The browser driver, which runs the `agent-browser` command-line tool for each command.
 
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -13,18 +12,12 @@ use tokio::time::Instant;
 
 const BINARY: &str = "agent-browser";
 const INSTALL: &str = "npm i -g agent-browser && agent-browser install";
-/// The oldest version whose commands and output the framework was checked against.
 const OLDEST: (u64, u64) = (0, 38);
-/// How long a command may take beyond the step's own deadline before the test gives up on it, so
-/// a command that hangs can't hang the test.
 const GRACE: Duration = Duration::from_secs(10);
-/// Starting Chrome for the first time on a machine can take several seconds.
 const LAUNCH: Duration = Duration::from_secs(60);
-
-/// The page's script, which the driver runs for each step that reads or checks the page.
 const PAGE: &str = include_str!("page.js");
 
-/// A browser that one test uses: its own `agent-browser` daemon and Chrome.
+/// One test's browser: an `agent-browser` daemon and its Chrome.
 #[derive(Debug)]
 pub(super) struct Session {
     name: String,
@@ -32,11 +25,9 @@ pub(super) struct Session {
     debug: bool,
 }
 
-/// Why a command failed, in words for the test's failure report.
 pub(super) type Failure = String;
 
 impl Session {
-    /// A new session, which starts its browser on its first command.
     pub(super) fn new(headed: bool, debug: bool) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
 
@@ -51,7 +42,6 @@ impl Session {
         }
     }
 
-    /// Start the browser on a blank page.
     pub(super) async fn launch(&self) -> Result<(), Failure> {
         check_version().await;
         self.run(&["open"], Instant::now() + LAUNCH).await.map(drop)
@@ -63,7 +53,7 @@ impl Session {
         command
             .args(["--session", &self.name, "--json"])
             .args(args)
-            // A daemon that outlives its test, such as after the test process is killed, stops by itself...
+            // A daemon left behind by a killed test process stops by itself...
             .env("AGENT_BROWSER_IDLE_TIMEOUT_MS", if self.debug { "0" } else { "120000" })
             .env("AGENT_BROWSER_HEADED", if self.headed { "true" } else { "false" })
             .stdin(Stdio::null())
@@ -95,7 +85,7 @@ impl Session {
         }
     }
 
-    /// Run one of the page script's operations and return its result, or the reason it failed.
+    /// Run one of `page.js`'s operations.
     pub(super) async fn page(&self, operation: &str, args: Value, deadline: Instant) -> Result<Value, Failure> {
         let script = format!("({PAGE})({}, {args})", Value::from(operation));
         self.eval(&script, deadline)
@@ -106,7 +96,7 @@ impl Session {
             })
     }
 
-    /// Evaluate a JavaScript expression in the page, awaiting a promise, and return its value.
+    /// Evaluate JavaScript in the page, awaiting a promise.
     pub(super) async fn eval(&self, script: &str, deadline: Instant) -> Result<Value, Failure> {
         let encoded = base64::engine::general_purpose::STANDARD.encode(script);
         let data = self.run(&["eval", "-b", &encoded], deadline).await?;
@@ -114,7 +104,7 @@ impl Session {
         Ok(data["result"].clone())
     }
 
-    /// Close the browser. Called when the test's application drops, outside its runtime.
+    /// Close the browser. It's blocking, since the test's runtime may already be gone.
     pub(super) fn close(&self) {
         let _ = std::process::Command::new(BINARY)
             .args(["--session", &self.name, "close"])
@@ -131,7 +121,7 @@ fn not_installed() -> ! {
     )
 }
 
-/// Check once per process that `agent-browser` is installed and new enough.
+/// Check once that `agent-browser` is installed and new enough.
 pub(super) async fn check_version() {
     static CHECKED: OnceCell<()> = OnceCell::const_new();
 

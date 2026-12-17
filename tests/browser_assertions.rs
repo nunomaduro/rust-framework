@@ -1,12 +1,7 @@
-//! Ports of Pest's browser tests for the assertions on what a page shows: its text, elements,
-//! attributes, forms, scripts, and console.
-
 use laravel::Application;
 use laravel::axum::response::Html;
 
 use crate::browser_support::{browse, failure, html, routes};
-
-// Title
 
 const TITLED: &str = "<html><head><title>Test Title Page</title></head><body>Hello World</body></html>";
 
@@ -36,8 +31,6 @@ fn may_fail_when_asserting_the_page_title_contains_wrong_text() {
         app.visit("/").await.assert_title_contains("Wrong").await;
     });
 }
-
-// See and don't see
 
 #[test]
 fn may_see_text_on_a_page_regardless_of_case_and_whitespace() {
@@ -179,8 +172,6 @@ fn may_fail_when_asserting_nothing_is_in_a_selector_with_text() {
     );
 }
 
-// A bare tag name isn't CSS
-
 #[test]
 #[should_panic(
     expected = "no element matches `h1`. A selector without CSS punctuation matches an id, a name, or text, not a tag: write `:is(h1)` to use it as CSS"
@@ -207,8 +198,6 @@ fn a_bare_word_that_is_no_tag_gets_no_hint() {
         assert!(!message.contains(":is("), "{message}");
     });
 }
-
-// Count
 
 #[test]
 fn may_assert_element_count() {
@@ -242,13 +231,10 @@ fn assert_count_waits_for_elements_that_appear_later() {
             r#"<ul></ul><script>setTimeout(() => document.querySelector("ul").innerHTML = "<li>1</li><li>2</li>", 800);</script>"#,
         ),
         async |app: Application| {
-            // `li` alone isn't CSS by Pest's rules, so it would look for the text "li".
             app.visit("/").await.assert_count("ul > li", 2).await;
         },
     );
 }
-
-// Source
 
 #[test]
 fn may_assert_source_code_is_present_or_missing() {
@@ -330,8 +316,6 @@ fn may_fail_when_asserting_source_code_is_missing_within_a_selector_but_it_is_no
     );
 }
 
-// Links
-
 #[test]
 fn may_assert_a_link_is_present_or_not() {
     browse(html(r#"<a href="/about">About Us</a>"#), async |app: Application| {
@@ -358,8 +342,6 @@ fn may_fail_when_asserting_a_link_is_not_present_but_it_is() {
         app.visit("/").await.assert_dont_see_link("About Us").await;
     });
 }
-
-// Attributes
 
 #[test]
 fn may_assert_element_attributes() {
@@ -459,8 +441,6 @@ fn may_fail_when_asserting_an_attribute_does_not_contain_a_value_but_it_does() {
     );
 }
 
-// Visibility
-
 const VISIBILITY: &str =
     r#"<div id="visible">Visible Element</div><div id="hidden" style="display: none;">Hidden Element</div>"#;
 
@@ -510,8 +490,6 @@ fn may_fail_when_asserting_an_element_is_missing_but_it_is_visible() {
         app.visit("/").await.assert_missing("#visible").await;
     });
 }
-
-// Checkboxes and radio buttons
 
 #[test]
 fn may_assert_checkboxes_are_checked_or_not() {
@@ -610,8 +588,6 @@ fn may_fail_when_asserting_no_radio_is_selected_but_one_is() {
     });
 }
 
-// Select boxes and values
-
 const COUNTRY: &str = r#"<select name="country" id="country">
         <option value="us">United States</option>
         <option value="ca" selected>Canada</option>
@@ -680,8 +656,6 @@ fn may_fail_when_asserting_a_field_does_not_have_a_value_but_it_does() {
         app.visit("/").await.assert_value_is_not("#name", "John Doe").await;
     });
 }
-
-// Enabled and disabled
 
 #[test]
 fn may_assert_fields_and_buttons_are_enabled_or_disabled() {
@@ -758,8 +732,6 @@ fn assert_button_enabled_waits_for_a_button_that_a_script_enables() {
     );
 }
 
-// Focus
-
 const FOCUS: &str = r#"<input type="text" name="firstname" id="firstname" data-test="firstname" autofocus>
     <input type="text" name="lastname" id="lastname" data-test="lastname">
     <button type="button" autofocus>Save changes</button><button type="button">Cancel</button>"#;
@@ -812,8 +784,6 @@ fn may_fail_when_asserting_an_element_is_not_focused_but_it_is() {
         },
     );
 }
-
-// Scripts
 
 #[test]
 fn may_assert_javascript_expressions_evaluate_to_values() {
@@ -878,8 +848,6 @@ fn may_fail_when_a_javascript_expression_does_not_evaluate_to_the_expected_value
     );
 }
 
-// Console and JavaScript errors
-
 #[test]
 fn asserts_that_a_clean_page_has_no_console_logs_or_javascript_errors() {
     browse(html("<div>Clean</div>"), async |app: Application| {
@@ -906,7 +874,6 @@ fn assert_no_console_logs_fails_on_a_page_that_logs() {
                 "{message}"
             );
             assert!(message.contains("Hello, World!"), "{message}");
-            // Messages only accumulate, so the assertion fails without retrying for 5 seconds.
             assert!(elapsed.as_secs_f64() < 4.0, "the assertion took {elapsed:?}");
         },
     );

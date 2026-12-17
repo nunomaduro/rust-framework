@@ -5,7 +5,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use ::url::Url;
+use ::url::{Position, Url};
 use axum::body::Body;
 use http::header;
 use serde_json::{Map, Value};
@@ -18,12 +18,10 @@ use crate::errors::{Handled, RecordReports};
 use crate::foundation::Application;
 use crate::session::SessionSeed;
 
-/// The browser a test visits pages with, and the server that serves the test's application to it.
-/// The application keeps it as a service, so each test has one, and its pages share cookies.
+/// A test's browser, and the server that serves the test's application to it.
 #[derive(Debug)]
 pub(super) struct Browser {
     pub(super) session: Session,
-    /// The server's origin, such as `http://127.0.0.1:53124`.
     pub(super) origin: Url,
     pub(super) served: Arc<Served>,
     stop: Option<oneshot::Sender<()>>,
@@ -33,16 +31,13 @@ pub(super) struct Browser {
 /// What the test adds to each request the browser sends.
 #[derive(Debug, Default)]
 pub(super) struct Served {
-    /// The session values that log the test's user in, until a response starts a session.
+    /// The session that logs the test's user in, until a response starts a session.
     pub(super) login: Mutex<Option<Map<String, Value>>>,
-    /// Cookies the test gave in plain text, which the application reads unencrypted.
     pub(super) cookies: Mutex<Vec<(String, String)>>,
-    /// Errors the application reported while serving the browser.
     pub(super) reports: RecordReports,
 }
 
 impl Browser {
-    /// The application's browser, started on the first visit.
     pub(super) async fn of(application: &Application) -> Arc<Self> {
         if let Some(browser) = application.services().built::<Self>() {
             return browser;
@@ -54,8 +49,7 @@ impl Browser {
     }
 
     async fn start(application: &Application) -> Self {
-        let debug = flag("BROWSER_DEBUG");
-        // Check for the driver before waiting for a slot, so a missing driver fails at once...
+        // A missing driver should fail at once, not after waiting for a slot...
         super::driver::check_version().await;
         let slot = lease().await;
 
@@ -72,6 +66,7 @@ impl Browser {
             let _ = stopped.await;
         }));
 
+        let debug = flag("BROWSER_DEBUG");
         let session = Session::new(debug || flag("BROWSER_HEADED"), debug);
         if let Err(failure) = session.launch().await {
             session.close();
@@ -87,26 +82,19 @@ impl Browser {
         }
     }
 
-    /// The URL to open for `url`. A path, and a URL on `APP_URL`'s origin, go to the test's
-    /// server. Other URLs stay as they are.
+    /// The URL to open for `url`. A path, and a URL on `APP_URL`'s origin, go to the test's server.
     pub(super) fn resolve(&self, application: &Application, url: &str) -> String {
-        if let Ok(absolute) = Url::parse(url) {
-            let app_url = Url::parse(&application.config().app.url).ok();
-            if app_url.is_none_or(|app_url| app_url.origin() != absolute.origin()) {
-                return url.to_owned();
+        let path = match Url::parse(url) {
+            Ok(absolute)
+                if Url::parse(&application.config().app.url).is_ok_and(|app| app.origin() == absolute.origin()) =>
+            {
+                absolute[Position::BeforePath..].to_owned()
             }
-            let mut moved = self.origin.clone();
-            moved.set_path(absolute.path());
-            moved.set_query(absolute.query());
-            moved.set_fragment(absolute.fragment());
-            return moved.into();
-        }
+            Ok(_) => return url.to_owned(),
+            Err(_) => url.to_owned(),
+        };
 
-        let path = format!("/{}", url.trim_start_matches('/'));
-        self.origin.join(&path).map_or_else(
-            |_| format!("{}{}", self.origin.as_str().trim_end_matches('/'), path),
-            String::from,
-        )
+        self.origin.join(&path).map_or(path, String::from)
     }
 }
 
@@ -116,15 +104,14 @@ impl Drop for Browser {
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
-        // Explicit `LOCK_UN` releases the lock even while another thread's spawned process holds...
-        // a copy of the descriptor, as in the database slots...
+        // Unlock explicitly, since a spawned process may still hold a copy of the descriptor...
         if let Some(slot) = self.slot.take() {
             let _ = slot.unlock();
         }
     }
 }
 
-/// The application's router, behind a service that adds the test's extensions to each request.
+/// The application's router, adding the test's login, cookies, and error reports to each request.
 fn router(application: &Application, served: Arc<Served>) -> axum::Router {
     let inner = application.router().clone();
     let session_cookie = format!("{}=", application.config().session.cookie);
@@ -147,7 +134,7 @@ fn router(application: &Application, served: Arc<Served>) -> axum::Router {
             }
 
             let response = inner.oneshot(request).await;
-            // An error that failed the request is on the response, not among the reports...
+            // An error that failed the request is on the response instead of among the reports...
             if let Ok(response) = &response
                 && let Some(handled) = response
                     .extensions()
@@ -156,7 +143,7 @@ fn router(application: &Application, served: Arc<Served>) -> axum::Router {
             {
                 lock(&served.reports.0).push(Arc::clone(&handled.error));
             }
-            // Once a response starts a session, the session keeps the user, and logging out ends it...
+            // From the first session on, the session keeps the user, so logging out works...
             let started = response.as_ref().is_ok_and(|response| {
                 response
                     .headers()
@@ -177,13 +164,11 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Whether an environment variable such as `BROWSER_HEADED` is `true` or `1`.
 pub(super) fn flag(name: &str) -> bool {
     std::env::var(name).is_ok_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "true" | "1"))
 }
 
-/// Wait for one of the browser slots, so tests in every thread and process together run at most
-/// `BROWSER_MAX_SESSIONS` browsers at once. Each browser takes about 400 MB.
+/// Wait for a browser slot, so every test process together runs at most `BROWSER_MAX_SESSIONS` browsers.
 async fn lease() -> File {
     let max = std::env::var("BROWSER_MAX_SESSIONS")
         .ok()

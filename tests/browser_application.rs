@@ -1,6 +1,3 @@
-//! How the browser reaches the test's application: its database rows, fakes, swapped services,
-//! signed-in user, redirects, uploads, and the report of a failed step.
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
@@ -19,8 +16,6 @@ use laravel::validation::{Valid, Validate};
 use serde::Deserialize;
 
 use crate::browser_support::{browse, configure, failure, html, remove, routes, temporary_file};
-
-// A row the test creates
 
 db::migrations!(fn users_table = "tests/fixtures/migrations/users");
 
@@ -80,8 +75,6 @@ fn the_browser_sees_a_row_the_test_created_in_its_transaction() {
             .await;
     });
 }
-
-// Fakes and swapped services
 
 struct OrderPlaced {
     id: u64,
@@ -151,14 +144,11 @@ fn a_click_on_a_slow_form_posts_once_to_a_swapped_service() {
     browse(app, async |app: Application| {
         let saves = app.swap(Saves::default());
         let page = app.visit("/").await.click("Save").await;
-        // The click waited for the slow POST's navigation, so the page is already there.
         assert_eq!(page.script("location.pathname").await, serde_json::json!("/saved"));
         page.assert_see("Saved 1 times").await;
         assert_eq!(saves.0.load(Ordering::SeqCst), 1);
     });
 }
-
-// Acting as a user
 
 #[derive(Clone, Debug, Authenticatable)]
 struct User {
@@ -243,7 +233,6 @@ fn acting_as_reaches_a_protected_route_and_logging_out_signs_the_user_out() {
             .await
             .assert_path_is("/dashboard")
             .assert_see("Hello, taylor@laravel.com")
-            // The session keeps the user on the next request.
             .refresh()
             .assert_see("Hello, taylor@laravel.com")
             .press("Log out")
@@ -277,8 +266,6 @@ fn a_guest_is_sent_to_the_login_page() {
     });
 }
 
-// Cookies
-
 #[test]
 fn the_application_reads_a_cookie_the_test_set() {
     let app = routes(|route| {
@@ -294,8 +281,6 @@ fn the_application_reads_a_cookie_the_test_set() {
             .await;
     });
 }
-
-// Redirects after a form
 
 async fn show_post(Params(id): Params<u64>) -> Html<String> {
     Html(format!("<h1>Post {id}</h1>"))
@@ -332,8 +317,6 @@ fn a_redirect_after_a_form_post_lands_on_the_named_route() {
             .await;
     });
 }
-
-// Uploads
 
 #[derive(Deserialize, Validate)]
 #[validate(anyone)]
@@ -381,8 +364,6 @@ fn an_attached_file_reaches_the_handler() {
             .await;
     });
 }
-
-// The report of a failed step
 
 #[test]
 fn a_failed_step_reports_the_step_the_page_and_its_accessibility_tree_after_five_seconds() {
@@ -452,7 +433,7 @@ fn a_failed_step_reports_errors_the_application_reported() {
     });
     browse(app, async |app: Application| {
         let page = app.visit("/").await.click("Broken").await;
-        // The debug error page shows this file's source, so the missing text is built at runtime.
+        // The debug page shows this file's source, so the missing text is built at runtime...
         let (message, _) = failure(async move { drop(page.assert_see(&["Account", "settled"].join(" ")).await) }).await;
         assert!(message.contains("Errors the application reported:"), "{message}");
         assert!(message.contains("the ledger is unbalanced"), "{message}");
