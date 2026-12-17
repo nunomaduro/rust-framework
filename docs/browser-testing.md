@@ -130,7 +130,7 @@ Assertions retry for up to 5 seconds, and so does each step's search for its ele
 | `submit()` | Clicks the page's first submit button. |
 | `fill(field, value)` | Replaces the field's value. |
 | `type_text(field, value)` | Replaces the field's value. Pest calls it `type`, which Rust reserves. |
-| `type_slowly(field, value)` | Types one key at a time, 100 milliseconds apart, after the field's value. |
+| `type_slowly(field, value)` | Types one key at a time, 100 milliseconds apart, after the field's value. A line break presses Enter and a tab presses Tab, which moves the focus, as it would for a person. |
 | `append(field, value)` | Adds to the end of the field's value. |
 | `clear(field)` | Empties the field. |
 | `select(field, option)` | Selects options by value or label: `"admin"`, or `["admin", "editor"]`. |
@@ -233,7 +233,7 @@ BROWSER_DEBUG=true cargo test users_can_sign_in -- --nocapture
 
 `BROWSER_HEADED=true` shows the browser window, so it needs a display. `BROWSER_DEBUG=true` also shows it, and keeps it open on a failure until you press Enter.
 
-A page whose steps never ran, because the test didn't await it, fails the test when it's dropped, so a forgotten `.await` can't pass silently.
+A page whose steps never ran, because the test didn't await it, fails the test, so a forgotten `.await` can't pass silently. When the test also returned an error, the error is printed first.
 
 <a name="running-browser-tests"></a>
 ## Running browser tests
