@@ -81,7 +81,7 @@ pub(crate) fn expand(args: Args, function: ItemFn) -> syn::Result<TokenStream> {
         #[::core::prelude::v1::test]
         #vis fn #name() #output {
             #sig #block
-            ::laravel::testing::__run_test(async { #run })
+            ::laravel::testing::__run(async { #run })
         }
     })
 }

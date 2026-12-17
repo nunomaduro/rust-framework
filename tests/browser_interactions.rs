@@ -4,7 +4,8 @@ use laravel::Application;
 use laravel::axum::response::Html;
 use serde_json::json;
 
-use crate::browser_support::{browse, html, remove, routes, temporary_file};
+use crate::browser_support::{browse, html, routes};
+use crate::support::TempDir;
 
 #[test]
 fn may_append_text_to_an_input_field() {
@@ -879,19 +880,19 @@ fn may_attach_a_file_by_name_and_by_id() {
     browse(
         html(r#"<form><input type="file" id="avatar" name="avatar"><input type="file" id="cv" name="cv"></form>"#),
         async |app: Application| {
-            let avatar = temporary_file("avatar.txt", b"test content");
-            let cv = temporary_file("cv.txt", b"other content");
+            let files = TempDir::with_files(
+                "browser-attach",
+                &[("avatar.txt", "test content"), ("cv.txt", "other content")],
+            );
             let page = app
                 .visit("/")
                 .await
-                .attach("avatar", avatar.clone())
-                .attach("#cv", cv.clone())
+                .attach("avatar", files.join("avatar.txt"))
+                .attach("#cv", files.join("cv.txt"))
                 .await;
             let names = page
                 .script("() => [document.querySelector('[name=avatar]').files[0].name, document.querySelector('#cv').files[0].size]")
                 .await;
-            remove(&avatar);
-            remove(&cv);
             assert_eq!(names, json!(["avatar.txt", 13]));
         },
     );
