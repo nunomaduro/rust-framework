@@ -1,5 +1,3 @@
-//! What the browser tests share: applications that serve inline HTML, as Pest's tests do.
-
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -9,8 +7,7 @@ use laravel::axum::response::Html;
 use laravel::foundation::ApplicationBuilder;
 use laravel::routing::Router;
 
-/// A testing application, with an encryption key and `APP_ENV=testing`, whose base path is the
-/// crate's root.
+/// A testing application whose base path is the crate's root.
 pub fn configure() -> ApplicationBuilder {
     Application::configure().for_testing(env!("CARGO_MANIFEST_DIR"))
 }
@@ -31,8 +28,7 @@ pub fn html(html: &'static str) -> Application {
     })
 }
 
-/// Run a browser test on a runtime of its own, inside the application's scope, as
-/// `#[laravel::test]` does, so each test can build its application from inline HTML.
+/// Run a test in the application's scope, as `#[laravel::test]` does, for an application built inline.
 pub fn browse(app: Application, test: impl AsyncFnOnce(Application)) {
     let scoped = app.clone();
     tokio::runtime::Builder::new_current_thread()

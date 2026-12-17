@@ -1,6 +1,3 @@
-//! Pages in `#[laravel::test]` tests, whose runner reports steps that never ran after the test
-//! ends, so an error the test returned isn't lost.
-
 use std::process::Command;
 
 use laravel::Application;
@@ -18,8 +15,7 @@ fn application() -> Application {
         .create()
 }
 
-// The standard harness rejects `#[should_panic]` on a test that returns a `Result`, so each of
-// these calls a `#[laravel::test]` function declared inside it, which the harness doesn't collect.
+// `#[should_panic]` rejects a test that returns a `Result`, so these call one declared inside...
 
 #[test]
 #[should_panic(expected = "the browser step `assert_see(\"Hello\")` never ran: await the page")]
@@ -29,7 +25,6 @@ fn unawaited_steps_fail_a_test_that_returns_ok() {
     async fn returns_ok(app: Application) -> laravel::Result<()> {
         let page = app.visit("/").await;
         drop(page.assert_see("Hello"));
-        // The runner collects the steps and fails the test once it ends, so the test goes on.
         app.visit("/").await.assert_see("Hello").await;
 
         Ok(())
@@ -61,8 +56,7 @@ async fn a_test_whose_steps_all_ran_passes(app: Application) -> laravel::Result<
     Ok(())
 }
 
-/// The test's own error goes to stderr before the steps that never ran fail it. The test harness
-/// captures stderr in-process, so this runs the test above in a process of its own.
+/// The harness captures stderr in-process, so this runs the test above in a process of its own.
 #[test]
 fn the_error_a_test_returned_is_printed_before_the_steps_that_never_ran() {
     let name = "browser_attribute::unawaited_steps_fail_a_test_that_returns_an_error";

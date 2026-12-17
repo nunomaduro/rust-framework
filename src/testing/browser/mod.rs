@@ -22,13 +22,9 @@ use crate::foundation::Application;
 use crate::routing::{HandlerId, RouteHandler};
 use crate::url::RouteParams;
 
-/// How long assertions and element lookups retry before they fail.
 const TIMEOUT: Duration = Duration::from_secs(5);
-/// How long to wait between two attempts of a step that retries.
 const POLL: Duration = Duration::from_millis(25);
-/// How long `type_slowly` waits between two characters.
 const TYPING_DELAY: Duration = Duration::from_millis(100);
-/// How many lines of the accessibility snapshot a failure report shows.
 const SNAPSHOT_LINES: usize = 120;
 
 /// Browser tests open the application in a real browser.
@@ -238,20 +234,23 @@ struct Step {
 }
 
 enum Kind {
-    /// A check in the page's script, which retries until it passes.
-    Check { operation: &'static str, args: Value },
-    /// A script whose value must equal `expected`, which retries until it does.
-    Script { script: String, expected: Value },
-    /// A check of the console's messages or the page's errors, which only accumulate.
-    Console { errors: bool },
-    /// An action on an element. Every action waits for its element. An action that `retries`
-    /// also runs again until it succeeds, so it must be harmless to repeat, such as a fill.
+    Check {
+        operation: &'static str,
+        args: Value,
+    },
+    Script {
+        script: String,
+        expected: Value,
+    },
+    Console {
+        errors: bool,
+    },
+    /// An action that `retries` must be harmless to repeat, such as a fill.
     Act {
         target: Target,
         action: Action,
         retries: bool,
     },
-    /// An action on the whole page, which runs once.
     Browse(Browse),
 }
 
@@ -362,24 +361,14 @@ where
     }
 }
 
-/// A script as Pest's `assertScript` takes it: an expression, a function, or a body that
-/// starts with `return`.
+/// Run a script that's an expression, a function, or a body that starts with `return`.
 fn script(source: &str) -> String {
-    let trimmed = source.trim();
-    let is_function = trimmed.starts_with("function")
-        || trimmed.starts_with("async ")
-        || trimmed.split_once("=>").is_some_and(|(parameters, _)| {
-            let parameters = parameters.trim();
-            parameters.starts_with('(') && parameters.ends_with(')')
-                || parameters.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '$')
-        });
+    let source = source.trim();
 
-    if trimmed.starts_with("return ") || trimmed == "return" {
-        format!("(async function () {{ {trimmed} }})()")
-    } else if is_function {
-        format!("({trimmed})()")
+    if source == "return" || source.starts_with("return ") {
+        format!("(async () => {{ {source} }})()")
     } else {
-        trimmed.to_owned()
+        format!("(async () => {{ const value = ({source}); return typeof value === 'function' ? value() : value; }})()")
     }
 }
 
@@ -1129,7 +1118,6 @@ impl Page {
     }
 
     /// Replace the value of the field matching `field` with `value`, as [`fill`](Self::fill) does.
-    /// Pest calls this method `type`, which Rust reserves.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
     pub fn type_text(self, field: &str, value: &str) -> Self {
@@ -1321,25 +1309,13 @@ impl Page {
     /// The text of the first element matching `selector`, as its `textContent` has it.
     #[track_caller]
     pub fn text(&self, selector: &str) -> impl Future<Output = String> + Send + '_ {
-        let read = self.read(
-            format!("text({selector:?})"),
-            "text",
-            json!([selector]),
-            Location::caller(),
-        );
-        async move { read.await.as_str().unwrap_or_default().to_owned() }
+        self.read_string(format!("text({selector:?})"), "text", json!([selector]))
     }
 
     /// The value of the input, text area, or select box matching `selector`.
     #[track_caller]
     pub fn value(&self, selector: &str) -> impl Future<Output = String> + Send + '_ {
-        let read = self.read(
-            format!("value({selector:?})"),
-            "value",
-            json!([selector]),
-            Location::caller(),
-        );
-        async move { read.await.as_str().unwrap_or_default().to_owned() }
+        self.read_string(format!("value({selector:?})"), "value", json!([selector]))
     }
 
     /// The attribute `attribute` of the first element matching `selector`, or `None` when the
@@ -1354,15 +1330,13 @@ impl Page {
     /// The page's URL.
     #[track_caller]
     pub fn url(&self) -> impl Future<Output = String> + Send + '_ {
-        let read = self.read("url()".to_owned(), "url", json!([]), Location::caller());
-        async move { read.await.as_str().unwrap_or_default().to_owned() }
+        self.read_string("url()".to_owned(), "url", json!([]))
     }
 
     /// The page's HTML, as the browser serializes it.
     #[track_caller]
     pub fn content(&self) -> impl Future<Output = String> + Send + '_ {
-        let read = self.read("content()".to_owned(), "content", json!([]), Location::caller());
-        async move { read.await.as_str().unwrap_or_default().to_owned() }
+        self.read_string("content()".to_owned(), "content", json!([]))
     }
 
     /// Run JavaScript in the page once and return its value as JSON, such as
@@ -1384,6 +1358,18 @@ impl Page {
         }
     }
 
+    #[track_caller]
+    fn read_string(
+        &self,
+        title: String,
+        operation: &'static str,
+        args: Value,
+    ) -> impl Future<Output = String> + Send + '_ {
+        let read = self.read(title, operation, args, Location::caller());
+
+        async move { read.await.as_str().unwrap_or_default().to_owned() }
+    }
+
     async fn read(
         &self,
         title: String,
@@ -1402,51 +1388,44 @@ impl Page {
 }
 
 thread_local! {
-    /// The steps that never ran in the `#[laravel::test]` running on this thread, which the test
-    /// reports after it ends, so an error the test returns isn't lost.
     static UNAWAITED: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Collect the steps that never ran until the guard drops, for [`super::__run_test`].
+/// Collects the steps that never ran in a `#[laravel::test]`, so the test fails after it ends.
 pub(super) struct Unawaited(());
 
 impl Unawaited {
     pub(super) fn collect() -> Self {
-        UNAWAITED.with_borrow_mut(|unawaited| *unawaited = Some(Vec::new()));
+        UNAWAITED.set(Some(Vec::new()));
+
         Self(())
     }
 
-    /// The messages for the steps that never ran so far.
-    pub(super) fn take(&self) -> Vec<String> {
-        UNAWAITED.with_borrow_mut(|unawaited| unawaited.as_mut().map(std::mem::take).unwrap_or_default())
+    pub(super) fn finish(self) -> Vec<String> {
+        UNAWAITED.take().unwrap_or_default()
     }
 }
 
 impl Drop for Unawaited {
     fn drop(&mut self) {
-        UNAWAITED.with_borrow_mut(|unawaited| *unawaited = None);
+        UNAWAITED.set(None);
     }
 }
 
-/// Steps that never ran mean the test forgot to await the page, and would pass without checking.
 impl Drop for Page {
     fn drop(&mut self) {
         let steps = std::mem::take(&mut *lock(&self.steps));
         let Some(step) = steps.first().filter(|_| !std::thread::panicking()) else {
             return;
         };
+
         let message = format!(
             "the browser step `{}` never ran: await the page to run its steps, as in `page.assert_see(\"Saved\").await`\n\nat {}",
             step.title, step.location
         );
-        let collected = UNAWAITED.with_borrow_mut(|unawaited| match unawaited {
-            Some(unawaited) => {
-                unawaited.push(message.clone());
-                true
-            }
-            None => false,
-        });
-        assert!(collected, "{message}");
+        let collected =
+            UNAWAITED.with_borrow_mut(|unawaited| unawaited.as_mut().map(|steps| steps.push(message.clone())));
+        assert!(collected.is_some(), "{message}");
     }
 }
 
@@ -1534,7 +1513,6 @@ impl Page {
         Ok(())
     }
 
-    /// Mark the element that `target` finds, and return the CSS selector of the mark.
     async fn locate(&self, target: &Target, keep: bool, deadline: Instant) -> Result<String, Failure> {
         let args = json!([target.selector, target.value, target.need, target.press, keep]);
         let css = self.browser.session.page("locate", args, deadline).await?;
@@ -1547,12 +1525,11 @@ impl Page {
 
         match action {
             Action::Click { right: false } => session.run(&["click", element], deadline).await.map(drop),
-            // `agent-browser click` only presses the left button, so press the right one by hand...
+            // `agent-browser click` only presses the left button...
             Action::Click { right: true } => {
                 let center = session.page("center", json!([element]), deadline).await?;
-                // `mouse move` takes whole pixels...
-                let pixel = |value: &Value| format!("{:.0}", value.as_f64().unwrap_or_default().floor());
-                let (x, y) = (pixel(&center[0]), pixel(&center[1]));
+                let (x, y) = (center[0].to_string(), center[1].to_string());
+
                 session.run(&["mouse", "move", &x, &y], deadline).await?;
                 session.run(&["mouse", "down", "right"], deadline).await?;
                 session.run(&["mouse", "up", "right"], deadline).await.map(drop)
@@ -1575,7 +1552,7 @@ impl Page {
                         character => character.to_string(),
                     };
                     let deadline = Instant::now() + TIMEOUT;
-                    // `press` sends an ASCII character's key events, but doesn't type other characters...
+                    // `press` only types ASCII characters...
                     let command: &[&str] = if character.is_ascii() {
                         &["press", &character]
                     } else {
@@ -1614,10 +1591,10 @@ impl Page {
         }
     }
 
-    /// Fill a field. A value that starts with `--` would read as one of the driver's options,
-    /// so the page's script sets it instead, with the same `input` and `change` events.
     async fn fill_value(&self, element: &str, value: &str, deadline: Instant) -> Result<(), Failure> {
         let session = &self.browser.session;
+
+        // The driver would read a value that starts with `--` as one of its options...
         if value.starts_with("--") {
             session
                 .page("setValue", json!([element, value]), deadline)
@@ -1628,7 +1605,7 @@ impl Page {
         }
     }
 
-    /// Wait for a navigation that the last action started, if any, to load the next page.
+    /// Wait for the navigation that the last action started, if any.
     async fn settle(&self, deadline: Instant) {
         let session = &self.browser.session;
         loop {
@@ -1684,8 +1661,6 @@ impl Page {
             .collect())
     }
 
-    /// Describe the failed step and the page, then panic. With `BROWSER_DEBUG`, wait for Enter
-    /// first, so the developer can look at the browser.
     async fn fail(&self, title: &str, location: &'static Location<'static>, failure: Failure) -> ! {
         let report = self.report(title, &failure).await;
 
@@ -1696,7 +1671,7 @@ impl Page {
                 "\n{report}\n\nat {location}\n\nThe browser stays open. Press Enter to continue...\n"
             );
             let _ = stderr.flush();
-            // Read on a blocking thread, so the server keeps answering the browser meanwhile...
+            // The server keeps answering the browser while the test waits...
             let _ = tokio::task::spawn_blocking(|| std::io::stdin().read_line(&mut String::new())).await;
         }
 
@@ -1744,20 +1719,12 @@ impl Page {
         }
 
         if let Ok(snapshot) = session.run(&["snapshot"], deadline).await {
-            let snapshot = snapshot["snapshot"].as_str().unwrap_or_default();
-            let lines: Vec<&str> = snapshot.lines().collect();
-            let _ = write!(
-                report,
-                "\n\nAccessibility snapshot:\n{}",
-                lines
-                    .iter()
-                    .take(SNAPSHOT_LINES)
-                    .copied()
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            );
-            if lines.len() > SNAPSHOT_LINES {
-                let _ = write!(report, "\n... {} more lines", lines.len() - SNAPSHOT_LINES);
+            let lines: Vec<&str> = snapshot["snapshot"].as_str().unwrap_or_default().lines().collect();
+            let shown = lines.len().min(SNAPSHOT_LINES);
+
+            let _ = write!(report, "\n\nAccessibility snapshot:\n{}", lines[..shown].join("\n"));
+            if lines.len() > shown {
+                let _ = write!(report, "\n... {} more lines", lines.len() - shown);
             }
         }
 
@@ -1765,7 +1732,6 @@ impl Page {
     }
 }
 
-/// Why an action can't run however long it retries, such as a file to attach that doesn't exist.
 fn missing_file(action: &Action) -> Option<Failure> {
     let Action::Attach(paths) = action else {
         return None;
@@ -1783,7 +1749,6 @@ fn bullets(items: &[String]) -> String {
     })
 }
 
-/// Where a failed test's screenshot goes: a file named after the test, in the temporary directory.
 fn screenshot_path() -> PathBuf {
     let directory = std::env::temp_dir().join("laravel-rust-browsers").join("screenshots");
     let _ = std::fs::create_dir_all(&directory);
@@ -1791,13 +1756,7 @@ fn screenshot_path() -> PathBuf {
         .name()
         .unwrap_or("browser-test")
         .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '-'
-            }
-        })
+        .map(|c| if c.is_alphanumeric() || c == '_' { c } else { '-' })
         .collect();
 
     directory.join(format!("{name}.png"))
