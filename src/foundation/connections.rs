@@ -68,6 +68,16 @@ impl Listener for LimitedListener {
     }
 }
 
+/// Serve `router` on `listener` for a browser test until `shutdown` resolves, with no connection
+/// limit or timeouts, since the only client is the test's browser.
+pub(crate) async fn serve_for_testing(
+    listener: TcpListener,
+    router: axum::Router,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> io::Result<()> {
+    serve(LimitedListener::new(listener, 0), router, None, None, shutdown).await
+}
+
 pub(super) async fn serve(
     mut listener: LimitedListener,
     router: axum::Router,

@@ -334,6 +334,25 @@ struct Stored<Id> {
     fingerprint: String,
 }
 
+/// The session key and value that log `user` in, as [`Auth::login`] stores them, so a browser test
+/// can start signed in.
+///
+/// # Panics
+///
+/// Panics when the user's ID can't be serialized.
+#[doc(hidden)]
+pub fn __login_session<U: Authenticatable>(user: &U, encrypter: &Encrypter) -> (&'static str, serde_json::Value) {
+    let stored = Stored {
+        id: user.auth_id(),
+        fingerprint: fingerprint(user, encrypter.key()),
+    };
+
+    (
+        SESSION_KEY,
+        serde_json::to_value(stored).expect("a user's ID should serialize"),
+    )
+}
+
 /// A remember cookie's value.
 #[derive(Serialize, Deserialize)]
 struct Remembered<Id> {
