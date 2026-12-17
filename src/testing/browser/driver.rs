@@ -2,7 +2,8 @@
 
 use std::path::Path;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -16,31 +17,35 @@ const MINIMUM_VERSION: (u64, u64) = (0, 38);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(60);
 const PAGE_SCRIPT: &str = include_str!("page.js");
+/// The page errors a daemon may hold before a test starts a new one, well below the 1,000 it keeps.
+const MAX_EARLIER_ERRORS: usize = 500;
 
 pub(super) type Failure = String;
 
-/// One test's browser: an `agent-browser` daemon and its Chrome.
+/// The sessions whose browser this test process started, which later tests on the slot reuse.
+static STARTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// One test's browser: a browser context of its own, in its slot's `agent-browser` daemon and
+/// Chrome, which the tests on the slot share.
 #[derive(Debug)]
 pub(super) struct Driver {
     session: String,
     headed: bool,
     debug: bool,
+    /// The page errors of earlier tests, which `agent-browser` can't clear.
+    earlier_errors: AtomicUsize,
 }
 
 impl Driver {
-    pub(super) fn new() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-
+    /// The driver for the browser of `slot`, which one test at a time uses.
+    pub(super) fn new(slot: usize) -> Self {
         let debug = flag("BROWSER_DEBUG");
 
         Self {
-            session: format!(
-                "laravel-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ),
+            session: format!("laravel-{}-{slot}", std::process::id()),
             headed: debug || flag("BROWSER_HEADED"),
             debug,
+            earlier_errors: AtomicUsize::new(0),
         }
     }
 
@@ -49,8 +54,58 @@ impl Driver {
         self.debug
     }
 
+    /// Give the test a fresh browser context: its own cookies, storage, and pages. The slot's
+    /// first test starts its Chrome, and later ones open a context in it.
     pub(super) async fn launch(&self) -> Result<(), Failure> {
-        self.run_within(&["open"], LAUNCH_TIMEOUT).await.map(drop)
+        if started().contains(&self.session) {
+            // A daemon that stopped while idle, or a broken context, starts over...
+            if self.fresh_context().await.is_ok() {
+                return Ok(());
+            }
+            self.close();
+        }
+
+        self.run_within(&["open"], LAUNCH_TIMEOUT).await?;
+        self.skip_earlier_errors().await?;
+        started().push(self.session.clone());
+
+        Ok(())
+    }
+
+    /// Open a new browser context, close the previous test's pages, and forget its console.
+    async fn fresh_context(&self) -> Result<(), Failure> {
+        let window = self.run(&["window", "new"]).await?;
+        let current = window["tabId"].as_str().unwrap_or_default().to_owned();
+
+        let list = self.run(&["tab", "list"]).await?;
+        for tab in list["tabs"].as_array().into_iter().flatten() {
+            let id = tab["tabId"].as_str().unwrap_or_default();
+            if id != current {
+                self.run(&["tab", "close", id]).await?;
+            }
+        }
+
+        self.run(&["console", "--clear"]).await?;
+        self.skip_earlier_errors().await
+    }
+
+    /// Leave out the page errors that the daemon already holds, which `errors --clear` doesn't clear.
+    async fn skip_earlier_errors(&self) -> Result<(), Failure> {
+        let earlier = self.run(&["errors"]).await?["errors"].as_array().map_or(0, Vec::len);
+        if earlier > MAX_EARLIER_ERRORS {
+            return Err(format!("the browser holds {earlier} earlier errors"));
+        }
+        self.earlier_errors.store(earlier, Ordering::Relaxed);
+
+        Ok(())
+    }
+
+    /// Hand the browser back to the slot. `BROWSER_DEBUG` keeps no browser around, since its
+    /// daemons never stop by themselves.
+    pub(super) fn release(&self) {
+        if self.debug {
+            self.close();
+        }
     }
 
     pub(super) async fn open(&self, url: &str) -> Result<(), Failure> {
@@ -161,6 +216,7 @@ impl Driver {
 
         Ok(errors
             .iter()
+            .skip(self.earlier_errors.load(Ordering::Relaxed))
             .map(|error| error["text"].as_str().unwrap_or_default().to_owned())
             .collect())
     }
@@ -222,6 +278,8 @@ impl Driver {
 
     /// Close the browser. It's blocking, since the test's runtime may already be gone.
     pub(super) fn close(&self) {
+        started().retain(|session| *session != self.session);
+
         // Other options would make `agent-browser` restart the daemon before closing it...
         let _ = std::process::Command::new(BINARY)
             .args(["--session", &self.session, "close"])
@@ -281,6 +339,10 @@ impl Driver {
             ("AGENT_BROWSER_HEADED", if self.headed { "true" } else { "false" }),
         ]
     }
+}
+
+fn started() -> std::sync::MutexGuard<'static, Vec<String>> {
+    STARTED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn flag(name: &str) -> bool {
