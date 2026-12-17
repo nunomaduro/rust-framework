@@ -81,6 +81,26 @@ pub fn __run<F: Future>(future: F) -> F::Output {
         .block_on(future)
 }
 
+/// Run the test that [`crate::test`] generates, as [`__run`] does. A browser page whose steps
+/// never ran fails the test after it ends, after printing any error the test returned.
+#[doc(hidden)]
+pub fn __run_test<F>(future: F) -> F::Output
+where
+    F: Future,
+    F::Output: std::process::Termination,
+{
+    let unawaited = browser::Unawaited::collect();
+    let output = __run(future);
+    let steps = unawaited.take();
+    drop(unawaited);
+
+    if let Some(first) = steps.first() {
+        let _ = std::process::Termination::report(output);
+        panic!("{first}");
+    }
+    output
+}
+
 /// Seed the test application's factory faker from the test's name unless already seeded.
 #[doc(hidden)]
 pub fn __seed_test(app: &Application, name: &str) {

@@ -1143,7 +1143,8 @@ impl Page {
     }
 
     /// Type `value` into the field matching `field` one key at a time, 100 milliseconds apart,
-    /// after what the field already holds.
+    /// after what the field already holds. A line break presses Enter and a tab presses Tab, which
+    /// moves the focus to the next field.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
     pub fn type_slowly(self, field: &str, value: &str) -> Self {
@@ -1400,18 +1401,52 @@ impl Page {
     }
 }
 
+thread_local! {
+    /// The steps that never ran in the `#[laravel::test]` running on this thread, which the test
+    /// reports after it ends, so an error the test returns isn't lost.
+    static UNAWAITED: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Collect the steps that never ran until the guard drops, for [`super::__run_test`].
+pub(super) struct Unawaited(());
+
+impl Unawaited {
+    pub(super) fn collect() -> Self {
+        UNAWAITED.with_borrow_mut(|unawaited| *unawaited = Some(Vec::new()));
+        Self(())
+    }
+
+    /// The messages for the steps that never ran so far.
+    pub(super) fn take(&self) -> Vec<String> {
+        UNAWAITED.with_borrow_mut(|unawaited| unawaited.as_mut().map(std::mem::take).unwrap_or_default())
+    }
+}
+
+impl Drop for Unawaited {
+    fn drop(&mut self) {
+        UNAWAITED.with_borrow_mut(|unawaited| *unawaited = None);
+    }
+}
+
 /// Steps that never ran mean the test forgot to await the page, and would pass without checking.
 impl Drop for Page {
     fn drop(&mut self) {
         let steps = std::mem::take(&mut *lock(&self.steps));
-        if let Some(step) = steps.first()
-            && !std::thread::panicking()
-        {
-            panic!(
-                "the browser step `{}` never ran: await the page to run its steps, as in `page.assert_see(\"Saved\").await`\n\nat {}",
-                step.title, step.location
-            );
-        }
+        let Some(step) = steps.first().filter(|_| !std::thread::panicking()) else {
+            return;
+        };
+        let message = format!(
+            "the browser step `{}` never ran: await the page to run its steps, as in `page.assert_see(\"Saved\").await`\n\nat {}",
+            step.title, step.location
+        );
+        let collected = UNAWAITED.with_borrow_mut(|unawaited| match unawaited {
+            Some(unawaited) => {
+                unawaited.push(message.clone());
+                true
+            }
+            None => false,
+        });
+        assert!(collected, "{message}");
     }
 }
 
@@ -1459,6 +1494,7 @@ impl Page {
                 .await?;
             }
             Kind::Console { errors } => self.check_console(*errors, deadline).await?,
+            Kind::Act { action, .. } if let Some(failure) = missing_file(action) => return Err(failure),
             Kind::Act {
                 target,
                 action,
@@ -1559,9 +1595,6 @@ impl Page {
                 session.run(&[command, element], deadline).await.map(drop)
             }
             Action::Attach(paths) => {
-                if let Some(missing) = paths.iter().find(|path| !std::path::Path::new(path).is_file()) {
-                    return Err(format!("the file `{missing}` doesn't exist"));
-                }
                 let mut args = vec!["upload", element];
                 args.extend(paths.iter().map(String::as_str));
                 session.run(&args, deadline).await.map(drop)
@@ -1730,6 +1763,16 @@ impl Page {
 
         report
     }
+}
+
+/// Why an action can't run however long it retries, such as a file to attach that doesn't exist.
+fn missing_file(action: &Action) -> Option<Failure> {
+    let Action::Attach(paths) = action else {
+        return None;
+    };
+    let missing = paths.iter().find(|path| !std::path::Path::new(path).is_file())?;
+
+    Some(format!("the file `{missing}` doesn't exist"))
 }
 
 fn bullets(items: &[String]) -> String {
