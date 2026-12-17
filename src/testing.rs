@@ -1,4 +1,4 @@
-//! Tools for testing an application without starting a server.
+//! Tools for testing an application.
 //!
 //! Most application tests send a request to the application and check its response. Write
 //! tests with [`#[laravel::test]`](crate::test). A test that takes an [`Application`] gets a
@@ -12,10 +12,10 @@
 //! - [`RunsWorkflows`] runs a workflow until it finishes or suspends, and lets the test resume it.
 //! - [`InteractsWithDatabase`] asserts what a test left in the database.
 //!
-//! [`Application`] also has methods of its own for tests. [`travel`](Application::travel) and
-//! the other time-travel methods move the application's clock, [`swap`](Application::swap)
-//! replaces a service with a fake, and [`listener`](Application::listener) runs one event
-//! listener.
+//! [`Application`] also has methods of its own for tests. [`visit`](Application::visit) opens the
+//! application in a real browser, [`travel`](Application::travel) and the other time-travel
+//! methods move the application's clock, [`swap`](Application::swap) replaces a service with a
+//! fake, and [`listener`](Application::listener) runs one event listener.
 //!
 //! ```no_run
 //! use laravel::testing::prelude::*;
@@ -45,7 +45,7 @@ mod request;
 mod response;
 mod workflow;
 
-pub use self::browser::{OneOrMany, Page, PendingPage};
+pub use self::browser::{IntoValues, Page, PendingPage};
 pub use self::console::{MakesConsoleRequests, TestCommand, TestCommandResult};
 #[cfg(feature = "database")]
 pub use self::database::{DatabaseAssertion, InteractsWithDatabase};
@@ -79,24 +79,6 @@ pub fn __run<F: Future>(future: F) -> F::Output {
         .build()
         .expect("the test runtime couldn't be created")
         .block_on(future)
-}
-
-/// Run the test that [`crate::test`] generates, and fail it when a browser page's steps never ran.
-#[doc(hidden)]
-pub fn __run_test<F>(future: F) -> F::Output
-where
-    F: Future,
-    F::Output: std::process::Termination,
-{
-    let unawaited = browser::Unawaited::collect();
-    let output = __run(future);
-
-    if let Some(step) = unawaited.finish().first() {
-        let _ = std::process::Termination::report(output);
-        panic!("{step}");
-    }
-
-    output
 }
 
 /// Seed the test application's factory faker from the test's name unless already seeded.

@@ -2,17 +2,18 @@
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::net::{Ipv4Addr, SocketAddr};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use ::url::{Position, Url};
+use ::url::{Origin, Position, Url};
 use axum::body::Body;
 use http::header;
 use serde_json::{Map, Value};
 use tokio::sync::oneshot;
 use tower::ServiceExt;
 
-use super::driver::Session;
+use super::driver::{Driver, Failure};
+use crate::Error;
 use crate::cookie::PlaintextCookies;
 use crate::errors::{Handled, RecordReports};
 use crate::foundation::Application;
@@ -21,20 +22,13 @@ use crate::session::SessionSeed;
 /// A test's browser, and the server that serves the test's application to it.
 #[derive(Debug)]
 pub(super) struct Browser {
-    pub(super) session: Session,
+    pub(super) driver: Driver,
     pub(super) origin: Url,
-    pub(super) served: Arc<Served>,
+    /// `APP_URL`'s origin, whose URLs go to the test's server.
+    app_origin: Option<Origin>,
+    served: Arc<Served>,
     stop: Option<oneshot::Sender<()>>,
-    slot: Option<File>,
-}
-
-/// What the test adds to each request the browser sends.
-#[derive(Debug, Default)]
-pub(super) struct Served {
-    /// The session that logs the test's user in, until a response starts a session.
-    pub(super) login: Mutex<Option<Map<String, Value>>>,
-    pub(super) cookies: Mutex<Vec<(String, String)>>,
-    pub(super) reports: RecordReports,
+    slot: File,
 }
 
 impl Browser {
@@ -66,48 +60,88 @@ impl Browser {
             let _ = stopped.await;
         }));
 
-        let debug = flag("BROWSER_DEBUG");
-        let session = Session::new(debug || flag("BROWSER_HEADED"), debug);
-        if let Err(failure) = session.launch().await {
-            session.close();
+        let driver = Driver::new();
+        if let Err(failure) = driver.launch().await {
+            driver.close();
             panic!("the browser couldn't start: {failure}");
         }
 
         Self {
-            session,
+            driver,
             origin,
+            app_origin: Url::parse(&application.config().app.url).ok().map(|url| url.origin()),
             served,
             stop: Some(stop),
-            slot: Some(slot),
+            slot,
         }
     }
 
     /// The URL to open for `url`. A path, and a URL on `APP_URL`'s origin, go to the test's server.
-    pub(super) fn resolve(&self, application: &Application, url: &str) -> String {
+    pub(super) fn resolve(&self, url: &str) -> String {
         let path = match Url::parse(url) {
-            Ok(absolute)
-                if Url::parse(&application.config().app.url).is_ok_and(|app| app.origin() == absolute.origin()) =>
-            {
-                absolute[Position::BeforePath..].to_owned()
-            }
+            Ok(absolute) if self.app_origin == Some(absolute.origin()) => absolute[Position::BeforePath..].to_owned(),
             Ok(_) => return url.to_owned(),
             Err(_) => url.to_owned(),
         };
 
         self.origin.join(&path).map_or(path, String::from)
     }
+
+    /// Log the test's user in on the first session the browser starts.
+    pub(super) fn login(&self, session: Map<String, Value>) {
+        *self.served.login() = Some(session);
+    }
+
+    /// Set a cookie in the browser, which the application reads as `value` even when its
+    /// middleware decrypts cookies.
+    pub(super) async fn cookie(&self, name: &str, value: &str) -> Result<(), Failure> {
+        // The `cookie` crate encodes a whole cookie, so the value is what follows its name...
+        let encoded = cookie::Cookie::new(name, value).encoded().to_string();
+        let encoded = encoded.split_once('=').map_or("", |(_, value)| value);
+
+        self.driver.set_cookie(name, encoded, self.origin.as_str()).await?;
+        self.served.cookies().push((name.to_owned(), value.to_owned()));
+
+        Ok(())
+    }
+
+    /// The errors the application reported while serving the browser.
+    pub(super) fn reports(&self) -> Vec<Arc<Error>> {
+        self.served.reports().clone()
+    }
 }
 
 impl Drop for Browser {
     fn drop(&mut self) {
-        self.session.close();
+        self.driver.close();
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
         // Unlock explicitly, since a spawned process may still hold a copy of the descriptor...
-        if let Some(slot) = self.slot.take() {
-            let _ = slot.unlock();
-        }
+        let _ = self.slot.unlock();
+    }
+}
+
+/// What the test adds to each request the browser sends.
+#[derive(Debug, Default)]
+struct Served {
+    /// The session that logs the test's user in, until a response starts a session.
+    login: Mutex<Option<Map<String, Value>>>,
+    cookies: Mutex<Vec<(String, String)>>,
+    reports: RecordReports,
+}
+
+impl Served {
+    fn login(&self) -> MutexGuard<'_, Option<Map<String, Value>>> {
+        self.login.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn cookies(&self) -> MutexGuard<'_, Vec<(String, String)>> {
+        self.cookies.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn reports(&self) -> MutexGuard<'_, Vec<Arc<Error>>> {
+        self.reports.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -124,11 +158,11 @@ fn router(application: &Application, served: Arc<Served>) -> axum::Router {
         async move {
             let extensions = request.extensions_mut();
             extensions.insert(served.reports.clone());
-            let cookies = lock(&served.cookies).clone();
+            let cookies = served.cookies().clone();
             if !cookies.is_empty() {
                 extensions.insert(PlaintextCookies(cookies));
             }
-            let login = lock(&served.login).clone();
+            let login = served.login().clone();
             if let Some(login) = login.clone() {
                 extensions.insert(SessionSeed(login));
             }
@@ -141,7 +175,7 @@ fn router(application: &Application, served: Arc<Served>) -> axum::Router {
                     .get::<Handled>()
                     .filter(|handled| handled.reported)
             {
-                lock(&served.reports.0).push(Arc::clone(&handled.error));
+                served.reports().push(Arc::clone(&handled.error));
             }
             // From the first session on, the session keeps the user, so logging out works...
             let started = response.as_ref().is_ok_and(|response| {
@@ -152,20 +186,12 @@ fn router(application: &Application, served: Arc<Served>) -> axum::Router {
                     .any(|value| value.as_bytes().starts_with(session_cookie.as_bytes()))
             });
             if started && login.is_some() {
-                *lock(&served.login) = None;
+                *served.login() = None;
             }
 
             response
         }
     }))
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-pub(super) fn flag(name: &str) -> bool {
-    std::env::var(name).is_ok_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "true" | "1"))
 }
 
 /// Wait for a browser slot, so every test process together runs at most `BROWSER_MAX_SESSIONS` browsers.

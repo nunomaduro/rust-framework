@@ -307,23 +307,29 @@ struct Stored<Id> {
     fingerprint: String,
 }
 
-/// The session key and value that log `user` in, as [`Auth::login`] stores them, so a browser test
-/// can start signed in.
+impl<Id> Stored<Id> {
+    fn of<U: Authenticatable<Id = Id>>(user: &U, encrypter: &Encrypter) -> Self {
+        Self {
+            id: user.auth_id(),
+            fingerprint: fingerprint(user, encrypter.key()),
+        }
+    }
+}
+
+/// The session values that log `user` in, as [`Auth::login`] stores them, so a browser test can
+/// start signed in.
 ///
 /// # Panics
 ///
 /// Panics when the user's ID can't be serialized.
 #[doc(hidden)]
-pub fn __login_session<U: Authenticatable>(user: &U, encrypter: &Encrypter) -> (&'static str, serde_json::Value) {
-    let stored = Stored {
-        id: user.auth_id(),
-        fingerprint: fingerprint(user, encrypter.key()),
-    };
+pub fn __login_session<U: Authenticatable>(
+    user: &U,
+    encrypter: &Encrypter,
+) -> serde_json::Map<String, serde_json::Value> {
+    let stored = serde_json::to_value(Stored::of(user, encrypter)).expect("a user's ID should serialize");
 
-    (
-        SESSION_KEY,
-        serde_json::to_value(stored).expect("a user's ID should serialize"),
-    )
+    serde_json::Map::from_iter([(SESSION_KEY.to_owned(), stored)])
 }
 
 /// A remember cookie's value.
@@ -901,13 +907,7 @@ impl<U: Authenticatable> Auth<U> {
 
     fn start_session(&self, state: &Stateful<U>, user: &U) -> Result<()> {
         state.session.regenerate()?;
-        state.session.put(
-            SESSION_KEY,
-            Stored {
-                id: user.auth_id(),
-                fingerprint: fingerprint(user, state.encrypter.key()),
-            },
-        );
+        state.session.put(SESSION_KEY, Stored::of(user, &state.encrypter));
 
         Ok(())
     }

@@ -1,6 +1,6 @@
-// Runs one operation of a browser test step, and returns `{ ok: value }` or `{ fail: message }`.
+// Runs one operation of a browser test step, and returns `{ ok: value }` or `{ fail: message }`...
 async (name, args) => {
-  // A navigation to another document never settles, so the flag stays set until the page is replaced.
+  // A navigation to another document never settles, so the flag stays set until the page is replaced...
   const state = (window.__laravelBrowser ??= (() => {
     const state = { navigating: false, marks: 0 };
     if (window.navigation) {
@@ -39,7 +39,7 @@ async (name, args) => {
     return text;
   };
 
-  // The innermost elements whose text matches: exactly, or as a case-insensitive substring.
+  // The innermost elements whose text matches: exactly, or as a case-insensitive substring...
   const byText = (roots, needle, exact) => {
     const wanted = normalize(needle);
     const matches = exact
@@ -58,7 +58,7 @@ async (name, args) => {
   };
 
   const isCss = (selector) => {
-    if (['#', '.', '[', 'internal:'].some((prefix) => selector.startsWith(prefix))) return true;
+    if (['#', '.', '['].some((prefix) => selector.startsWith(prefix))) return true;
     if (selector.endsWith('[]')) return false;
     if (/[\[\]#>+~:*|^,=()]/.test(selector)) return true;
     return /\.[a-zA-Z_-][a-zA-Z0-9_-]*/.test(selector);
@@ -72,7 +72,7 @@ async (name, args) => {
     }
   };
 
-  // CSS, then `@name` for `data-testid` and `data-test`, then `id`, then `name`, then exact text.
+  // CSS, then `@name` for `data-testid` and `data-test`, then `id`, then `name`, then exact text...
   const find = (selector, value = null) => {
     const withValue = value === null ? '' : `[value=${quote(value)}]`;
     if (isCss(selector)) return all(selector + withValue);
@@ -130,7 +130,22 @@ async (name, args) => {
     ],
   };
 
-  // In a URL pattern, `*` matches anything.
+  const usable = (selector, value, need, press) => {
+    let found = find(selector, value);
+    if (press) {
+      const pressable = found.map((element) => element.closest(buttons)).filter((element) => element !== null);
+      if (pressable.length > 0) found = pressable;
+    }
+    if (found.length === 0) noMatch(selector, value);
+    const [isUsable, wanted] = actionable[need];
+    const [subject, verb] = found.length === 1 ? ['the element', "isn't"] : [`none of the ${found.length} elements`, 'is'];
+    return found.find(isUsable) ?? fail(`${subject} matching ${describe(selector, value)} ${verb} ${wanted}`);
+  };
+
+  // The mark that `locate` leaves on an element isn't part of the page's source...
+  const withoutMarks = (html) => html.replace(/ data-laravel-browser="\d+"/g, '');
+
+  // In a URL pattern, `*` matches anything...
   const wildcard = (pattern, actual) =>
     new RegExp(`^${pattern.split('*').map((part) => part.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')).join('.*')}$`, 'u').test(actual);
   const url = () => new URL(location.href);
@@ -138,17 +153,13 @@ async (name, args) => {
   const check = (passes, message) => (passes ? null : fail(message));
 
   const operations = {
-    navigating: () =>
-      new Promise((resolve) => setTimeout(() => setTimeout(() => resolve(state.navigating || document.readyState === 'loading'), 0), 0)),
+    // The flag is read after two timer turns, so a navigation that the page starts from a zero-delay timer has begun...
+    settled: async () => {
+      await new Promise((resolve) => setTimeout(() => setTimeout(resolve, 0), 0));
+      return check(!state.navigating && document.readyState !== 'loading', 'the page is still navigating');
+    },
     locate: (selector, value, need, press, keep) => {
-      let found = find(selector, value);
-      if (press) {
-        const pressable = found.map((element) => element.closest(buttons)).filter((element) => element !== null);
-        if (pressable.length > 0) found = pressable;
-      }
-      if (found.length === 0) noMatch(selector, value);
-      const [usable, wanted] = actionable[need];
-      const element = found.find(usable) ?? fail(`${found.length === 1 ? 'the element' : `none of the ${found.length} elements`} matching ${describe(selector, value)} ${found.length === 1 ? 'isn\'t' : 'is'} ${wanted}`);
+      const element = usable(selector, value, need, press);
       if (!keep) document.querySelectorAll('[data-laravel-browser]').forEach((marked) => marked.removeAttribute('data-laravel-browser'));
       const mark = String(++state.marks);
       element.setAttribute('data-laravel-browser', mark);
@@ -158,7 +169,8 @@ async (name, args) => {
     value: (selector) => inputValue(first(selector)),
     attribute: (selector, attribute) => first(selector).getAttribute(attribute),
     url: () => location.href,
-    content: () => (document.doctype ? new XMLSerializer().serializeToString(document.doctype) : '') + document.documentElement.outerHTML,
+    content: () =>
+      withoutMarks((document.doctype ? new XMLSerializer().serializeToString(document.doctype) : '') + document.documentElement.outerHTML),
     caretToEnd: (selector) => {
       const element = first(selector);
       element.focus();
@@ -211,9 +223,9 @@ async (name, args) => {
     sourceHas: (code) => check(operations.content().includes(code), `expected the page source to contain \`${code}\`, but it doesn't`),
     sourceMissing: (code) => check(!operations.content().includes(code), `expected the page source not to contain \`${code}\`, but it does`),
     sourceInHas: (selector, code) =>
-      check(first(selector).innerHTML.includes(code), `expected the source of ${describe(selector)} to contain \`${code}\`, but it doesn't`),
+      check(withoutMarks(first(selector).innerHTML).includes(code), `expected the source of ${describe(selector)} to contain \`${code}\`, but it doesn't`),
     sourceInMissing: (selector, code) =>
-      check(!first(selector).innerHTML.includes(code), `expected the source of ${describe(selector)} not to contain \`${code}\`, but it does`),
+      check(!withoutMarks(first(selector).innerHTML).includes(code), `expected the source of ${describe(selector)} not to contain \`${code}\`, but it does`),
     seeLink: (link) => check(find(link).some(isVisible), `expected to see the link ${describe(link)}, but it isn't on the page or isn't visible`),
     dontSeeLink: (link) => check(find(link).length === 0, `expected not to see the link ${describe(link)}, but it's on the page`),
     checked: (field) => check(first(field).checked === true, `expected ${describe(field)} to be checked, but it isn't`),
@@ -261,14 +273,12 @@ async (name, args) => {
     missing: (selector) => check(!find(selector).some(isVisible), `expected ${describe(selector)} not to be visible, but it is`),
     present: (selector) => check(find(selector).length > 0, `expected ${describe(selector)} to be on the page, but it isn't`),
     notPresent: (selector) => check(find(selector).length === 0, `expected ${describe(selector)} not to be on the page, but it is`),
-    enabled: (field, press) => {
-      const element = press ? document.querySelector(operations.locate(field, null, 'attached', true, true)) : first(field);
-      return check(!isDisabled(element), `expected ${describe(field)} to be enabled, but it's disabled`);
-    },
-    disabled: (field, press) => {
-      const element = press ? document.querySelector(operations.locate(field, null, 'attached', true, true)) : first(field);
-      return check(isDisabled(element), `expected ${describe(field)} to be disabled, but it's enabled`);
-    },
+    enabled: (field) => check(!isDisabled(first(field)), `expected ${describe(field)} to be enabled, but it's disabled`),
+    disabled: (field) => check(isDisabled(first(field)), `expected ${describe(field)} to be disabled, but it's enabled`),
+    buttonEnabled: (button) =>
+      check(!isDisabled(usable(button, null, 'attached', true)), `expected ${describe(button)} to be enabled, but it's disabled`),
+    buttonDisabled: (button) =>
+      check(isDisabled(usable(button, null, 'attached', true)), `expected ${describe(button)} to be disabled, but it's enabled`),
     focused: (selector) => check(find(selector).some(isFocused), `expected ${describe(selector)} to be focused, but it isn't`),
     notFocused: (selector) => check(!find(selector).some(isFocused), `expected ${describe(selector)} not to be focused, but it is`),
 

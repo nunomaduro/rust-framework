@@ -732,6 +732,35 @@ fn assert_button_enabled_waits_for_a_button_that_a_script_enables() {
     );
 }
 
+#[test]
+fn the_page_source_doesnt_show_the_mark_a_step_leaves_on_its_element() {
+    browse(
+        html(r#"<button type="button" id="toggle">Toggle</button>"#),
+        async |app: Application| {
+            let page = app
+                .visit("/")
+                .await
+                .click("#toggle")
+                .assert_source_has(r#"<button type="button" id="toggle">Toggle</button>"#)
+                .assert_source_in_has(":is(body)", r#"<button type="button" id="toggle">Toggle</button>"#)
+                .assert_source_in_missing(":is(body)", "data-laravel-browser")
+                .await;
+            assert!(!page.content().await.contains("data-laravel-browser"));
+        },
+    );
+}
+
+#[test]
+fn a_button_assertion_leaves_the_page_unchanged() {
+    browse(
+        html(r#"<button type="button" id="toggle">Toggle</button>"#),
+        async |app: Application| {
+            let page = app.visit("/").await.assert_button_enabled("Toggle").await;
+            assert_eq!(page.attribute("#toggle", "data-laravel-browser").await, None);
+        },
+    );
+}
+
 const FOCUS: &str = r#"<input type="text" name="firstname" id="firstname" data-test="firstname" autofocus>
     <input type="text" name="lastname" id="lastname" data-test="lastname">
     <button type="button" autofocus>Save changes</button><button type="button">Cancel</button>"#;

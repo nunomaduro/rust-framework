@@ -15,7 +15,8 @@ use laravel::routing::Params;
 use laravel::validation::{Valid, Validate};
 use serde::Deserialize;
 
-use crate::browser_support::{browse, configure, failure, html, remove, routes, temporary_file};
+use crate::browser_support::{browse, configure, failure, html, routes};
+use crate::support::TempDir;
 
 db::migrations!(fn users_table = "tests/fixtures/migrations/users");
 
@@ -351,15 +352,12 @@ fn an_attached_file_reaches_the_handler() {
         route.post("/upload", upload);
     });
     browse(app, async |app: Application| {
-        let file = temporary_file("avatar.txt", b"test content");
-        let page = app
-            .visit("/")
+        let files = TempDir::with_files("browser-upload", &[("avatar.txt", "test content")]);
+        app.visit("/")
             .await
-            .attach("avatar", file.clone())
+            .attach("avatar", files.join("avatar.txt"))
             .click("Upload")
-            .await;
-        remove(&file);
-        page.assert_path_is("/upload")
+            .assert_path_is("/upload")
             .assert_see("received avatar.txt (12 bytes, test content) labelled my avatar")
             .await;
     });
