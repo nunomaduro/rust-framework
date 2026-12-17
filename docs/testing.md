@@ -53,6 +53,8 @@ In this test, `app.get("/")` dispatches a `GET` request through your full middle
 
 `laravel::testing::prelude` imports everything from the [prelude](prelude.md) along with the test client traits on `Application` and the `json!` macro for building JSON payloads and assertions.
 
+To test pages in a real browser, with their JavaScript, forms, and redirects, check out the [browser testing guide](browser-testing.md).
+
 <a name="unit-and-application-tests"></a>
 ## Writing tests
 

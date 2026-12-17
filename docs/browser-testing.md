@@ -1,0 +1,245 @@
+# Browser Testing
+
+- [Introduction](#introduction)
+- [Installation](#installation)
+- [Visiting pages](#visiting-pages)
+    - [Acting as a user](#acting-as-a-user)
+    - [Cookies](#cookies)
+- [Finding elements](#finding-elements)
+- [Waiting](#waiting)
+- [Interacting with the page](#interacting-with-the-page)
+- [Reading the page](#reading-the-page)
+- [Available assertions](#available-assertions)
+    - [Content assertions](#content-assertions)
+    - [Form assertions](#form-assertions)
+    - [URL assertions](#url-assertions)
+    - [Console assertions](#console-assertions)
+- [Failures and debugging](#failures-and-debugging)
+- [Running browser tests](#running-browser-tests)
+
+<a name="introduction"></a>
+## Introduction
+
+A browser test opens your application in a real Chrome, uses it as a person would, and checks what the page shows. It runs the page's JavaScript, follows its redirects, and submits its forms, so it tests what an [HTTP test](testing.md#making-requests) can't:
+
+```rust
+use app::models::User;
+use laravel::testing::prelude::*;
+
+#[laravel::test]
+async fn users_can_sign_in(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    app.visit("/login")
+        .await
+        .fill("email", &user.email)
+        .fill("password", "password")
+        .press("Sign in")
+        .assert_path_is("/dashboard")
+        .assert_see("Welcome back")
+        .await;
+
+    Ok(())
+}
+```
+
+The method names follow [Pest's browser plugin](https://pestphp.com/docs/browser-testing), in snake case.
+
+<a name="installation"></a>
+## Installation
+
+Browser tests drive Chrome through the [`agent-browser`](https://github.com/vercel-labs/agent-browser) command-line tool, version 0.38 or newer. Install it and its Chrome once:
+
+```shell
+npm i -g agent-browser && agent-browser install
+```
+
+A browser test that can't find `agent-browser` fails with the same instructions.
+
+<a name="visiting-pages"></a>
+## Visiting pages
+
+`app.visit(url)` returns a page to visit. Awaiting it serves your test's application on a free port of `127.0.0.1`, starts a browser, and opens the page:
+
+```rust
+let page = app.visit("/").await;
+```
+
+A path, and a URL on `APP_URL`'s origin, go to the test's server. Other URLs open as they are. The pages a test visits share one browser, so they share its cookies and session.
+
+The browser's requests reach the test's own application. They see the rows the test created inside [`refresh_database`](testing.md#refreshing-the-database)'s transaction, the [fakes](testing.md#fakes) and [swapped services](testing.md#swapping-services) the test set up, and its [clock](testing.md#time-travel). The requests share the test's one database connection, so they run one query at a time.
+
+Routes and URLs that a request generates, such as a redirect to a named route, use the host and port the browser asked for, so they lead back to the test's server. Values read straight from the configuration, such as `app_url` in a view, keep `APP_URL`.
+
+<a name="acting-as-a-user"></a>
+### Acting as a user
+
+To start signed in, call `acting_as` before you await the visit:
+
+```rust
+app.visit("/dashboard").acting_as(&user).await.assert_see("Welcome back").await;
+```
+
+The browser's first request that starts a session gets one with the user logged in, as `Auth::login` stores it. From then on, the user stays signed in through that session, so signing out in the browser signs the user out.
+
+<a name="cookies"></a>
+### Cookies
+
+`cookie` sets a cookie in the browser before the visit. The application reads its plain value, even through the `web` group's cookie encryption:
+
+```rust
+app.visit("/").cookie("theme", "dark").await.assert_see("Dark mode").await;
+```
+
+<a name="finding-elements"></a>
+## Finding elements
+
+Methods that take a selector find elements by the first of these rules that applies:
+
+1. A string that looks like CSS, such as `#total`, `.alert`, or `input[type=email]`, is CSS.
+2. `@name` finds elements whose `data-test` or `data-testid` attribute is `name`.
+3. Otherwise, the elements whose `id` is the string, then the elements whose `name` is the string, then the elements whose text is exactly the string, such as a button's label.
+
+```rust
+page.fill("email", "taylor@example.com") // name="email"
+    .click("@save")                       // data-test="save"
+    .press("Sign in")                     // the button labeled "Sign in"
+    .assert_see_in(".alert", "Saved")     // CSS
+    .await;
+```
+
+When several elements match, a step uses the first one it can, such as the first visible, enabled one for a click. `press` prefers buttons and links over other elements with the same text.
+
+<a name="waiting"></a>
+## Waiting
+
+Page methods queue steps and return the page, so they chain. Awaiting the page runs the steps in order and returns the page, ready for more steps.
+
+Assertions retry for up to 5 seconds, and so does each step's search for its element. A step therefore waits for content that a script or a slow request adds, without a sleep. Steps that change the page, such as `click`, `press`, `keys`, `drag`, `append`, `type_slowly`, `navigate`, `back`, `forward`, and `refresh`, run once, so a slow page can't make them run twice. After a click, a key press, or a drag, the page waits for any navigation it started.
+
+<a name="interacting-with-the-page"></a>
+## Interacting with the page
+
+| Method | What it does |
+| --- | --- |
+| `click(selector)` | Clicks the element. |
+| `right_click(selector)` | Clicks the element with the right mouse button. |
+| `press(button)` | Clicks a button or link, such as by its label. |
+| `submit()` | Clicks the page's first submit button. |
+| `fill(field, value)` | Replaces the field's value. |
+| `type_text(field, value)` | Replaces the field's value. Pest calls it `type`, which Rust reserves. |
+| `type_slowly(field, value)` | Types one key at a time, 100 milliseconds apart, after the field's value. |
+| `append(field, value)` | Adds to the end of the field's value. |
+| `clear(field)` | Empties the field. |
+| `select(field, option)` | Selects options by value or label: `"admin"`, or `["admin", "editor"]`. |
+| `check(field)`, `uncheck(field)` | Checks or unchecks a checkbox. |
+| `radio(field, value)` | Selects the radio button with that value. |
+| `attach(field, path)` | Chooses a file for a file input. A relative path starts at your application's base path. |
+| `keys(selector, keys)` | Focuses the element and presses keys, such as `"Enter"` or `["Shift+a", "Enter"]`. |
+| `hover(selector)` | Moves the mouse over the element. |
+| `drag(from, to)` | Drags one element onto another. |
+| `navigate(url)` | Opens another URL. |
+| `back()`, `forward()`, `refresh()` | Moves through the browser's history or reloads. |
+| `resize(width, height)` | Resizes the viewport. |
+
+<a name="reading-the-page"></a>
+## Reading the page
+
+Getters run the queued steps, then return a value:
+
+```rust
+let page = app.visit("/cart").await.click("Add to cart").await;
+
+let total = page.text("#total").await;
+let quantity = page.value("quantity").await;
+let href = page.attribute("a.checkout", "href").await; // Option<String>
+let url = page.url().await;
+let html = page.content().await;
+let theme = page.script("localStorage.getItem('theme')").await; // serde_json::Value
+```
+
+`text`, `value`, and `attribute` wait for their element as assertions do. `script` runs once, and accepts an expression, a function, or a body that starts with `return`.
+
+<a name="available-assertions"></a>
+## Available assertions
+
+<a name="content-assertions"></a>
+### Content assertions
+
+`assert_see` and `assert_dont_see` look for visible text anywhere on the page, without regard to letter case or extra whitespace. `assert_see_in`, `assert_dont_see_in`, `assert_see_anything_in`, and `assert_see_nothing_in` look in one element. `assert_title` and `assert_title_contains` check the page's title, and `assert_source_has`, `assert_source_missing`, `assert_source_in_has`, and `assert_source_in_missing` check its HTML.
+
+`assert_count(selector, count)` counts matching elements. `assert_visible`, `assert_missing`, `assert_present`, and `assert_not_present` check whether elements show or exist, and `assert_see_link` and `assert_dont_see_link` check links. `assert_attribute`, `assert_attribute_missing`, `assert_attribute_contains`, `assert_attribute_doesnt_contain`, `assert_aria_attribute`, and `assert_data_attribute` check an element's attributes. `assert_focused` and `assert_not_focused` check the focus.
+
+`assert_script(expression, expected)` compares the value of JavaScript with `expected` as JSON:
+
+```rust
+page.assert_script("window.cart.items.length", 2).await;
+```
+
+<a name="form-assertions"></a>
+### Form assertions
+
+`assert_value` and `assert_value_is_not` check a field's value, and `assert_selected` and `assert_not_selected` a select box's. `assert_checked`, `assert_not_checked`, and `assert_indeterminate` check checkboxes, and `assert_radio_selected` and `assert_radio_not_selected` radio buttons. `assert_enabled` and `assert_disabled` check fields, and `assert_button_enabled` and `assert_button_disabled` buttons.
+
+<a name="url-assertions"></a>
+### URL assertions
+
+`assert_url_is`, `assert_path_is`, `assert_path_is_not`, `assert_path_begins_with`, `assert_path_ends_with`, and `assert_path_contains` check the page's URL and path. `assert_scheme_is`, `assert_host_is`, and `assert_port_is` check its parts, each with an `_is_not` form, and `assert_fragment_is`, `assert_fragment_begins_with`, and `assert_fragment_is_not` its fragment. `assert_query_string_has(name, value)`, `assert_query_string_present`, and `assert_query_string_missing` check its query string. In the expected URL, path, scheme, host, port, and fragment, `*` matches anything:
+
+```rust
+page.assert_path_is("/users/*/edit").await;
+```
+
+Where Pest takes a route's name, `assert_route` takes its handler and parameters, as [`assert_redirect_to_route`](testing.md#redirect-assertions) does:
+
+```rust
+page.assert_route(users::show, user.id).await;
+```
+
+<a name="console-assertions"></a>
+### Console assertions
+
+`assert_no_javascript_errors` fails when a page of the test threw an uncaught error, and `assert_no_console_logs` when one wrote to the console. Errors and messages only accumulate, so these assertions don't wait.
+
+<a name="failures-and-debugging"></a>
+## Failures and debugging
+
+When a step fails, the test panics with the step, why it failed, the page's URL and title, the page's console and JavaScript errors, errors your application reported while serving the browser, the path of a screenshot, and the page's accessibility tree:
+
+```text
+the browser step `assert_see("Welcome back")` failed: expected to see `Welcome back`, but it isn't on the page or isn't visible
+
+Page: http://127.0.0.1:41723/login (Sign in)
+Screenshot: /tmp/laravel-rust-browsers/screenshots/auth--users_can_sign_in.png
+
+Accessibility snapshot:
+- heading "Sign in" [level=1, ref=e1]
+- textbox "Email" [ref=e2]: taylor@example.com
+- paragraph: These credentials do not match our records.
+
+at tests/auth.rs:14:10
+```
+
+Two environment variables help you look at the browser yourself:
+
+```shell
+BROWSER_HEADED=true cargo test users_can_sign_in
+
+BROWSER_DEBUG=true cargo test users_can_sign_in -- --nocapture
+```
+
+`BROWSER_HEADED=true` shows the browser window. `BROWSER_DEBUG=true` also shows it, and keeps it open on a failure until you press Enter.
+
+<a name="running-browser-tests"></a>
+## Running browser tests
+
+Browser tests run with `cargo test`, like your other tests. Each test that visits a page starts its own Chrome, which takes about 400 MB, so Laravel runs at most 4 browsers at once across every test thread and process, or half your CPU cores if that's fewer. Set `BROWSER_MAX_SESSIONS` to change the limit.
+
+To keep `cargo test` fast, or to run it where Chrome isn't installed, you may put your browser tests in a test target of their own with `test = false`, and run them with `cargo test --test browser`:
+
+```toml
+[[test]]
+name = "browser"
+path = "tests/browser.rs"
+test = false
+```
