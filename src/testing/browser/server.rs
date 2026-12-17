@@ -14,7 +14,7 @@ use tower::ServiceExt;
 
 use super::driver::Session;
 use crate::cookie::PlaintextCookies;
-use crate::errors::RecordReports;
+use crate::errors::{Handled, RecordReports};
 use crate::foundation::Application;
 use crate::session::SessionSeed;
 
@@ -55,6 +55,8 @@ impl Browser {
 
     async fn start(application: &Application) -> Self {
         let debug = flag("BROWSER_DEBUG");
+        // Check for the driver before waiting for a slot, so a missing driver fails at once...
+        super::driver::check_version().await;
         let slot = lease().await;
 
         let listener = tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
@@ -145,6 +147,15 @@ fn router(application: &Application, served: Arc<Served>) -> axum::Router {
             }
 
             let response = inner.oneshot(request).await;
+            // An error that failed the request is on the response, not among the reports...
+            if let Ok(response) = &response
+                && let Some(handled) = response
+                    .extensions()
+                    .get::<Handled>()
+                    .filter(|handled| handled.reported)
+            {
+                lock(&served.reports.0).push(Arc::clone(&handled.error));
+            }
             // Once a response starts a session, the session keeps the user, and logging out ends it...
             let started = response.as_ref().is_ok_and(|response| {
                 response

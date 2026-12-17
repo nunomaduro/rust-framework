@@ -132,7 +132,7 @@ fn not_installed() -> ! {
 }
 
 /// Check once per process that `agent-browser` is installed and new enough.
-async fn check_version() {
+pub(super) async fn check_version() {
     static CHECKED: OnceCell<()> = OnceCell::const_new();
 
     CHECKED
