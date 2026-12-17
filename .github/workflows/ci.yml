@@ -270,6 +270,39 @@ jobs:
           cargo test --all-features --test http -- --include-ignored \
             --skip storage_laravel_cloud::
 
+  test-browser:
+    name: Tests (Browser)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Install agent-browser and Chrome
+        run: |
+          npm i -g agent-browser@0.38.1
+          agent-browser install --with-deps
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: all-features-root
+          cache-on-failure: true
+
+      - name: Test browser suite
+        run: cargo test --all-features --test browser
+
+      - name: Upload failure screenshots
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: browser-screenshots
+          path: /tmp/laravel-rust-browsers/screenshots
+          if-no-files-found: ignore
+
   test-queue:
     name: Tests (Queue)
     runs-on: ubuntu-latest

@@ -2,6 +2,10 @@
 
 ## [Unreleased](https://github.com/laravel/rust-framework/compare/v0.4.0...0.x)
 
+### Browser testing
+
+Use `app.visit("/login")` to open your application in a real Chrome, click, type, and submit forms, and assert on what the page shows, as [Pest's browser plugin](https://pestphp.com/docs/browser-testing) does. The browser's requests reach the test's own application, so they see the test's rows, fakes, and clock. Assertions wait up to 5 seconds for the page to catch up. A failure shows the step, the page's URL, its console errors, a screenshot, and its accessibility tree. Browser tests need [`agent-browser`](https://github.com/vercel-labs/agent-browser). To learn more, check out the [browser testing guide](docs/browser-testing.md).
+
 ### Lost database connections
 
 Before reusing a database connection, Laravel now pings it if it has been idle for more than one second instead of one minute. Laravel sends no pings while the pool is idle.
