@@ -1,0 +1,1071 @@
+//! Ports of Pest's browser tests for the methods that use the page: typing, clicking, choosing,
+//! and the getters that read the result.
+
+use std::time::{Duration, Instant};
+
+use laravel::Application;
+use laravel::axum::response::Html;
+use serde_json::json;
+
+use crate::browser_support::{browse, html, remove, routes, temporary_file};
+
+// Append
+
+#[test]
+fn may_append_text_to_an_input_field() {
+    browse(
+        html(r#"<input id="name" name="name" type="text" value="John">"#),
+        async |app: Application| {
+            let page = app.visit("/").await.append("name", " Doe").await;
+            assert_eq!(page.value("#name").await, "John Doe");
+        },
+    );
+}
+
+#[test]
+fn may_append_text_to_an_empty_input_field() {
+    browse(
+        html(r#"<input id="name" name="name" type="text">"#),
+        async |app: Application| {
+            let page = app.visit("/").await.append("#name", "John Doe").await;
+            assert_eq!(page.value("#name").await, "John Doe");
+        },
+    );
+}
+
+#[test]
+fn may_append_text_to_a_textarea() {
+    browse(
+        html(r#"<textarea id="message" name="message">Hello</textarea>"#),
+        async |app: Application| {
+            let page = app.visit("/").await.append("#message", " World").await;
+            assert_eq!(page.value("#message").await, "Hello World");
+        },
+    );
+}
+
+// Clear
+
+#[test]
+fn may_clear_an_input_field() {
+    browse(
+        html(r#"<input id="name" name="name" type="text" value="John Doe">"#),
+        async |app: Application| {
+            let page = app.visit("/").await.clear("#name").await;
+            assert_eq!(page.value("#name").await, "");
+        },
+    );
+}
+
+#[test]
+fn may_clear_a_textarea() {
+    browse(
+        html(r#"<textarea id="message" name="message">Hello World</textarea>"#),
+        async |app: Application| {
+            let page = app.visit("/").await.clear("#message").await;
+            assert_eq!(page.value("#message").await, "");
+        },
+    );
+}
+
+#[test]
+fn may_clear_a_field_and_then_type_new_text() {
+    browse(
+        html(r#"<input id="name" name="name" type="text" value="John Doe">"#),
+        async |app: Application| {
+            let page = app
+                .visit("/")
+                .await
+                .clear("#name")
+                .type_text("#name", "Jane Smith")
+                .await;
+            assert_eq!(page.value("#name").await, "Jane Smith");
+        },
+    );
+}
+
+// Fill and type
+
+#[test]
+fn may_fill_text_in_an_input_field_and_a_textarea() {
+    browse(
+        html(r#"<input id="name" name="name" type="text"><textarea id="message" name="message"></textarea>"#),
+        async |app: Application| {
+            let page = app
+                .visit("/")
+                .await
+                .fill("#name", "John Doe")
+                .fill("#message", "Hello World")
+                .await;
+            assert_eq!(page.value("#name").await, "John Doe");
+            assert_eq!(page.value("#message").await, "Hello World");
+        },
+    );
+}
+
+#[test]
+fn fill_replaces_what_the_field_holds() {
+    browse(
+        html(r#"<input id="name" name="name" type="text" value="Initial Value">"#),
+        async |app: Application| {
+            let page = app.visit("/").await.fill("#name", "John Doe").await;
+            assert_eq!(page.value("#name").await, "John Doe");
+        },
+    );
+}
+
+#[test]
+fn fill_sets_a_value_that_starts_with_two_dashes() {
+    browse(
+        html(r#"<input id="name" name="name" type="text">"#),
+        async |app: Application| {
+            let page = app.visit("/").await.fill("name", "--help").await;
+            assert_eq!(page.value("#name").await, "--help");
+        },
+    );
+}
+
+#[test]
+fn can_fill_an_input_with_exact_match_css_selectors() {
+    browse(
+        html(r#"<form><input type="text" name="username" id="username" value="Initial Value"></form>"#),
+        async |app: Application| {
+            let mut page = app.visit("/").await;
+            for selector in [
+                "[name]",
+                r#"[name*="username"]"#,
+                r#"[name^="username"]"#,
+                r#"[name$="username"]"#,
+                r#"input[name="username"]"#,
+            ] {
+                page = page.refresh().fill(selector, "New Username").await;
+                assert_eq!(page.value("#username").await, "New Username", "with `{selector}`");
+            }
+        },
+    );
+}
+
+#[test]
+fn may_type_text_in_an_input_field_and_a_textarea() {
+    browse(
+        html(r#"<input id="name" name="name" type="text" value="Initial Value"><textarea id="message"></textarea>"#),
+        async |app: Application| {
+            let page = app
+                .visit("/")
+                .await
+                .type_text("#name", "John Doe")
+                .type_text("#message", "Hello World")
+                .await;
+            assert_eq!(page.value("#name").await, "John Doe");
+            assert_eq!(page.value("#message").await, "Hello World");
+        },
+    );
+}
+
+#[test]
+fn may_type_text_slowly_after_what_the_field_holds() {
+    browse(
+        html(
+            r#"<input id="name" name="name" type="text" value="Hi ">
+            <script>window.keys = 0; document.getElementById("name").addEventListener("keydown", () => window.keys++);</script>"#,
+        ),
+        async |app: Application| {
+            let page = app.visit("/").await;
+            let started = Instant::now();
+            let page = page.type_slowly("#name", "John Doe").await;
+            let elapsed = started.elapsed();
+
+            assert_eq!(page.value("#name").await, "Hi John Doe");
+            assert_eq!(page.script("window.keys").await, json!(8));
+            assert!(
+                elapsed >= Duration::from_millis(700),
+                "8 keys 100 ms apart took only {elapsed:?}"
+            );
+        },
+    );
+}
+
+#[test]
+fn type_slowly_types_non_ascii_characters_and_a_newline_into_a_textarea() {
+    browse(
+        html(
+            r#"<textarea id="message">Hi </textarea>
+            <script>window.enters = 0; document.getElementById("message").addEventListener("keydown", (e) => { if (e.key === "Enter") window.enters++; });</script>"#,
+        ),
+        async |app: Application| {
+            let page = app.visit("/").await.type_slowly("#message", "héllo\nwörld ✓").await;
+            assert_eq!(page.value("#message").await, "Hi héllo\nwörld ✓");
+            assert_eq!(page.script("window.enters").await, json!(1));
+        },
+    );
+}
+
+// The selector rules of Pest's `GuessLocator`
+
+#[test]
+fn a_selector_finds_an_id_before_a_name_and_a_name_before_text() {
+    browse(
+        html(
+            r#"<input name="email" id="by-name"><input id="email"><label>phone</label><input name="phone">
+            <button type="button" onclick="this.textContent = 'Save clicked'">Save draft</button>
+            <button type="button" onclick="this.textContent = 'Clicked'">Save</button>"#,
+        ),
+        async |app: Application| {
+            let page = app
+                .visit("/")
+                .await
+                .fill("email", "by id")
+                .fill("phone", "by name")
+                .click("Save")
+                .await;
+            assert_eq!(page.value("#email").await, "by id");
+            assert_eq!(page.value("#by-name").await, "");
+            assert_eq!(page.value("[name=phone]").await, "by name");
+            page.assert_see("Save draft").assert_see("Clicked").await;
+        },
+    );
+}
+
+#[test]
+fn an_at_selector_finds_data_test_and_data_testid() {
+    browse(
+        html(r#"<input data-test="first"><input data-testid="second">"#),
+        async |app: Application| {
+            let page = app.visit("/").await.fill("@first", "one").fill("@second", "two").await;
+            assert_eq!(page.value("[data-test=first]").await, "one");
+            assert_eq!(page.value("[data-testid=second]").await, "two");
+        },
+    );
+}
+
+// Elements that appear late
+
+#[test]
+fn steps_wait_for_an_element_that_a_script_adds_late() {
+    browse(
+        html(
+            r#"<div id="slot"></div>
+            <script>
+                setTimeout(() => {
+                    document.getElementById("slot").innerHTML =
+                        '<button type="button" onclick="document.getElementById(\'result\').textContent = \'Late clicked\'">Late button</button>'
+                        + '<input name="late-field"><p id="late-text">Late text</p><div id="result"></div>';
+                }, 800);
+            </script>"#,
+        ),
+        async |app: Application| {
+            let page = app.visit("/").await;
+            let started = Instant::now();
+            let page = page.click("Late button").assert_see_in("#result", "Late clicked").await;
+            assert!(started.elapsed() >= Duration::from_millis(500), "the click didn't wait");
+
+            let page = page.refresh().fill("late-field", "Filled late").await;
+            assert_eq!(page.value("late-field").await, "Filled late");
+
+            let page = page.refresh().assert_see("Late text").await;
+
+            let page = page.refresh().await;
+            assert_eq!(page.text("#late-text").await, "Late text");
+        },
+    );
+}
+
+// Click
+
+#[test]
+fn may_click_a_link() {
+    browse(
+        routes(|route| {
+            route.get("/", || async { Html(r#"<a href="/about">About Us</a>"#) });
+            route.get("/about", || async { Html("About Page") });
+        }),
+        async |app: Application| {
+            app.visit("/")
+                .await
+                .assert_path_is("/")
+                .click("About Us")
+                .assert_path_is("/about")
+                .assert_see("About Page")
+                .await;
+        },
+    );
+}
+
+#[test]
+fn may_click_a_javascript_link_that_takes_a_few_milliseconds_to_redirect() {
+    browse(
+        routes(|route| {
+            route.get("/", || async {
+                Html(
+                    r#"<a href="/about" id="about-link">Really</a>
+                    <button id="click-about">Click About</button>
+                    <script>
+                        document.getElementById("click-about").addEventListener("click", function () {
+                            setTimeout(function () { document.getElementById("about-link").click(); }, 1);
+                        });
+                    </script>"#,
+                )
+            });
+            route.get("/about", || async { Html("About Page") });
+        }),
+        async |app: Application| {
+            app.visit("/")
+                .await
+                .click("Click About")
+                .assert_path_is("/about")
+                .assert_see("About Page")
+                .await;
+        },
+    );
+}
+
+#[test]
+fn may_click_a_link_with_an_id_selector() {
+    browse(
+        routes(|route| {
+            route.get("/", || async {
+                Html(r#"<a id="about-link" href="/about">About Us</a>"#)
+            });
+            route.get("/about", || async { Html("About Page") });
+        }),
+        async |app: Application| {
+            app.visit("/").await.click("#about-link").assert_see("About Page").await;
+        },
+    );
+}
+
+#[test]
+fn can_click_elements_via_exact_match_css_selectors() {
+    browse(
+        html(
+            r#"<form>
+                <button type="button" value="Click Me" name="test" onclick="document.getElementById('result').textContent = 'Button Clicked'">Click</button>
+                <div id="result"></div>
+            </form>"#,
+        ),
+        async |app: Application| {
+            let mut page = app.visit("/").await;
+            for selector in [
+                "[name]",
+                r#"[name*="test"]"#,
+                r#"[name^="test"]"#,
+                r#"[name$="test"]"#,
+                r#"button[name="test"]"#,
+            ] {
+                page = page.refresh().click(selector).await;
+                assert_eq!(page.text("#result").await, "Button Clicked", "with `{selector}`");
+            }
+        },
+    );
+}
+
+#[test]
+fn clicks_only_once_when_the_page_takes_longer_than_an_attempt_to_handle_the_click() {
+    browse(
+        html(
+            r#"<button id="slow" type="button">Slow</button>
+            <span id="clicks">0</span>
+            <script>
+                let clicks = 0;
+                document.getElementById("slow").addEventListener("click", function () {
+                    clicks += 1;
+                    document.getElementById("clicks").textContent = String(clicks);
+                    if (clicks === 1) {
+                        const until = performance.now() + 1500;
+                        while (performance.now() < until) {}
+                    }
+                });
+            </script>"#,
+        ),
+        async |app: Application| {
+            let page = app.visit("/").await.click("#slow").await;
+            assert_eq!(page.text("#clicks").await, "1");
+        },
+    );
+}
+
+#[test]
+fn a_click_on_a_disabled_button_waits_and_fails() {
+    browse(
+        html(r#"<button type="button" disabled onclick="this.textContent = 'Clicked'">Save</button>"#),
+        async |app: Application| {
+            let page = app.visit("/").await;
+            let (message, _) = crate::browser_support::failure(async move { drop(page.click("Save").await) }).await;
+            assert!(
+                message.contains(
+                    "the browser step `click(\"Save\")` failed: the element matching `Save` isn't visible and enabled"
+                ),
+                "{message}"
+            );
+        },
+    );
+}
+
+// Right click
+
+#[test]
+fn can_right_click_an_element_by_id_and_by_text() {
+    browse(
+        html(
+            r#"<div id="result"></div>
+            <button id="test-button" oncontextmenu="document.getElementById('result').textContent = 'Right clicked'; return false;">Right Click Me</button>
+            <div onclick="document.getElementById('result').textContent = 'Left clicked'" oncontextmenu="document.getElementById('result').textContent = 'Text right clicked'; return false;">Click me with right button</div>"#,
+        ),
+        async |app: Application| {
+            let page = app.visit("/").await.right_click("#test-button").await;
+            assert_eq!(page.text("#result").await, "Right clicked");
+            let page = page.right_click("Click me with right button").await;
+            assert_eq!(page.text("#result").await, "Text right clicked");
+        },
+    );
+}
+
+#[test]
+fn right_click_fires_contextmenu_with_the_right_button_and_not_click() {
+    browse(
+        html(
+            r#"<button id="target" type="button">Target</button><p id="events"></p>
+            <script>
+                const target = document.getElementById("target");
+                const log = (name) => (e) => { document.getElementById("events").textContent += `${name}:${e.button};`; };
+                target.addEventListener("mousedown", log("mousedown"));
+                target.addEventListener("click", log("click"));
+                target.addEventListener("contextmenu", (e) => { e.preventDefault(); log("contextmenu")(e); });
+            </script>"#,
+        ),
+        async |app: Application| {
+            let page = app.visit("/").await.right_click("#target").await;
+            assert_eq!(page.text("#events").await, "mousedown:2;contextmenu:2;");
+        },
+    );
+}
+
+#[test]
+fn right_click_scrolls_an_element_below_the_fold_into_view() {
+    browse(
+        html(
+            r#"<div style="height: 3000px"></div>
+            <div id="result"></div>
+            <span id="far" oncontextmenu="document.getElementById('result').textContent = 'Far right clicked'; return false;">Far</span>"#,
+        ),
+        async |app: Application| {
+            let page = app.visit("/").await.right_click("#far").await;
+            assert_eq!(page.text("#result").await, "Far right clicked");
+        },
+    );
+}
+
+#[test]
+fn can_right_click_on_different_element_types() {
+    browse(
+        html(
+            r##"<div id="result"></div>
+            <button id="button" oncontextmenu="document.getElementById('result').textContent = 'button'; return false;">Button</button>
+            <div id="div" oncontextmenu="document.getElementById('result').textContent = 'div'; return false;">Div</div>
+            <span id="span" oncontextmenu="document.getElementById('result').textContent = 'span'; return false;">Span</span>
+            <a href="#" id="link" oncontextmenu="document.getElementById('result').textContent = 'link'; return false;">Link</a>"##,
+        ),
+        async |app: Application| {
+            let mut page = app.visit("/").await;
+            for element in ["button", "div", "span", "link"] {
+                page = page.right_click(&format!("#{element}")).await;
+                assert_eq!(page.text("#result").await, element);
+            }
+        },
+    );
+}
+
+#[test]
+fn can_assert_a_context_menu_opens_on_right_click() {
+    browse(
+        html(
+            r#"<div id="target" oncontextmenu="document.getElementById('context-menu').style.display = 'block'; return false;">Right click me</div>
+            <div id="context-menu" role="menu" style="display: none; position: absolute; background: white; border: 1px solid black;">
+                <div role="menuitem">Copy</div>
+                <div role="menuitem">Paste</div>
+                <div role="menuitem">Delete</div>
+                <div role="menuitem">Properties</div>
+            </div>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .await
+                .assert_missing("#context-menu")
+                .assert_dont_see("Copy")
+                .assert_dont_see("Properties")
+                .right_click("#target")
+                .assert_visible("#context-menu")
+                .assert_see("Copy")
+                .assert_see("Paste")
+                .assert_see("Delete")
+                .assert_see("Properties")
+                .await;
+        },
+    );
+}
+
+// Press
+
+#[test]
+fn may_press_a_button_by_text_name_and_data_test() {
+    browse(
+        html(
+            r#"<form>
+                <button type="button" name="submit-btn" data-test="my-button" onclick="document.getElementById('result').textContent += 'pressed;'">Submit</button>
+                <div id="result"></div>
+            </form>"#,
+        ),
+        async |app: Application| {
+            let page = app
+                .visit("/")
+                .await
+                .press("Submit")
+                .press("submit-btn")
+                .press("@my-button")
+                .await;
+            assert_eq!(page.text("#result").await, "pressed;pressed;pressed;");
+        },
+    );
+}
+
+#[test]
+fn may_press_an_input_button_by_value_name_and_data_test() {
+    browse(
+        html(
+            r#"<form>
+                <input type="button" name="input-button" data-test="my-button" value="Click Me" onclick="document.getElementById('result').textContent += 'input;'">
+                <div id="result"></div>
+            </form>"#,
+        ),
+        async |app: Application| {
+            let page = app
+                .visit("/")
+                .await
+                .press("Click Me")
+                .press("input-button")
+                .press("@my-button")
+                .await;
+            assert_eq!(page.text("#result").await, "input;input;input;");
+        },
+    );
+}
+
+#[test]
+fn press_prefers_a_button_to_other_elements_with_the_same_text() {
+    browse(
+        html(
+            r#"<h1 onclick="document.getElementById('result').textContent = 'heading'">Publish</h1>
+            <button type="button" onclick="document.getElementById('result').textContent = 'button'">Publish</button>
+            <div id="result"></div>"#,
+        ),
+        async |app: Application| {
+            let page = app.visit("/").await.press("Publish").await;
+            assert_eq!(page.text("#result").await, "button");
+        },
+    );
+}
+
+// Submit
+
+#[test]
+fn may_submit_a_form() {
+    browse(
+        html(
+            r##"<form id="form" action="#"><button type="submit">Send</button></form>
+            <span id="result">Not submitted</span>
+            <script>
+                document.getElementById("form").addEventListener("submit", function (event) {
+                    event.preventDefault();
+                    document.getElementById("result").textContent = "Submitted";
+                });
+            </script>"##,
+        ),
+        async |app: Application| {
+            let page = app.visit("/").await.submit().await;
+            assert_eq!(page.text("#result").await, "Submitted");
+        },
+    );
+}
+
+#[test]
+fn submits_only_once_when_the_page_takes_longer_than_an_attempt_to_handle_the_submit() {
+    browse(
+        html(
+            r##"<form id="form" action="#"><button type="submit">Send</button></form>
+            <span id="submits">0</span>
+            <script>
+                let submits = 0;
+                document.getElementById("form").addEventListener("submit", function (event) {
+                    event.preventDefault();
+                    submits += 1;
+                    document.getElementById("submits").textContent = String(submits);
+                    const until = performance.now() + 1500;
+                    while (performance.now() < until) {}
+                });
+            </script>"##,
+        ),
+        async |app: Application| {
+            let page = app.visit("/").await.submit().await;
+            assert_eq!(page.text("#submits").await, "1");
+        },
+    );
+}
+
+// Check, uncheck, and radio
+
+#[test]
+fn may_check_a_checkbox_whether_or_not_it_is_checked() {
+    browse(
+        html(
+            r#"<input type="checkbox" id="terms" name="terms"><label for="terms">I agree to the terms</label>
+            <input type="checkbox" id="news" name="news" checked>"#,
+        ),
+        async |app: Application| {
+            let page = app.visit("/").await.check("terms").check("news").await;
+            assert_eq!(
+                page.script("() => document.querySelector('input[name=terms]').checked")
+                    .await,
+                json!(true)
+            );
+            assert_eq!(
+                page.script("() => document.querySelector('input[name=news]').checked")
+                    .await,
+                json!(true)
+            );
+        },
+    );
+}
+
+#[test]
+fn may_check_a_checkbox_with_a_specific_value() {
+    browse(
+        html(
+            r#"<input type="checkbox" id="option1" name="options[]" value="1"><label for="option1">Option 1</label>
+            <input type="checkbox" id="option2" name="options[]" value="2"><label for="option2">Option 2</label>"#,
+        ),
+        async |app: Application| {
+            let page = app
+                .visit("/")
+                .await
+                .check(r#"input[name="options[]"][value="2"]"#)
+                .await;
+            assert_eq!(
+                page.script("document.querySelector('#option2').checked").await,
+                json!(true)
+            );
+            assert_eq!(
+                page.script("document.querySelector('#option1').checked").await,
+                json!(false)
+            );
+        },
+    );
+}
+
+#[test]
+fn may_uncheck_a_checkbox_whether_or_not_it_is_checked() {
+    browse(
+        html(r#"<input type="checkbox" id="terms" name="terms" checked><input type="checkbox" id="news" name="news">"#),
+        async |app: Application| {
+            let page = app.visit("/").await.uncheck("terms").uncheck("news").await;
+            assert_eq!(
+                page.script("document.querySelector('#terms').checked").await,
+                json!(false)
+            );
+            assert_eq!(
+                page.script("document.querySelector('#news').checked").await,
+                json!(false)
+            );
+        },
+    );
+}
+
+#[test]
+fn may_uncheck_a_checkbox_with_a_specific_value() {
+    browse(
+        html(
+            r#"<input type="checkbox" id="option1" name="options" value="1" checked>
+            <input type="checkbox" id="option2" name="options" value="2" checked>"#,
+        ),
+        async |app: Application| {
+            let page = app.visit("/").await.uncheck("input[name=options][value='2']").await;
+            assert_eq!(
+                page.script("document.querySelector('#option1').checked").await,
+                json!(true)
+            );
+            assert_eq!(
+                page.script("document.querySelector('#option2').checked").await,
+                json!(false)
+            );
+        },
+    );
+}
+
+#[test]
+fn may_select_a_radio_button_by_name_and_by_id() {
+    browse(
+        html(
+            r#"<input type="radio" id="male" name="gender" value="male"><label for="male">Male</label>
+            <input type="radio" id="female" name="gender" value="female"><label for="female">Female</label>
+            <input type="radio" id="option1" name="option" value="1"><input type="radio" id="option2" name="option" value="2">"#,
+        ),
+        async |app: Application| {
+            let page = app
+                .visit("/")
+                .await
+                .radio("gender", "female")
+                .radio("#option2", "2")
+                .await;
+            assert_eq!(
+                page.script("document.querySelector('#female').checked").await,
+                json!(true)
+            );
+            assert_eq!(
+                page.script("document.querySelector('#male').checked").await,
+                json!(false)
+            );
+            assert_eq!(
+                page.script("document.querySelector('#option2').checked").await,
+                json!(true)
+            );
+            assert_eq!(
+                page.script("document.querySelector('#option1').checked").await,
+                json!(false)
+            );
+        },
+    );
+}
+
+// Select
+
+#[test]
+fn may_select_an_option_by_value_or_label() {
+    browse(
+        html(
+            r#"<select name="country" data-testid="my-country-field">
+                <option value="us">United States</option>
+                <option value="ca">Canada</option>
+                <option value="mx">Mexico</option>
+            </select>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .await
+                .assert_value("@my-country-field", "us")
+                .select("country", "ca")
+                .assert_value("country", "ca")
+                .select("country", "Mexico")
+                .assert_value("country", "mx")
+                .await;
+        },
+    );
+}
+
+#[test]
+fn may_select_multiple_options() {
+    browse(
+        html(
+            r#"<select id="countries" name="countries[]" multiple>
+                <option value="us">United States</option>
+                <option value="ca">Canada</option>
+                <option value="mx">Mexico</option>
+            </select>"#,
+        ),
+        async |app: Application| {
+            let page = app.visit("/").await.select("countries", ["us", "Mexico"]).await;
+            let selected = page
+                .script(
+                    "() => Array.from(document.querySelector('#countries').options).filter(option => option.selected).map(option => option.value)",
+                )
+                .await;
+            assert_eq!(selected, json!(["us", "mx"]));
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "the browser step `select(\"country\", [\"fr\"])` failed")]
+fn may_not_select_an_option_that_does_not_exist() {
+    browse(
+        html(
+            r#"<select name="country">
+                <option value="us">United States</option>
+                <option value="ca">Canada</option>
+            </select>"#,
+        ),
+        async |app: Application| {
+            app.visit("/").await.select("country", "fr").await;
+        },
+    );
+}
+
+// Keys
+
+#[test]
+fn may_send_keys_to_an_element() {
+    browse(
+        html(
+            r#"<input id="input" type="text">
+            <script>
+                document.getElementById("input").addEventListener("keydown", function (e) {
+                    if (e.key === "Enter") this.value = "Enter pressed";
+                });
+            </script>"#,
+        ),
+        async |app: Application| {
+            let page = app.visit("/").await.keys("#input", "Enter").await;
+            assert_eq!(page.value("#input").await, "Enter pressed");
+        },
+    );
+}
+
+#[test]
+fn may_send_multiple_keys_to_an_element() {
+    browse(html(r#"<input id="input" type="text">"#), async |app: Application| {
+        let page = app.visit("/").await.keys("#input", ["a", "b", "c"]).await;
+        assert_eq!(page.value("input").await, "abc");
+    });
+}
+
+#[test]
+fn keys_wait_for_the_navigation_they_start() {
+    browse(
+        routes(|route| {
+            route.get("/", || async {
+                Html(r#"<form action="/search"><input name="q"></form>"#)
+            });
+            route.get("/search", || async { Html("<p>Results</p>") });
+        }),
+        async |app: Application| {
+            let page = app.visit("/").await.fill("q", "rust").keys("q", "Enter").await;
+            // The navigation finished before the step returned, so a read that doesn't retry sees it.
+            let url = page.script("location.pathname + location.search").await;
+            assert_eq!(url, json!("/search?q=rust"));
+        },
+    );
+}
+
+// Hover and drag
+
+#[test]
+fn may_hover_an_element() {
+    browse(
+        html(
+            r#"<style>
+                #after { display: none; }
+                #switch-text:hover #before { display: none; }
+                #switch-text:hover #after { display: inline; }
+            </style>
+            <div id="switch-text"><span id="before">before</span><span id="after">after</span></div>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .await
+                .assert_see("before")
+                .assert_dont_see("after")
+                .hover("#switch-text")
+                .assert_see("after")
+                .assert_dont_see("before")
+                .await;
+        },
+    );
+}
+
+const DRAG: &str = r#"<style>
+        .box { width: 100px; height: 100px; padding: 10px; margin: 10px; display: inline-block; }
+        #source { background-color: #f00; }
+        #target { background-color: #0f0; }
+    </style>
+    <div class="box" id="source" name="source" draggable="true">Drag me</div>
+    <div class="box" id="target" name="target">Drop here</div>
+    <div id="result"></div>
+    <script>
+        const result = document.getElementById("result");
+        document.getElementById("source").addEventListener("dragstart", (e) => e.dataTransfer.setData("text/plain", "dragged"));
+        document.getElementById("target").addEventListener("dragover", (e) => e.preventDefault());
+        document.getElementById("target").addEventListener("drop", (e) => {
+            e.preventDefault();
+            if (e.dataTransfer.getData("text/plain") === "dragged") result.textContent += "Element was dragged and dropped";
+        });
+    </script>"#;
+
+#[test]
+fn may_drag_an_element_to_another_element() {
+    browse(html(DRAG), async |app: Application| {
+        let page = app.visit("/").await.drag("#source", "#target").await;
+        assert_eq!(page.text("#result").await, "Element was dragged and dropped");
+    });
+}
+
+#[test]
+fn may_drag_an_element_to_another_element_using_element_names() {
+    browse(html(DRAG), async |app: Application| {
+        let page = app.visit("/").await.drag("source", "target").await;
+        assert_eq!(page.text("#result").await, "Element was dragged and dropped");
+    });
+}
+
+// Attach
+
+#[test]
+fn may_attach_a_file_by_name_and_by_id() {
+    browse(
+        html(r#"<form><input type="file" id="avatar" name="avatar"><input type="file" id="cv" name="cv"></form>"#),
+        async |app: Application| {
+            let avatar = temporary_file("avatar.txt", b"test content");
+            let cv = temporary_file("cv.txt", b"other content");
+            let page = app
+                .visit("/")
+                .await
+                .attach("avatar", avatar.clone())
+                .attach("#cv", cv.clone())
+                .await;
+            let names = page
+                .script("() => [document.querySelector('[name=avatar]').files[0].name, document.querySelector('#cv').files[0].size]")
+                .await;
+            remove(&avatar);
+            remove(&cv);
+            assert_eq!(names, json!(["avatar.txt", 13]));
+        },
+    );
+}
+
+#[test]
+fn attach_resolves_a_relative_path_against_the_base_path() {
+    browse(
+        html(r#"<input type="file" name="manifest">"#),
+        async |app: Application| {
+            let page = app.visit("/").await.attach("manifest", "Cargo.toml").await;
+            let name = page
+                .script("document.querySelector('[name=manifest]').files[0].name")
+                .await;
+            assert_eq!(name, json!("Cargo.toml"));
+        },
+    );
+}
+
+#[test]
+fn attaching_a_missing_file_fails_at_once() {
+    browse(
+        html(r#"<input type="file" name="avatar">"#),
+        async |app: Application| {
+            let missing = std::env::temp_dir()
+                .join("laravel-browser-tests-missing")
+                .join("nothing.txt");
+            let expected = format!("the file `{}` doesn't exist", missing.display());
+            let page = app.visit("/").await;
+            let (message, elapsed) =
+                crate::browser_support::failure(async move { drop(page.attach("avatar", missing).await) }).await;
+            assert!(message.contains(&expected), "{message}");
+            assert!(message.contains("the browser step `attach(\"avatar\", "), "{message}");
+            assert!(
+                elapsed < Duration::from_secs(3),
+                "the step took {elapsed:?}, not at once"
+            );
+        },
+    );
+}
+
+// Getters
+
+#[test]
+fn may_get_the_text_of_an_element_with_nested_elements() {
+    browse(
+        html(r#"<div id="content">Hello World</div><div id="nested">Hello <span>World</span></div>"#),
+        async |app: Application| {
+            let page = app.visit("/").await;
+            assert_eq!(page.text("#content").await, "Hello World");
+            assert_eq!(page.text("#nested").await, "Hello World");
+        },
+    );
+}
+
+#[test]
+fn may_get_an_attribute_of_an_element_or_none() {
+    browse(
+        html(r#"<a id="link" href="/about" title="About Us">About</a>"#),
+        async |app: Application| {
+            let page = app.visit("/").await;
+            assert_eq!(page.attribute("#link", "href").await.as_deref(), Some("/about"));
+            assert_eq!(page.attribute("#link", "title").await.as_deref(), Some("About Us"));
+            assert_eq!(page.attribute("#link", "rel").await, None);
+        },
+    );
+}
+
+#[test]
+fn may_run_a_script_on_the_page() {
+    browse(html(r#"<span id="value">Hello</span>"#), async |app: Application| {
+        let page = app.visit("/").await;
+        assert_eq!(
+            page.script(r#"() => document.getElementById("value").textContent"#)
+                .await,
+            json!("Hello")
+        );
+        assert_eq!(page.script("return 40 + 2").await, json!(42));
+        assert_eq!(page.script("Promise.resolve('awaited')").await, json!("awaited"));
+    });
+}
+
+#[test]
+fn runs_a_script_only_once_when_it_takes_longer_than_a_second() {
+    browse(html("<script>window.runs = 0;</script>"), async |app: Application| {
+        let page = app.visit("/").await;
+        page.script(
+            "() => {
+                window.runs += 1;
+                const until = performance.now() + 1500;
+                while (performance.now() < until) {}
+            }",
+        )
+        .await;
+        assert_eq!(page.script("() => window.runs").await, json!(1));
+    });
+}
+
+// Unawaited steps
+
+#[test]
+#[should_panic(expected = "the browser step `assert_see(\"Hello\")` never ran: await the page")]
+fn steps_that_are_never_awaited_panic_when_the_page_drops() {
+    browse(html("<p>Hello</p>"), async |app: Application| {
+        let page = app.visit("/").await;
+        drop(page.assert_see("Hello"));
+    });
+}
+
+#[test]
+fn a_page_whose_steps_all_ran_drops_quietly() {
+    browse(html("<p>Hello</p>"), async |app: Application| {
+        let page = app.visit("/").await.assert_see("Hello").await;
+        drop(page);
+    });
+}
+
+// Resize
+
+#[test]
+fn may_set_the_viewport_size() {
+    browse(
+        html(
+            r#"<style>
+                .mobile-only-element { display: none; }
+                @media screen and (max-width: 600px) { .mobile-only-element { display: block; } }
+            </style>
+            <div class="mobile-only-element">Only visible on mobile</div>"#,
+        ),
+        async |app: Application| {
+            let page = app
+                .visit("/")
+                .await
+                .assert_dont_see("Only visible on mobile")
+                .resize(600, 600)
+                .assert_see("Only visible on mobile")
+                .resize(800, 1200)
+                .await;
+            let size = page
+                .script("() => ({ width: window.innerWidth, height: window.innerHeight })")
+                .await;
+            assert_eq!(size, json!({ "width": 800, "height": 1200 }));
+        },
+    );
+}

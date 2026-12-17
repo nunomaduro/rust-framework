@@ -1,4 +1,10 @@
 //! Browser tests, which drive a real Chrome through `agent-browser`. `cargo test` skips them;
 //! run them with `cargo test --test browser`.
 
-mod browser_smoke;
+#[cfg(feature = "database-sqlite")]
+mod browser_application;
+mod browser_assertions;
+mod browser_attribute;
+mod browser_interactions;
+mod browser_support;
+mod browser_urls;

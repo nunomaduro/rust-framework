@@ -1,0 +1,460 @@
+//! How the browser reaches the test's application: its database rows, fakes, swapped services,
+//! signed-in user, redirects, uploads, and the report of a failed step.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
+
+use laravel::Application;
+use laravel::auth::{self, Auth, Authenticatable, Authenticate, Authenticated, RememberToken, UserProvider};
+use laravel::axum::response::Html;
+use laravel::container::Inject;
+use laravel::db;
+use laravel::event;
+use laravel::hash::PasswordHash;
+use laravel::http::{Redirect, UploadedFile};
+use laravel::model::create;
+use laravel::routing::Params;
+use laravel::validation::{Valid, Validate};
+use serde::Deserialize;
+
+use crate::browser_support::{browse, configure, failure, html, remove, routes, temporary_file};
+
+// A row the test creates
+
+db::migrations!(fn users_table = "tests/fixtures/migrations/users");
+
+/// A row of the `users` table, apart from the signed-in `User` below.
+mod rows {
+    use laravel::model::model;
+
+    #[model]
+    pub struct User {
+        pub id: i64,
+        pub email: String,
+    }
+}
+
+async fn list_members() -> laravel::Result<Html<String>> {
+    let emails = rows::User::query()
+        .order_by(rows::User::id)
+        .pluck(rows::User::email)
+        .await?;
+    let items = emails
+        .iter()
+        .map(|email| format!("<li>{email}</li>"))
+        .collect::<Vec<_>>()
+        .join("");
+    Ok(Html(format!("<ul id=\"members\">{items}</ul>")))
+}
+
+#[test]
+fn the_browser_sees_a_row_the_test_created_in_its_transaction() {
+    let app = configure()
+        .with_envs([("DATABASE_URL", "sqlite::memory:")])
+        .with_migrations(users_table())
+        .refresh_database()
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.get("/members", list_members);
+            });
+        })
+        .create();
+    browse(app, async |app: Application| {
+        create!(rows::User {
+            email: "taylor@laravel.com"
+        })
+        .await
+        .unwrap();
+        create!(rows::User {
+            email: "abigail@laravel.com"
+        })
+        .await
+        .unwrap();
+
+        app.visit("/members")
+            .await
+            .assert_count("#members li", 2)
+            .assert_see_in("#members", "taylor@laravel.com")
+            .assert_see_in("#members", "abigail@laravel.com")
+            .await;
+    });
+}
+
+// Fakes and swapped services
+
+struct OrderPlaced {
+    id: u64,
+}
+
+async fn place_order() -> laravel::Result<Redirect> {
+    event::dispatch(OrderPlaced { id: 42 }).await?;
+    Ok(Redirect::to("/placed"))
+}
+
+#[test]
+fn an_event_fake_records_what_a_browser_request_dispatched() {
+    let app = routes(|route| {
+        route.get("/", || async {
+            Html(r#"<form method="post" action="/orders"><button>Place order</button></form>"#)
+        });
+        route.post("/orders", place_order);
+        route.get("/placed", || async { Html("<p>Order placed</p>") });
+    });
+    browse(app, async |app: Application| {
+        let events = event::fake();
+        app.visit("/")
+            .await
+            .press("Place order")
+            .assert_path_is("/placed")
+            .assert_see("Order placed")
+            .await;
+        events
+            .assert_dispatched_times::<OrderPlaced>(1)
+            .assert_dispatched_where::<OrderPlaced>(|event| event.id == 42);
+    });
+}
+
+/// A service the application increments, which the test swaps for one it can read.
+#[derive(Default)]
+struct Saves(AtomicUsize);
+
+async fn save_slowly(saves: Inject<Saves>) -> Redirect {
+    saves.0.fetch_add(1, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    Redirect::to("/saved")
+}
+
+async fn saved(saves: Inject<Saves>) -> Html<String> {
+    Html(format!(
+        "<p id=\"saves\">Saved {} times</p>",
+        saves.0.load(Ordering::SeqCst)
+    ))
+}
+
+#[test]
+fn a_click_on_a_slow_form_posts_once_to_a_swapped_service() {
+    let app = configure()
+        .with_services(|services| {
+            services.instance(Saves::default());
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.get("/", || async {
+                    Html(r#"<form method="post" action="/save"><button>Save</button></form>"#)
+                });
+                route.post("/save", save_slowly);
+                route.get("/saved", saved);
+            });
+        })
+        .create();
+    browse(app, async |app: Application| {
+        let saves = app.swap(Saves::default());
+        let page = app.visit("/").await.click("Save").await;
+        // The click waited for the slow POST's navigation, so the page is already there.
+        assert_eq!(page.script("location.pathname").await, serde_json::json!("/saved"));
+        page.assert_see("Saved 1 times").await;
+        assert_eq!(saves.0.load(Ordering::SeqCst), 1);
+    });
+}
+
+// Acting as a user
+
+#[derive(Clone, Debug, Authenticatable)]
+struct User {
+    id: u64,
+    email: String,
+    password: Option<PasswordHash>,
+    remember_token: Option<RememberToken>,
+}
+
+#[derive(Default)]
+struct Users(Mutex<Vec<User>>);
+
+impl UserProvider for Users {
+    type User = User;
+
+    async fn find(&self, id: &u64) -> laravel::Result<Option<User>> {
+        let users = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(users.iter().find(|user| user.id == *id).cloned())
+    }
+
+    async fn find_for_login(&self, email: &str) -> laravel::Result<Option<User>> {
+        let users = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(users.iter().find(|user| user.email == email).cloned())
+    }
+
+    async fn update_password(&self, _: &User, _: &PasswordHash) -> laravel::Result<()> {
+        Ok(())
+    }
+
+    async fn update_remember_token(&self, _: &User, _: &str) -> laravel::Result<()> {
+        Ok(())
+    }
+}
+
+#[auth::page(login)]
+async fn show_login() -> Html<&'static str> {
+    Html("<h1>Log in</h1>")
+}
+
+async fn dashboard(user: Authenticated<User>) -> Html<String> {
+    Html(format!(
+        r#"<p>Hello, {}</p><form method="post" action="/logout"><button>Log out</button></form>"#,
+        user.email
+    ))
+}
+
+async fn logout(auth: Auth<User>) -> laravel::Result<Redirect> {
+    auth.logout().await?;
+    Ok(Redirect::to("/goodbye"))
+}
+
+fn taylor() -> User {
+    User {
+        id: 1,
+        email: "taylor@laravel.com".to_owned(),
+        password: None,
+        remember_token: None,
+    }
+}
+
+#[test]
+fn acting_as_reaches_a_protected_route_and_logging_out_signs_the_user_out() {
+    let app = configure()
+        .with_services(|services| {
+            services.instance(Users(Mutex::new(vec![taylor()])));
+        })
+        .with_auth(|auth, _| {
+            auth.session::<Users>().discover(env!("CARGO_CRATE_NAME"));
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.get("/login", show_login);
+                route.get("/dashboard", dashboard).middleware(Authenticate);
+                route.post("/logout", logout);
+                route.get("/goodbye", || async { Html("<p>Goodbye</p>") });
+            });
+        })
+        .create();
+    browse(app, async |app: Application| {
+        app.visit("/dashboard")
+            .acting_as(&taylor())
+            .await
+            .assert_path_is("/dashboard")
+            .assert_see("Hello, taylor@laravel.com")
+            // The session keeps the user on the next request.
+            .refresh()
+            .assert_see("Hello, taylor@laravel.com")
+            .press("Log out")
+            .assert_path_is("/goodbye")
+            .navigate("/dashboard")
+            .assert_path_is("/login")
+            .assert_see("Log in")
+            .assert_dont_see("taylor@laravel.com")
+            .await;
+    });
+}
+
+#[test]
+fn a_guest_is_sent_to_the_login_page() {
+    let app = configure()
+        .with_services(|services| {
+            services.instance(Users::default());
+        })
+        .with_auth(|auth, _| {
+            auth.session::<Users>().discover(env!("CARGO_CRATE_NAME"));
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.get("/login", show_login);
+                route.get("/dashboard", dashboard).middleware(Authenticate);
+            });
+        })
+        .create();
+    browse(app, async |app: Application| {
+        app.visit("/dashboard").await.assert_path_is("/login").await;
+    });
+}
+
+// Cookies
+
+#[test]
+fn the_application_reads_a_cookie_the_test_set() {
+    let app = routes(|route| {
+        route.get("/", |request: laravel::http::Request| async move {
+            Html(format!("<p>Theme: {}</p>", request.cookie("theme").unwrap_or_default()))
+        });
+    });
+    browse(app, async |app: Application| {
+        app.visit("/")
+            .cookie("theme", "dark")
+            .await
+            .assert_see("Theme: dark")
+            .await;
+    });
+}
+
+// Redirects after a form
+
+async fn show_post(Params(id): Params<u64>) -> Html<String> {
+    Html(format!("<h1>Post {id}</h1>"))
+}
+
+#[derive(Deserialize, Validate)]
+#[validate(anyone)]
+struct NewPost {
+    #[validate(required)]
+    title: String,
+}
+
+async fn store_post(Valid(post): Valid<NewPost>) -> Redirect {
+    Redirect::route(show_post, post.title.len() as u64).with("status", "Created")
+}
+
+#[test]
+fn a_redirect_after_a_form_post_lands_on_the_named_route() {
+    let app = routes(|route| {
+        route.get("/posts/create", || async {
+            Html(r#"<form method="post" action="/posts"><input name="title"><button>Create</button></form>"#)
+        });
+        route.post("/posts", store_post);
+        route.get("/posts/{id}", show_post);
+    });
+    browse(app, async |app: Application| {
+        app.visit("/posts/create")
+            .await
+            .fill("title", "Hello, browser")
+            .press("Create")
+            .assert_path_is("/posts/14")
+            .assert_route(show_post, 14)
+            .assert_see("Post 14")
+            .await;
+    });
+}
+
+// Uploads
+
+#[derive(Deserialize, Validate)]
+#[validate(anyone)]
+struct Upload {
+    label: String,
+    avatar: UploadedFile,
+}
+
+async fn upload(Valid(upload): Valid<Upload>) -> laravel::Result<Html<String>> {
+    let bytes = upload.avatar.bytes().await?;
+    Ok(Html(format!(
+        "<p>received {} ({} bytes, {}) labelled {}</p>",
+        upload.avatar.client_name(),
+        upload.avatar.size(),
+        String::from_utf8_lossy(&bytes),
+        upload.label,
+    )))
+}
+
+#[test]
+fn an_attached_file_reaches_the_handler() {
+    let app = routes(|route| {
+        route.get("/", || async {
+            Html(
+                r#"<form method="post" action="/upload" enctype="multipart/form-data">
+                    <input type="text" name="label" value="my avatar">
+                    <input type="file" id="avatar" name="avatar" style="display: none">
+                    <button type="submit">Upload</button>
+                </form>"#,
+            )
+        });
+        route.post("/upload", upload);
+    });
+    browse(app, async |app: Application| {
+        let file = temporary_file("avatar.txt", b"test content");
+        let page = app
+            .visit("/")
+            .await
+            .attach("avatar", file.clone())
+            .click("Upload")
+            .await;
+        remove(&file);
+        page.assert_path_is("/upload")
+            .assert_see("received avatar.txt (12 bytes, test content) labelled my avatar")
+            .await;
+    });
+}
+
+// The report of a failed step
+
+#[test]
+fn a_failed_step_reports_the_step_the_page_and_its_accessibility_tree_after_five_seconds() {
+    browse(
+        html(
+            r#"<html><head><title>Sign in</title></head><body><h1>Sign in</h1><script>console.error("Boom from the page")</script></body></html>"#,
+        ),
+        async |app: Application| {
+            let page = app.visit("/").await.assert_see("Sign in").await;
+            let (message, elapsed) = failure(async move { drop(page.assert_see("Welcome back").await) }).await;
+
+            assert!(
+                message.starts_with(
+                    "the browser step `assert_see(\"Welcome back\")` failed: expected to see `Welcome back`, but it isn't on the page or isn't visible"
+                ),
+                "{message}"
+            );
+            assert!(message.contains("\nPage: http://127.0.0.1:"), "{message}");
+            assert!(message.contains("/ (Sign in)"), "{message}");
+            assert!(message.contains("Console errors:"), "{message}");
+            assert!(message.contains("Boom from the page"), "{message}");
+            assert!(message.contains("\nScreenshot: "), "{message}");
+            assert!(message.contains("\n\nAccessibility snapshot:\n"), "{message}");
+            assert!(message.contains("heading \"Sign in\""), "{message}");
+            assert!(message.contains("browser_application.rs:"), "{message}");
+            assert!(
+                elapsed >= Duration::from_millis(4900) && elapsed < Duration::from_secs(9),
+                "the failed assertion took {elapsed:?}, not about 5 seconds"
+            );
+        },
+    );
+}
+
+#[test]
+fn the_snapshot_in_a_failure_report_shows_a_paragraphs_text() {
+    browse(
+        html("<h1>Sign in</h1><p>These credentials do not match our records.</p>"),
+        async |app: Application| {
+            let page = app.visit("/").await.assert_see("Sign in").await;
+            let (message, _) = failure(async move { drop(page.assert_see("Welcome back").await) }).await;
+            let (_, snapshot) = message
+                .split_once("\n\nAccessibility snapshot:\n")
+                .unwrap_or_else(|| panic!("no snapshot in {message}"));
+            assert!(
+                snapshot.contains("These credentials do not match our records."),
+                "{message}"
+            );
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "the browser step `assert_see(\"Welcome back\")` failed: expected to see `Welcome back`")]
+fn a_failed_step_panics_with_the_step() {
+    browse(html("<h1>Sign in</h1>"), async |app: Application| {
+        app.visit("/").await.assert_see("Welcome back").await;
+    });
+}
+
+#[test]
+fn a_failed_step_reports_errors_the_application_reported() {
+    let app = routes(|route| {
+        route.get("/", || async { Html(r#"<a href="/broken">Broken</a>"#) });
+        route.get("/broken", || async {
+            Err::<Html<&str>, _>(laravel::Error::msg("the ledger is unbalanced"))
+        });
+    });
+    browse(app, async |app: Application| {
+        let page = app.visit("/").await.click("Broken").await;
+        // The debug error page shows this file's source, so the missing text is built at runtime.
+        let (message, _) = failure(async move { drop(page.assert_see(&["Account", "settled"].join(" ")).await) }).await;
+        assert!(message.contains("Errors the application reported:"), "{message}");
+        assert!(message.contains("the ledger is unbalanced"), "{message}");
+    });
+}
