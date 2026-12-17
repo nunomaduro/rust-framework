@@ -97,8 +97,19 @@ async (name, args) => {
 
   const describe = (selector, value = null) =>
     value === null ? `\`${selector}\`` : `\`${selector}\` with the value \`${value}\``;
-  const first = (selector, value = null) =>
-    find(selector, value)[0] ?? fail(`no element matches ${describe(selector, value)}`);
+  // Pest reads a bare word, such as `h1`, as an id, name, or text. Say how to use it as CSS.
+  const noMatch = (selector, value = null) => {
+    let message = `no element matches ${describe(selector, value)}`;
+    if (!isCss(selector) && !selector.startsWith('@')) {
+      try {
+        if (document.querySelector(selector) !== null) {
+          message += `. A selector without CSS punctuation matches an id, a name, or text, not a tag: write \`:is(${selector})\` to use it as CSS`;
+        }
+      } catch {}
+    }
+    return fail(message);
+  };
+  const first = (selector, value = null) => find(selector, value)[0] ?? noMatch(selector, value);
 
   const isVisible = (element) => {
     const box = element.getBoundingClientRect();
@@ -146,7 +157,7 @@ async (name, args) => {
         const pressable = found.map((element) => element.closest(buttons)).filter((element) => element !== null);
         if (pressable.length > 0) found = pressable;
       }
-      if (found.length === 0) fail(`no element matches ${describe(selector, value)}`);
+      if (found.length === 0) noMatch(selector, value);
       const [usable, wanted] = actionable[need];
       const element = found.find(usable) ?? fail(`${found.length === 1 ? 'the element' : `none of the ${found.length} elements`} matching ${describe(selector, value)} ${found.length === 1 ? 'isn\'t' : 'is'} ${wanted}`);
       if (!keep) document.querySelectorAll('[data-laravel-browser]').forEach((marked) => marked.removeAttribute('data-laravel-browser'));
@@ -159,6 +170,22 @@ async (name, args) => {
     attribute: (selector, attribute) => first(selector).getAttribute(attribute),
     url: () => location.href,
     content: () => (document.doctype ? new XMLSerializer().serializeToString(document.doctype) : '') + document.documentElement.outerHTML,
+    // Put the caret after the field's value, so typing adds to it.
+    caretToEnd: (selector) => {
+      const element = first(selector);
+      element.focus();
+      try {
+        element.setSelectionRange(element.value.length, element.value.length);
+      } catch {}
+      return null;
+    },
+    // The center of the element, after scrolling it into view, for a click with another button.
+    center: (selector) => {
+      const element = first(selector);
+      element.scrollIntoView({ block: 'center', inline: 'center' });
+      const box = element.getBoundingClientRect();
+      return [box.x + box.width / 2, box.y + box.height / 2];
+    },
     setValue: (selector, value) => {
       const element = first(selector);
       element.value = value;
@@ -176,12 +203,12 @@ async (name, args) => {
       check(!byText([document.documentElement], text, false).some(isVisible), `expected not to see \`${text}\`, but it's on the page`),
     seeIn: (selector, text) => {
       const roots = find(selector);
-      if (roots.length === 0) fail(`no element matches ${describe(selector)}`);
+      if (roots.length === 0) noMatch(selector);
       return check(byText(roots, text, false).some(isVisible), `expected to see \`${text}\` in ${describe(selector)}, but it isn't there or isn't visible`);
     },
     dontSeeIn: (selector, text) => {
       const roots = find(selector);
-      if (roots.length === 0) fail(`no element matches ${describe(selector)}`);
+      if (roots.length === 0) noMatch(selector);
       return check(byText(roots, text, false).length === 0, `expected not to see \`${text}\` in ${describe(selector)}, but it's there`);
     },
     seeAnythingIn: (selector) =>
@@ -212,7 +239,7 @@ async (name, args) => {
       check(first(field, value).checked === true, `expected the radio button ${describe(field, value)} to be selected, but it isn't`),
     radioNotSelected: (field) => {
       const radios = find(field);
-      if (radios.length === 0) fail(`no element matches ${describe(field)}`);
+      if (radios.length === 0) noMatch(field);
       return check(!radios.some((radio) => radio.checked === true), `expected no radio button in ${describe(field)} to be selected, but one is`);
     },
     selected: (field, value) => {
@@ -221,7 +248,7 @@ async (name, args) => {
     },
     notSelected: (field, value) =>
       check(inputValue(first(field)) !== value, `expected \`${value}\` not to be selected in ${describe(field)}, but it is`),
-    value: (field, value) => {
+    hasValue: (field, value) => {
       const actual = inputValue(first(field));
       return check(actual === value, `expected ${describe(field)} to have the value \`${value}\`, but it has \`${actual}\``);
     },

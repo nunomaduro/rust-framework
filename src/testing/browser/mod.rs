@@ -295,7 +295,7 @@ enum Browse {
 }
 
 /// One value or several, for [`Page::select`] and [`Page::keys`], such as `"Enter"` or
-/// `["Shift+a", "Enter"]`.
+/// `["ArrowDown", "Enter"]`.
 pub trait OneOrMany {
     /// The values, in order.
     fn into_values(self) -> Vec<String>;
@@ -648,7 +648,7 @@ impl Page {
     pub fn assert_value(self, field: &str, value: &str) -> Self {
         self.expect(
             format!("assert_value({field:?}, {value:?})"),
-            "value",
+            "hasValue",
             json!([field, value]),
         )
     }
@@ -1400,6 +1400,21 @@ impl Page {
     }
 }
 
+/// Steps that never ran mean the test forgot to await the page, and would pass without checking.
+impl Drop for Page {
+    fn drop(&mut self) {
+        let steps = std::mem::take(&mut *lock(&self.steps));
+        if let Some(step) = steps.first()
+            && !std::thread::panicking()
+        {
+            panic!(
+                "the browser step `{}` never ran: await the page to run its steps, as in `page.assert_see(\"Saved\").await`\n\nat {}",
+                step.title, step.location
+            );
+        }
+    }
+}
+
 impl IntoFuture for Page {
     type Output = Self;
     type IntoFuture = Pin<Box<dyn Future<Output = Self> + Send>>;
@@ -1496,10 +1511,16 @@ impl Page {
 
         match action {
             Action::Click { right: false } => session.run(&["click", element], deadline).await.map(drop),
-            Action::Click { right: true } => session
-                .run(&["click", element, "--button", "right"], deadline)
-                .await
-                .map(drop),
+            // `agent-browser click` only presses the left button, so press the right one by hand...
+            Action::Click { right: true } => {
+                let center = session.page("center", json!([element]), deadline).await?;
+                // `mouse move` takes whole pixels...
+                let pixel = |value: &Value| format!("{:.0}", value.as_f64().unwrap_or_default().floor());
+                let (x, y) = (pixel(&center[0]), pixel(&center[1]));
+                session.run(&["mouse", "move", &x, &y], deadline).await?;
+                session.run(&["mouse", "down", "right"], deadline).await?;
+                session.run(&["mouse", "up", "right"], deadline).await.map(drop)
+            }
             Action::Fill(value) => self.fill_value(element, value, deadline).await,
             Action::Append(value) => {
                 let current = session.page("value", json!([element]), deadline).await?;
@@ -1507,14 +1528,24 @@ impl Page {
                 self.fill_value(element, &value, deadline).await
             }
             Action::TypeSlowly(value) => {
-                session.run(&["focus", element], deadline).await?;
+                session.page("caretToEnd", json!([element]), deadline).await?;
                 for (index, character) in value.chars().enumerate() {
                     if index > 0 {
                         tokio::time::sleep(TYPING_DELAY).await;
                     }
-                    let character = character.to_string();
+                    let character = match character {
+                        '\n' => "Enter".to_owned(),
+                        '\t' => "Tab".to_owned(),
+                        character => character.to_string(),
+                    };
                     let deadline = Instant::now() + TIMEOUT;
-                    session.run(&["keyboard", "type", &character], deadline).await?;
+                    // `press` sends an ASCII character's key events, but doesn't type other characters...
+                    let command: &[&str] = if character.is_ascii() {
+                        &["press", &character]
+                    } else {
+                        &["keyboard", "type", &character]
+                    };
+                    session.run(command, deadline).await?;
                 }
                 Ok(())
             }
@@ -1528,6 +1559,9 @@ impl Page {
                 session.run(&[command, element], deadline).await.map(drop)
             }
             Action::Attach(paths) => {
+                if let Some(missing) = paths.iter().find(|path| !std::path::Path::new(path).is_file()) {
+                    return Err(format!("the file `{missing}` doesn't exist"));
+                }
                 let mut args = vec!["upload", element];
                 args.extend(paths.iter().map(String::as_str));
                 session.run(&args, deadline).await.map(drop)
@@ -1676,7 +1710,7 @@ impl Page {
             let _ = write!(report, "\nScreenshot: {path}");
         }
 
-        if let Ok(snapshot) = session.run(&["snapshot", "-c"], deadline).await {
+        if let Ok(snapshot) = session.run(&["snapshot"], deadline).await {
             let snapshot = snapshot["snapshot"].as_str().unwrap_or_default();
             let lines: Vec<&str> = snapshot.lines().collect();
             let _ = write!(

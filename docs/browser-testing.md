@@ -65,7 +65,7 @@ A browser test that can't find `agent-browser` fails with the same instructions.
 let page = app.visit("/").await;
 ```
 
-A path, and a URL on `APP_URL`'s origin, go to the test's server. Other URLs open as they are. The pages a test visits share one browser, so they share its cookies and session.
+A path, and a URL on `APP_URL`'s origin, go to the test's server. Other URLs open as they are. The pages a test visits share one browser tab, so they share its cookies and session, and a second `visit` replaces the page the first one opened.
 
 The browser's requests reach the test's own application. They see the rows the test created inside [`refresh_database`](testing.md#refreshing-the-database)'s transaction, the [fakes](testing.md#fakes) and [swapped services](testing.md#swapping-services) the test set up, and its [clock](testing.md#time-travel). The requests share the test's one database connection, so they run one query at a time.
 
@@ -108,7 +108,9 @@ page.fill("email", "taylor@example.com") // name="email"
     .await;
 ```
 
-When several elements match, a step uses the first one it can, such as the first visible, enabled one for a click. `press` prefers buttons and links over other elements with the same text.
+When several elements match, a step uses the first one it can, such as the first visible, enabled one for a click. `press` prefers buttons and links over other elements with the same text, while `click` takes whichever matches first, so use `press` for a button whose label also appears in a heading.
+
+A bare tag name, such as `h1` or `form`, has no CSS punctuation, so it matches an id, a name, or text, as in Pest. Write `:is(h1)` or `main > h1` to use it as CSS. Likewise, text that contains CSS punctuation, such as `Total: 42`, reads as CSS. Elements inside a shadow root aren't found.
 
 <a name="waiting"></a>
 ## Waiting
@@ -135,7 +137,7 @@ Assertions retry for up to 5 seconds, and so does each step's search for its ele
 | `check(field)`, `uncheck(field)` | Checks or unchecks a checkbox. |
 | `radio(field, value)` | Selects the radio button with that value. |
 | `attach(field, path)` | Chooses a file for a file input. A relative path starts at your application's base path. |
-| `keys(selector, keys)` | Focuses the element and presses keys, such as `"Enter"` or `["Shift+a", "Enter"]`. |
+| `keys(selector, keys)` | Focuses the element and presses keys, such as `"Enter"` or `["ArrowDown", "Enter"]`. |
 | `hover(selector)` | Moves the mouse over the element. |
 | `drag(from, to)` | Drags one element onto another. |
 | `navigate(url)` | Opens another URL. |
@@ -215,7 +217,8 @@ Screenshot: /tmp/laravel-rust-browsers/screenshots/auth--users_can_sign_in.png
 Accessibility snapshot:
 - heading "Sign in" [level=1, ref=e1]
 - textbox "Email" [ref=e2]: taylor@example.com
-- paragraph: These credentials do not match our records.
+- paragraph
+  - StaticText "These credentials do not match our records."
 
 at tests/auth.rs:14:10
 ```
@@ -228,12 +231,14 @@ BROWSER_HEADED=true cargo test users_can_sign_in
 BROWSER_DEBUG=true cargo test users_can_sign_in -- --nocapture
 ```
 
-`BROWSER_HEADED=true` shows the browser window. `BROWSER_DEBUG=true` also shows it, and keeps it open on a failure until you press Enter.
+`BROWSER_HEADED=true` shows the browser window, so it needs a display. `BROWSER_DEBUG=true` also shows it, and keeps it open on a failure until you press Enter.
+
+A page whose steps never ran, because the test didn't await it, fails the test when it's dropped, so a forgotten `.await` can't pass silently.
 
 <a name="running-browser-tests"></a>
 ## Running browser tests
 
-Browser tests run with `cargo test`, like your other tests. Each test that visits a page starts its own Chrome, which takes about 400 MB, so Laravel runs at most 4 browsers at once across every test thread and process, or half your CPU cores if that's fewer. Set `BROWSER_MAX_SESSIONS` to change the limit.
+Browser tests run with `cargo test`, like your other tests. Each test that visits a page starts its own Chrome, which takes about 400 MB, so Laravel runs at most 4 browsers at once across every test thread and process, or half your CPU cores if that's fewer. Set `BROWSER_MAX_SESSIONS` to change the limit. Each test closes its browser when it ends. A browser left behind by an interrupted run, such as after Ctrl+C, closes itself after two idle minutes.
 
 To keep `cargo test` fast, or to run it where Chrome isn't installed, you may put your browser tests in a test target of their own with `test = false`, and run them with `cargo test --test browser`:
 
