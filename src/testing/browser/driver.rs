@@ -222,8 +222,10 @@ impl Driver {
 
     /// Close the browser. It's blocking, since the test's runtime may already be gone.
     pub(super) fn close(&self) {
+        // Other options would make `agent-browser` restart the daemon before closing it...
         let _ = std::process::Command::new(BINARY)
             .args(["--session", &self.session, "close"])
+            .envs(self.options())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -240,9 +242,7 @@ impl Driver {
         command
             .args(["--session", &self.session, "--json"])
             .args(args)
-            // A daemon left behind by a killed test process stops by itself...
-            .env("AGENT_BROWSER_IDLE_TIMEOUT_MS", if self.debug { "0" } else { "120000" })
-            .env("AGENT_BROWSER_HEADED", if self.headed { "true" } else { "false" })
+            .envs(self.options())
             .stdin(Stdio::null())
             .kill_on_drop(true);
 
@@ -269,6 +269,17 @@ impl Driver {
                 .unwrap_or("the browser gave no reason")
                 .to_owned())
         }
+    }
+}
+
+impl Driver {
+    /// The daemon's options, which every command must repeat.
+    fn options(&self) -> [(&'static str, &'static str); 2] {
+        [
+            // The daemons a test process leaves behind stop by themselves...
+            ("AGENT_BROWSER_IDLE_TIMEOUT_MS", if self.debug { "0" } else { "120000" }),
+            ("AGENT_BROWSER_HEADED", if self.headed { "true" } else { "false" }),
+        ]
     }
 }
 
