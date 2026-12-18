@@ -388,6 +388,35 @@ fn may_navigate_back_and_forward() {
 }
 
 #[test]
+fn goes_back_and_forward_as_soon_as_the_page_is_ready() {
+    browse(
+        routes(|route| {
+            route.get("/page-a", || async {
+                Html(r#"<a href="/page-b">Next</a><button onclick="this.textContent = 'Clicked'">Click</button>"#)
+            });
+            route.get("/page-b", || async { Html("page 2") });
+        }),
+        async |app: Application| {
+            let page = app.visit("/page-a").await.click("Next").assert_see("page 2").await;
+
+            // The page that `back` restores from the back-forward cache isn't still navigating...
+            let started = std::time::Instant::now();
+            page.back()
+                .click("Click")
+                .assert_see("Clicked")
+                .forward()
+                .assert_path_is("/page-b")
+                .await;
+            let elapsed = started.elapsed();
+            assert!(
+                elapsed.as_secs_f64() < 2.0,
+                "back, a click and forward took {elapsed:?}"
+            );
+        },
+    );
+}
+
+#[test]
 fn may_refresh_the_page() {
     let loads = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&loads);

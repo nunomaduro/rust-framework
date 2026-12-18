@@ -12,6 +12,10 @@ async (name, args) => {
       };
       navigation.addEventListener('navigatesuccess', settled);
       navigation.addEventListener('navigateerror', settled);
+      // A page that `back` or `forward` restores from the back-forward cache keeps the flag its departure set.
+      addEventListener('pageshow', (event) => {
+        if (event.persisted) settled();
+      });
     }
     return state;
   })());
@@ -158,6 +162,17 @@ async (name, args) => {
       await new Promise((resolve) => setTimeout(() => setTimeout(resolve, 0), 0));
       return check(!state.navigating && document.readyState !== 'loading', 'the page is still navigating');
     },
+    // Go `delta` entries through the history, and return the key of the entry it leaves, or null when there's
+    // no entry to go to. `traversed` then waits for the page, as agent-browser's `back` waits a fixed 500 ms.
+    // The traversal starts after this reply, which a page that leaves at once would otherwise lose.
+    traverse: (delta) => {
+      if (!(delta < 0 ? navigation.canGoBack : navigation.canGoForward)) return null;
+      const key = navigation.currentEntry.key;
+      setTimeout(() => history.go(delta), 0);
+      return key;
+    },
+    traversed: (key) =>
+      check(navigation.currentEntry?.key !== key && document.readyState !== 'loading', 'the page is still going through its history'),
     locate: (selector, value, need, press, keep) => {
       const element = usable(selector, value, need, press);
       if (!keep) document.querySelectorAll('[data-laravel-browser]').forEach((marked) => marked.removeAttribute('data-laravel-browser'));

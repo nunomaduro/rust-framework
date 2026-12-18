@@ -112,14 +112,6 @@ impl Driver {
         self.run(&["open", url]).await.map(drop)
     }
 
-    pub(super) async fn back(&self) -> Result<(), Failure> {
-        self.run(&["back"]).await.map(drop)
-    }
-
-    pub(super) async fn forward(&self) -> Result<(), Failure> {
-        self.run(&["forward"]).await.map(drop)
-    }
-
     pub(super) async fn reload(&self) -> Result<(), Failure> {
         self.run(&["reload"]).await.map(drop)
     }
