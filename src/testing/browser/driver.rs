@@ -13,16 +13,15 @@ use tokio::process::Command;
 use tokio::sync::OnceCell;
 
 const BINARY: &str = "agent-browser";
-/// The versions of the tools that browser tests need. The install command installs the versions
-/// tested here, and a test fails when an older version than the minimum is installed.
+// The install command installs these versions, which `docs/browser-testing.md` and `.github/workflows/ci.yml` name too...
 const AGENT_BROWSER_VERSION: &str = "0.38.1";
-const AGENT_BROWSER_MINIMUM: &str = "0.38";
 const HEADLESS_SHELL_VERSION: &str = "159.0.8154.112";
-const HEADLESS_SHELL_MINIMUM: &str = "159";
-/// The version of `@puppeteer/browsers` that the install command runs to install Chrome headless shell.
 const PUPPETEER_BROWSERS_VERSION: &str = "3.3.3";
-/// Where the install command puts Chrome headless shell, below the home directory.
-const HEADLESS_SHELLS: &str = ".agent-browser/browsers/chrome-headless-shell";
+// A test fails when a tool is older than its minimum, which `docs/browser-testing.md` names too...
+const AGENT_BROWSER_MINIMUM: &str = "0.38";
+const HEADLESS_SHELL_MINIMUM: &str = "159";
+/// Where the install command puts browsers, below the home directory.
+const BROWSERS: &str = ".agent-browser/browsers";
 /// The user's own `agent-browser` settings that would run a test in another browser, or restore its
 /// cookies and storage.
 const IGNORED_SETTINGS: [&str; 6] = [
@@ -49,21 +48,21 @@ static STARTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 #[derive(Debug)]
 pub(super) struct Driver {
     session: String,
-    headed: bool,
+    /// The Chrome headless shell to run, or `None` for a headed browser, which is `agent-browser`'s own Chrome.
+    headless_shell: Option<&'static str>,
     debug: bool,
     /// The page errors of earlier tests, which `agent-browser` can't clear.
     earlier_errors: AtomicUsize,
 }
 
 impl Driver {
-    /// The driver for the browser of `slot`, which one test at a time uses.
-    pub(super) fn new(slot: usize) -> Self {
-        let debug = flag("BROWSER_DEBUG");
-
+    /// The driver for the browser of `slot`, which one test at a time uses, on the Chrome headless
+    /// shell that [`check_requirements`] found.
+    pub(super) fn new(slot: usize, headless_shell: Option<&'static str>) -> Self {
         Self {
             session: format!("laravel-{}-{slot}", std::process::id()),
-            headed: debug || flag("BROWSER_HEADED"),
-            debug,
+            headless_shell,
+            debug: flag("BROWSER_DEBUG"),
             earlier_errors: AtomicUsize::new(0),
         }
     }
@@ -345,9 +344,7 @@ impl Driver {
                 .to_owned())
         }
     }
-}
 
-impl Driver {
     /// `agent-browser` for the test's session, with the daemon's options and without the user's own settings.
     fn command(&self) -> std::process::Command {
         let mut command = std::process::Command::new(BINARY);
@@ -368,22 +365,19 @@ impl Driver {
         let mut options = vec![
             // The daemons a test process leaves behind stop by themselves...
             ("AGENT_BROWSER_IDLE_TIMEOUT_MS", if self.debug { "0" } else { "120000" }),
-            ("AGENT_BROWSER_HEADED", if self.headed { "true" } else { "false" }),
+            (
+                "AGENT_BROWSER_HEADED",
+                if self.headless_shell.is_none() { "true" } else { "false" },
+            ),
             ("AGENT_BROWSER_CONFIG", configuration()),
         ];
-        // Chrome headless shell can't show a window, so a headed browser is `agent-browser`'s own Chrome...
-        if !self.headed
-            && let Some(shell) = HEADLESS_SHELL.get()
-        {
-            options.push(("AGENT_BROWSER_EXECUTABLE_PATH", shell.as_str()));
+        if let Some(shell) = self.headless_shell {
+            options.push(("AGENT_BROWSER_EXECUTABLE_PATH", shell));
         }
 
         options
     }
 }
-
-/// The Chrome headless shell that `check_requirements` found.
-static HEADLESS_SHELL: OnceLock<String> = OnceLock::new();
 
 /// An empty `agent-browser` configuration. Naming it keeps `agent-browser` from reading the user's
 /// and the project's, which could run a test in the user's own browser.
@@ -421,7 +415,7 @@ fn flag(name: &str) -> bool {
 /// The command that installs the tested versions of `agent-browser` and Chrome headless shell.
 fn install() -> String {
     format!(
-        "npm i -g {BINARY}@{AGENT_BROWSER_VERSION} && npx @puppeteer/browsers@{PUPPETEER_BROWSERS_VERSION} install chrome-headless-shell@{HEADLESS_SHELL_VERSION} --path ~/.agent-browser/browsers"
+        "npm i -g {BINARY}@{AGENT_BROWSER_VERSION} && npx @puppeteer/browsers@{PUPPETEER_BROWSERS_VERSION} install chrome-headless-shell@{HEADLESS_SHELL_VERSION} --path ~/{BROWSERS}"
     )
 }
 
@@ -432,12 +426,13 @@ fn not_installed() -> ! {
     )
 }
 
-/// Check once that `agent-browser` and Chrome headless shell are installed and new enough. A headed
-/// browser needs no headless shell, but `agent-browser`'s own Chrome, which `agent-browser install` installs.
-pub(super) async fn check_requirements() {
-    static CHECKED: OnceCell<()> = OnceCell::const_new();
+/// Check once that `agent-browser` and Chrome headless shell are installed and new enough, and
+/// return the headless shell. A headed browser has none, since a headless shell can't show a
+/// window: it's `agent-browser`'s own Chrome, which `agent-browser install` installs.
+pub(super) async fn check_requirements() -> Option<&'static str> {
+    static HEADLESS_SHELL: OnceCell<Option<String>> = OnceCell::const_new();
 
-    CHECKED
+    HEADLESS_SHELL
         .get_or_init(|| async {
             let agent_browser = match version_of(Path::new(BINARY)).await {
                 Ok(version) => version,
@@ -451,11 +446,11 @@ pub(super) async fn check_requirements() {
             );
 
             if flag("BROWSER_DEBUG") || flag("BROWSER_HEADED") {
-                return;
+                return None;
             }
             let Some(shell) = headless_shell() else {
                 panic!(
-                    "browser tests need Chrome headless shell, which isn't installed in `~/{HEADLESS_SHELLS}`. Install it with `{}`, or set `BROWSER_EXECUTABLE_PATH` to one",
+                    "browser tests need Chrome headless shell, which isn't installed in `~/{BROWSERS}/chrome-headless-shell`. Install it with `{}`, or set `BROWSER_EXECUTABLE_PATH` to one",
                     install()
                 )
             };
@@ -464,13 +459,15 @@ pub(super) async fn check_requirements() {
             });
             assert!(
                 is_at_least(&found, HEADLESS_SHELL_MINIMUM),
-                "browser tests need Chrome headless shell {HEADLESS_SHELL_MINIMUM} or newer, but `{}` is `{found}`. Update it with `{}`",
+                "browser tests need Chrome headless shell {HEADLESS_SHELL_MINIMUM} or newer, but `{}` is `{found}`. Install a newer one with `{}`, or set `BROWSER_EXECUTABLE_PATH` to one",
                 shell.display(),
                 install()
             );
-            let _ = HEADLESS_SHELL.set(shell.display().to_string());
+
+            Some(shell.display().to_string())
         })
-        .await;
+        .await
+        .as_deref()
 }
 
 /// The Chrome headless shell in `BROWSER_EXECUTABLE_PATH`, or else the newest one the install
@@ -485,7 +482,7 @@ fn headless_shell() -> Option<PathBuf> {
         "chrome-headless-shell"
     };
 
-    std::fs::read_dir(std::env::home_dir()?.join(HEADLESS_SHELLS))
+    std::fs::read_dir(std::env::home_dir()?.join(BROWSERS).join("chrome-headless-shell"))
         .ok()?
         .flatten()
         .filter_map(|install| {
@@ -521,4 +518,32 @@ fn is_at_least(version: &str, minimum: &str) -> bool {
 
 fn parse_version(version: &str) -> Vec<u64> {
     version.split('.').map(|part| part.parse().unwrap_or(0)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_version_is_at_least_a_minimum_it_equals_or_exceeds() {
+        assert!(is_at_least("0.38", "0.38"));
+        assert!(is_at_least("0.38.1", "0.38"));
+        assert!(is_at_least("0.100.0", "0.38"));
+        assert!(is_at_least("159.0.8154.112", "159"));
+        assert!(is_at_least("160.0.1.2", "159"));
+    }
+
+    #[test]
+    fn a_version_below_the_minimum_is_not_at_least_it() {
+        assert!(!is_at_least("0.9.9", "0.38"));
+        assert!(!is_at_least("0.37.12", "0.38"));
+        assert!(!is_at_least("158.9.9999.999", "159"));
+        assert!(!is_at_least("", "159"));
+    }
+
+    #[test]
+    fn the_tested_versions_are_at_least_the_minimums() {
+        assert!(is_at_least(AGENT_BROWSER_VERSION, AGENT_BROWSER_MINIMUM));
+        assert!(is_at_least(HEADLESS_SHELL_VERSION, HEADLESS_SHELL_MINIMUM));
+    }
 }
