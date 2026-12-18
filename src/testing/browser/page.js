@@ -3,20 +3,18 @@ async (name, args) => {
   // A navigation to another document never settles, so the flag stays set until the page is replaced...
   const state = (window.__laravelBrowser ??= (() => {
     const state = { navigating: false, marks: 0 };
-    if (window.navigation) {
-      navigation.addEventListener('navigate', (event) => {
-        if (!event.hashChange && !event.downloadRequest) state.navigating = true;
-      });
-      const settled = () => {
-        state.navigating = false;
-      };
-      navigation.addEventListener('navigatesuccess', settled);
-      navigation.addEventListener('navigateerror', settled);
-      // A page that `back` or `forward` restores from the back-forward cache keeps the flag its departure set.
-      addEventListener('pageshow', (event) => {
-        if (event.persisted) settled();
-      });
-    }
+    navigation.addEventListener('navigate', (event) => {
+      if (!event.hashChange && !event.downloadRequest) state.navigating = true;
+    });
+    const settled = () => {
+      state.navigating = false;
+    };
+    navigation.addEventListener('navigatesuccess', settled);
+    navigation.addEventListener('navigateerror', settled);
+    // A page that `back` or `forward` restores from the back-forward cache keeps the flag its departure set...
+    addEventListener('pageshow', (event) => {
+      if (event.persisted) settled();
+    });
     return state;
   })());
 
@@ -162,15 +160,15 @@ async (name, args) => {
       await new Promise((resolve) => setTimeout(() => setTimeout(resolve, 0), 0));
       return check(!state.navigating && document.readyState !== 'loading', 'the page is still navigating');
     },
-    // Go `delta` entries through the history, and return the key of the entry it leaves, or null when there's
-    // no entry to go to. `traversed` then waits for the page, as agent-browser's `back` waits a fixed 500 ms.
-    // The traversal starts after this reply, which a page that leaves at once would otherwise lose.
+    // Goes `delta` entries through the history, and returns the key of the entry it leaves, or null when there's none to go to...
     traverse: (delta) => {
       if (!(delta < 0 ? navigation.canGoBack : navigation.canGoForward)) return null;
       const key = navigation.currentEntry.key;
+      // The traversal starts after this reply, which a page that leaves at once would otherwise lose...
       setTimeout(() => history.go(delta), 0);
       return key;
     },
+    // Passes once the page that `traverse` went to has loaded, where agent-browser's own `back` sleeps a fixed 500 ms...
     traversed: (key) =>
       check(navigation.currentEntry?.key !== key && document.readyState !== 'loading', 'the page is still going through its history'),
     locate: (selector, value, need, press, keep) => {

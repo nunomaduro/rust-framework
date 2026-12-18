@@ -42,8 +42,8 @@ path = "tests/suite_validation.rs"
 [[test]]
 name = "browser"
 path = "tests/suite_browser.rs"
-# Browser tests need `agent-browser` and Chrome, so `cargo test` skips them. CI runs them with
-# `cargo test --test browser`.
+# Browser tests need `agent-browser` and Chrome headless shell, so `cargo test` skips them. CI runs
+# them with `cargo test --test browser`.
 test = false
 
 [[test]]

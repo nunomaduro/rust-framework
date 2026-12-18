@@ -48,7 +48,7 @@ The method names follow [Pest's browser plugin](https://pestphp.com/docs/browser
 <a name="installation"></a>
 ## Installation
 
-Browser tests drive [Chrome headless shell](https://developer.chrome.com/blog/chrome-headless-shell), a light build of Chrome without a window, through the [`agent-browser`](https://github.com/vercel-labs/agent-browser) command-line tool. They need `agent-browser` 0.38 or newer and Chrome headless shell 159 or newer. Install the versions Laravel is tested with once:
+Browser tests drive [Chrome headless shell](https://developer.chrome.com/blog/chrome-headless-shell), a light build of Chrome without a window, through the [`agent-browser`](https://github.com/vercel-labs/agent-browser) command-line tool. They need `agent-browser` 0.38 or newer and Chrome headless shell 159 or newer. Install the versions Laravel is tested with:
 
 ```shell
 npm i -g agent-browser@0.38.1 && npx @puppeteer/browsers@3.3.3 install chrome-headless-shell@159.0.8154.112 --path ~/.agent-browser/browsers
@@ -56,9 +56,11 @@ npm i -g agent-browser@0.38.1 && npx @puppeteer/browsers@3.3.3 install chrome-he
 
 Laravel uses the newest headless shell in `~/.agent-browser/browsers/chrome-headless-shell`. To use one installed elsewhere, set `BROWSER_EXECUTABLE_PATH` to it. A browser test fails with the same instructions when either tool is missing or older than Laravel supports.
 
+On Linux, Chrome needs system libraries that a new machine or container may lack. `agent-browser install --with-deps` installs them, along with `agent-browser`'s full Chrome.
+
 Browser tests always start a browser of their own. They don't read your `agent-browser` configuration files, and they ignore the environment variables that connect `agent-browser` to another browser or restore its state, such as `AGENT_BROWSER_AUTO_CONNECT` and `AGENT_BROWSER_PROFILE`.
 
-To watch a test in a window, as [`BROWSER_HEADED` and `BROWSER_DEBUG`](#failures-and-debugging) do, also install `agent-browser`'s full Chrome with `agent-browser install`.
+To watch a test in a window, as [`BROWSER_HEADED` and `BROWSER_DEBUG`](#failures-and-debugging) do, also install `agent-browser`'s full Chrome with `agent-browser install`. A browser with a window is always that Chrome, so `BROWSER_EXECUTABLE_PATH` doesn't apply to it.
 
 <a name="visiting-pages"></a>
 ## Visiting pages
@@ -242,7 +244,7 @@ A page whose steps never ran, because the test didn't await it, fails the test a
 <a name="running-browser-tests"></a>
 ## Running browser tests
 
-Browser tests run with `cargo test`, like your other tests. Laravel runs one browser per CPU core at once, across every test thread and process, and at most 8, since each takes about 400 MB. Set `BROWSER_MAX_SESSIONS` to change the limit. Each browser serves one test at a time, and each test gets a fresh browser context in it, with its own cookies, storage, and pages. The browsers stay open between tests and close themselves after two idle minutes.
+Browser tests run with `cargo test`, like your other tests. Laravel runs one browser test per CPU core at once, across every test thread and process, and at most 8, so a large machine doesn't fill its memory with browsers. Set `BROWSER_MAX_SESSIONS` to change the limit. Each test gets a fresh browser context, with its own cookies, storage, and pages, in a browser that the tests of its process share one at a time. A process's browsers stay open between its tests and close themselves after two idle minutes, so the browsers of a run that just ended may still be open when the next run starts its own.
 
 To keep `cargo test` fast, or to run it where Chrome isn't installed, you may put your browser tests in a test target of their own with `test = false`, and run them with `cargo test --test browser`:
 

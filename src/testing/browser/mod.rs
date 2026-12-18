@@ -70,9 +70,10 @@ impl Application {
     /// created, the fakes it swapped in, and its clock.
     ///
     /// Browser tests need [`agent-browser`](https://github.com/vercel-labs/agent-browser) and
-    /// Chrome, which `npm i -g agent-browser && agent-browser install` installs. Set
-    /// `BROWSER_HEADED=true` to watch the browser, and `BROWSER_DEBUG=true` to also keep it open
-    /// on a failure until you press Enter.
+    /// Chrome headless shell. To install them, check out the
+    /// [browser testing guide](https://github.com/laravel/rust-framework/blob/0.x/docs/browser-testing.md#installation).
+    /// Set `BROWSER_HEADED=true` to watch the browser, and `BROWSER_DEBUG=true` to also keep it
+    /// open on a failure until you press Enter.
     #[track_caller]
     pub fn visit(&self, url: impl AsRef<str>) -> PendingPage {
         PendingPage {
@@ -199,7 +200,8 @@ impl IntoFuture for PendingPage {
 /// waits for content that a script or a slow response adds. Steps that change the page, such as
 /// [`click`](Self::click), [`press`](Self::press), and [`navigate`](Self::navigate), run once,
 /// so a slow page can't make them run twice. After a click, the page waits for any navigation the
-/// click started.
+/// click started, and [`back`](Self::back) and [`forward`](Self::forward) wait for the page they
+/// go to.
 ///
 /// # Panics
 ///
@@ -792,14 +794,14 @@ impl Page {
         self.then(call("navigate", &[&url]), Kind::Navigate(url))
     }
 
-    /// Go back to the previous page in the browser's history.
+    /// Go back to the previous page in the browser's history. Waits for the page it goes to.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
     pub fn back(self) -> Self {
         self.then("back()".to_owned(), Kind::Back)
     }
 
-    /// Go forward to the next page in the browser's history.
+    /// Go forward to the next page in the browser's history. Waits for the page it goes to.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
     pub fn forward(self) -> Self {
@@ -1068,10 +1070,10 @@ impl Page {
     /// Go `delta` pages through the browser's history, once, and wait for the page it goes to.
     async fn traverse(&self, delta: i32, deadline: Instant) -> Result<(), Failure> {
         let driver = &self.browser.driver;
-        let left = driver.page("traverse", &json!([delta])).await?;
+        let key = driver.page("traverse", &json!([delta])).await?;
 
-        if !left.is_null() {
-            let args = json!([left]);
+        if !key.is_null() {
+            let args = json!([key]);
             let _ = retry(deadline, || driver.page("traversed", &args)).await;
         }
 

@@ -44,7 +44,7 @@ impl Browser {
 
     async fn start(application: &Application) -> Self {
         // A missing driver should fail at once, not after waiting for a slot...
-        super::driver::check_requirements().await;
+        let headless_shell = super::driver::check_requirements().await;
         let (slot, number) = lease().await;
 
         let listener = tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
@@ -60,7 +60,7 @@ impl Browser {
             let _ = stopped.await;
         }));
 
-        let driver = Driver::new(number);
+        let driver = Driver::new(number, headless_shell);
         if let Err(failure) = driver.launch().await {
             driver.close();
             panic!("the browser couldn't start: {failure}");
@@ -194,14 +194,14 @@ fn router(application: &Application, served: Arc<Served>) -> axum::Router {
     }))
 }
 
-/// Wait for a browser slot, so every test process together runs at most `BROWSER_MAX_SESSIONS` browsers.
+/// Wait for a browser slot, so the test processes together run at most `BROWSER_MAX_SESSIONS` browser tests at once.
 async fn lease() -> (File, usize) {
     let max = std::env::var("BROWSER_MAX_SESSIONS")
         .ok()
         .and_then(|max| max.trim().parse::<usize>().ok())
         .filter(|&max| max > 0)
         .unwrap_or_else(|| {
-            // One browser per core, as more add little; at most 8, since each takes about 400 MB...
+            // One browser per core, as more add little; at most 8, so a large machine doesn't fill its memory...
             std::thread::available_parallelism().map_or(1, |cores| cores.get().min(8))
         });
     let directory = super::directory();
