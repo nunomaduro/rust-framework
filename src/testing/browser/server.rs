@@ -204,9 +204,7 @@ async fn lease() -> (File, usize) {
             // One browser per core, as more add little; at most 8, since each takes about 400 MB...
             std::thread::available_parallelism().map_or(1, |cores| cores.get().min(8))
         });
-    let directory = std::env::temp_dir().join("laravel-rust-browsers");
-    std::fs::create_dir_all(&directory)
-        .unwrap_or_else(|error| panic!("the browser slots' directory couldn't be created: {error}"));
+    let directory = super::directory();
 
     loop {
         for number in 1..=max {

@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use serde_json::{Value, json};
+use tokio::io::AsyncWriteExt as _;
 use tokio::process::Command;
 use tokio::sync::OnceCell;
 
@@ -18,8 +19,20 @@ const AGENT_BROWSER_VERSION: &str = "0.38.1";
 const AGENT_BROWSER_MINIMUM: &str = "0.38";
 const HEADLESS_SHELL_VERSION: &str = "159.0.8154.112";
 const HEADLESS_SHELL_MINIMUM: &str = "159";
+/// The version of `@puppeteer/browsers` that the install command runs to install Chrome headless shell.
+const PUPPETEER_BROWSERS_VERSION: &str = "3.3.3";
 /// Where the install command puts Chrome headless shell, below the home directory.
 const HEADLESS_SHELLS: &str = ".agent-browser/browsers/chrome-headless-shell";
+/// The user's own `agent-browser` settings that would run a test in another browser, or restore its
+/// cookies and storage.
+const IGNORED_SETTINGS: [&str; 6] = [
+    "AGENT_BROWSER_AUTO_CONNECT",
+    "AGENT_BROWSER_PROFILE",
+    "AGENT_BROWSER_PROVIDER",
+    "AGENT_BROWSER_RESTORE",
+    "AGENT_BROWSER_SESSION_NAME",
+    "AGENT_BROWSER_STATE",
+];
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(60);
 const PAGE_SCRIPT: &str = include_str!("page.js");
@@ -150,11 +163,6 @@ impl Driver {
     }
 
     pub(super) async fn fill(&self, element: &str, value: &str) -> Result<(), Failure> {
-        // `agent-browser` would read a value that starts with `--` as one of its options...
-        if value.starts_with("--") {
-            return self.page("setValue", &json!([element, value])).await.map(drop);
-        }
-
         self.run(&["fill", element, value]).await.map(drop)
     }
 
@@ -278,31 +286,40 @@ impl Driver {
     pub(super) fn close(&self) {
         started().retain(|session| *session != self.session);
 
-        // Other options would make `agent-browser` restart the daemon before closing it...
-        let _ = std::process::Command::new(BINARY)
-            .args(["--session", &self.session, "close"])
-            .envs(self.options())
-            .stdin(Stdio::null())
+        let _ = self
+            .command()
+            .arg("close")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
     }
 
-    /// Run one command, such as `["click", "#save"]`, and return its `data`.
+    /// Run one command, such as `["click", "#save"]`, and return its result.
     async fn run(&self, args: &[&str]) -> Result<Value, Failure> {
         self.run_within(args, COMMAND_TIMEOUT).await
     }
 
     async fn run_within(&self, args: &[&str], limit: Duration) -> Result<Value, Failure> {
-        let mut command = Command::new(BINARY);
+        // A batch reads the command from its input, where `agent-browser` can't take a value for one of its options...
+        let batch = json!([args]).to_string();
+        let mut command = Command::from(self.command());
         command
-            .args(["--session", &self.session, "--json"])
-            .args(args)
-            .envs(self.options())
-            .stdin(Stdio::null())
+            .args(["--json", "batch"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .kill_on_drop(true);
 
-        let output = match tokio::time::timeout(limit, command.output()).await {
+        let run = async {
+            let mut child = command.spawn()?;
+            if let Some(mut input) = child.stdin.take() {
+                // A command that stops before it reads the batch says why in its output...
+                let _ = input.write_all(batch.as_bytes()).await;
+            }
+
+            child.wait_with_output().await
+        };
+        let output = match tokio::time::timeout(limit, run).await {
             Ok(Ok(output)) => output,
             Ok(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => not_installed(),
             Ok(Err(error)) => return Err(format!("`{BINARY}` couldn't run: {error}")),
@@ -316,9 +333,11 @@ impl Driver {
             }
             json!({ "success": false, "error": stderr })
         });
+        // A batch replies with a result for its command, or with one error when the browser couldn't start...
+        let reply = reply.get(0).unwrap_or(&reply);
 
         if reply["success"] == Value::Bool(true) {
-            Ok(reply["data"].clone())
+            Ok(reply["result"].clone())
         } else {
             Err(reply["error"]
                 .as_str()
@@ -329,12 +348,28 @@ impl Driver {
 }
 
 impl Driver {
+    /// `agent-browser` for the test's session, with the daemon's options and without the user's own settings.
+    fn command(&self) -> std::process::Command {
+        let mut command = std::process::Command::new(BINARY);
+        // Other options would make `agent-browser` restart the daemon, even before closing it...
+        command
+            .args(["--session", &self.session])
+            .envs(self.options())
+            .stdin(Stdio::null());
+        for setting in IGNORED_SETTINGS {
+            command.env_remove(setting);
+        }
+
+        command
+    }
+
     /// The daemon's options, which every command must repeat.
     fn options(&self) -> Vec<(&'static str, &'static str)> {
         let mut options = vec![
             // The daemons a test process leaves behind stop by themselves...
             ("AGENT_BROWSER_IDLE_TIMEOUT_MS", if self.debug { "0" } else { "120000" }),
             ("AGENT_BROWSER_HEADED", if self.headed { "true" } else { "false" }),
+            ("AGENT_BROWSER_CONFIG", configuration()),
         ];
         // Chrome headless shell can't show a window, so a headed browser is `agent-browser`'s own Chrome...
         if !self.headed
@@ -350,6 +385,31 @@ impl Driver {
 /// The Chrome headless shell that `check_requirements` found.
 static HEADLESS_SHELL: OnceLock<String> = OnceLock::new();
 
+/// An empty `agent-browser` configuration. Naming it keeps `agent-browser` from reading the user's
+/// and the project's, which could run a test in the user's own browser.
+fn configuration() -> &'static str {
+    static CONFIGURATION: OnceLock<String> = OnceLock::new();
+
+    CONFIGURATION.get_or_init(|| {
+        let path = super::directory().join("agent-browser.json");
+
+        if !std::fs::read(&path).is_ok_and(|contents| contents == b"{}") {
+            // Renamed into place, so another test process never reads a half-written file...
+            let draft = path.with_extension(format!("{}.tmp", std::process::id()));
+            std::fs::write(&draft, "{}")
+                .and_then(|()| std::fs::rename(&draft, &path))
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "the browser tests' configuration `{}` couldn't be written: {error}",
+                        path.display()
+                    )
+                });
+        }
+
+        path.display().to_string()
+    })
+}
+
 fn started() -> std::sync::MutexGuard<'static, Vec<String>> {
     STARTED.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -361,7 +421,7 @@ fn flag(name: &str) -> bool {
 /// The command that installs the tested versions of `agent-browser` and Chrome headless shell.
 fn install() -> String {
     format!(
-        "npm i -g {BINARY}@{AGENT_BROWSER_VERSION} && npx @puppeteer/browsers install chrome-headless-shell@{HEADLESS_SHELL_VERSION} --path ~/.agent-browser/browsers"
+        "npm i -g {BINARY}@{AGENT_BROWSER_VERSION} && npx @puppeteer/browsers@{PUPPETEER_BROWSERS_VERSION} install chrome-headless-shell@{HEADLESS_SHELL_VERSION} --path ~/.agent-browser/browsers"
     )
 }
 

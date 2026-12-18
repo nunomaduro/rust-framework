@@ -287,7 +287,7 @@ jobs:
         run: |
           npm i -g agent-browser@0.38.1
           agent-browser install --with-deps
-          npx @puppeteer/browsers install chrome-headless-shell@159.0.8154.112 --path ~/.agent-browser/browsers
+          npx @puppeteer/browsers@3.3.3 install chrome-headless-shell@159.0.8154.112 --path ~/.agent-browser/browsers
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -302,7 +302,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: browser-screenshots
-          path: /tmp/laravel-rust-browsers/screenshots
+          path: ~/.agent-browser/laravel-rust-browsers/screenshots
+          # The screenshots are below a directory whose name starts with a dot.
+          include-hidden-files: true
           if-no-files-found: ignore
 
   test-queue:
