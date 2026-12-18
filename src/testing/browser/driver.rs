@@ -34,6 +34,8 @@ const IGNORED_SETTINGS: [&str; 6] = [
 ];
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long `close` waits for the daemon to exit.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 const PAGE_SCRIPT: &str = include_str!("page.js");
 /// The page errors a daemon may hold before a test starts a new one, well below the 1,000 it keeps.
 const MAX_EARLIER_ERRORS: usize = 500;
@@ -291,6 +293,25 @@ impl Driver {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
+
+        // The daemon still answers for a moment after `close`, and a command it answers fails once it
+        // exits, so wait for it to go, as `agent-browser` does before it restarts one itself...
+        let started = std::time::Instant::now();
+        while started.elapsed() < CLOSE_TIMEOUT && self.is_running() {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Whether the session's daemon is still running.
+    fn is_running(&self) -> bool {
+        let Ok(output) = self.command().args(["session", "list", "--json"]).output() else {
+            return false;
+        };
+        let reply: Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
+
+        reply["data"]["sessions"]
+            .as_array()
+            .is_some_and(|sessions| sessions.iter().any(|session| *session == self.session.as_str()))
     }
 
     /// Run one command, such as `["click", "#save"]`, and return its result.
