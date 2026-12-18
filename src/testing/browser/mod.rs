@@ -988,8 +988,8 @@ impl Page {
                 Ok(())
             }
             Kind::Navigate(url) => driver.open(url).await,
-            Kind::Back => driver.back().await,
-            Kind::Forward => driver.forward().await,
+            Kind::Back => self.traverse(-1, deadline).await,
+            Kind::Forward => self.traverse(1, deadline).await,
             Kind::Refresh => driver.reload().await,
             Kind::Resize(width, height) => driver.resize(*width, *height).await,
         }
@@ -1061,6 +1061,19 @@ impl Page {
                 Ok(())
             }
         }
+    }
+
+    /// Go `delta` pages through the browser's history, once, and wait for the page it goes to.
+    async fn traverse(&self, delta: i32, deadline: Instant) -> Result<(), Failure> {
+        let driver = &self.browser.driver;
+        let left = driver.page("traverse", &json!([delta])).await?;
+
+        if !left.is_null() {
+            let args = json!([left]);
+            let _ = retry(deadline, || driver.page("traversed", &args)).await;
+        }
+
+        Ok(())
     }
 
     /// Wait for the navigation that the last action started, if any.

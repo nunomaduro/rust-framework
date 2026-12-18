@@ -117,7 +117,7 @@ A bare tag name, such as `h1` or `form`, has no CSS punctuation, so it matches a
 
 Page methods queue steps and return the page, so they chain. Awaiting the page runs the steps in order and returns the page, ready for more steps.
 
-Assertions retry for up to 5 seconds, and so does each step's search for its element. A step therefore waits for content that a script or a slow request adds, without a sleep. Steps that change the page, such as `click`, `press`, `keys`, `drag`, `append`, `type_slowly`, `navigate`, `back`, `forward`, and `refresh`, run once, so a slow page can't make them run twice. After a click, a key press, or a drag, the page waits for any navigation it started.
+Assertions retry for up to 5 seconds, and so does each step's search for its element. A step therefore waits for content that a script or a slow request adds, without a sleep. Steps that change the page, such as `click`, `press`, `keys`, `drag`, `append`, `type_slowly`, `navigate`, `back`, `forward`, and `refresh`, run once, so a slow page can't make them run twice. After a click, a key press, or a drag, the page waits for any navigation it started, and `back` and `forward` wait for the page they go to.
 
 <a name="interacting-with-the-page"></a>
 ## Interacting with the page
