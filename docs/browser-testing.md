@@ -48,13 +48,15 @@ The method names follow [Pest's browser plugin](https://pestphp.com/docs/browser
 <a name="installation"></a>
 ## Installation
 
-Browser tests drive Chrome through the [`agent-browser`](https://github.com/vercel-labs/agent-browser) command-line tool, version 0.38 or newer. Install it and its Chrome once:
+Browser tests drive [Chrome headless shell](https://developer.chrome.com/blog/chrome-headless-shell), a light build of Chrome without a window, through the [`agent-browser`](https://github.com/vercel-labs/agent-browser) command-line tool. They need `agent-browser` 0.38 or newer and Chrome headless shell 159 or newer. Install the versions Laravel is tested with once:
 
 ```shell
-npm i -g agent-browser && agent-browser install
+npm i -g agent-browser@0.38.1 && npx @puppeteer/browsers install chrome-headless-shell@159.0.8154.112 --path ~/.agent-browser/browsers
 ```
 
-A browser test that can't find `agent-browser` fails with the same instructions.
+Laravel uses the newest headless shell in `~/.agent-browser/browsers/chrome-headless-shell`. To use one installed elsewhere, set `BROWSER_EXECUTABLE_PATH` to it. A browser test fails with the same instructions when either tool is missing or older than Laravel supports.
+
+To watch a test in a window, as [`BROWSER_HEADED` and `BROWSER_DEBUG`](#failures-and-debugging) do, also install `agent-browser`'s full Chrome with `agent-browser install`.
 
 <a name="visiting-pages"></a>
 ## Visiting pages
@@ -238,7 +240,7 @@ A page whose steps never ran, because the test didn't await it, fails the test a
 <a name="running-browser-tests"></a>
 ## Running browser tests
 
-Browser tests run with `cargo test`, like your other tests. Each test that visits a page starts its own Chrome, which takes about 400 MB, so Laravel runs at most 4 browsers at once across every test thread and process, or half your CPU cores if that's fewer. Set `BROWSER_MAX_SESSIONS` to change the limit. Each test closes its browser when it ends. A browser left behind by an interrupted run, such as after Ctrl+C, closes itself after two idle minutes.
+Browser tests run with `cargo test`, like your other tests. Laravel runs one browser per CPU core at once, across every test thread and process, and at most 8, since each takes about 400 MB. Set `BROWSER_MAX_SESSIONS` to change the limit. Each browser serves one test at a time, and each test gets a fresh browser context in it, with its own cookies, storage, and pages. The browsers stay open between tests and close themselves after two idle minutes.
 
 To keep `cargo test` fast, or to run it where Chrome isn't installed, you may put your browser tests in a test target of their own with `test = false`, and run them with `cargo test --test browser`:
 

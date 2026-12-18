@@ -1,9 +1,9 @@
 //! The browser driver, which runs the `agent-browser` command-line tool for each command.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -12,8 +12,14 @@ use tokio::process::Command;
 use tokio::sync::OnceCell;
 
 const BINARY: &str = "agent-browser";
-const INSTALL: &str = "npm i -g agent-browser && agent-browser install";
-const MINIMUM_VERSION: (u64, u64) = (0, 38);
+/// The versions of the tools that browser tests need. The install command installs the versions
+/// tested here, and a test fails when an older version than the minimum is installed.
+const AGENT_BROWSER_VERSION: &str = "0.38.1";
+const AGENT_BROWSER_MINIMUM: &str = "0.38";
+const HEADLESS_SHELL_VERSION: &str = "159.0.8154.112";
+const HEADLESS_SHELL_MINIMUM: &str = "159";
+/// Where the install command puts Chrome headless shell, below the home directory.
+const HEADLESS_SHELLS: &str = ".agent-browser/browsers/chrome-headless-shell";
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(60);
 const PAGE_SCRIPT: &str = include_str!("page.js");
@@ -324,14 +330,25 @@ impl Driver {
 
 impl Driver {
     /// The daemon's options, which every command must repeat.
-    fn options(&self) -> [(&'static str, &'static str); 2] {
-        [
+    fn options(&self) -> Vec<(&'static str, &'static str)> {
+        let mut options = vec![
             // The daemons a test process leaves behind stop by themselves...
             ("AGENT_BROWSER_IDLE_TIMEOUT_MS", if self.debug { "0" } else { "120000" }),
             ("AGENT_BROWSER_HEADED", if self.headed { "true" } else { "false" }),
-        ]
+        ];
+        // Chrome headless shell can't show a window, so a headed browser is `agent-browser`'s own Chrome...
+        if !self.headed
+            && let Some(shell) = HEADLESS_SHELL.get()
+        {
+            options.push(("AGENT_BROWSER_EXECUTABLE_PATH", shell.as_str()));
+        }
+
+        options
     }
 }
+
+/// The Chrome headless shell that `check_requirements` found.
+static HEADLESS_SHELL: OnceLock<String> = OnceLock::new();
 
 fn started() -> std::sync::MutexGuard<'static, Vec<String>> {
     STARTED.lock().unwrap_or_else(PoisonError::into_inner)
@@ -341,40 +358,107 @@ fn flag(name: &str) -> bool {
     std::env::var(name).is_ok_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "true" | "1"))
 }
 
-fn not_installed() -> ! {
-    panic!(
-        "browser tests need `{BINARY}`, which isn't installed or isn't on the `PATH`. Install it and Chrome with `{INSTALL}`"
+/// The command that installs the tested versions of `agent-browser` and Chrome headless shell.
+fn install() -> String {
+    format!(
+        "npm i -g {BINARY}@{AGENT_BROWSER_VERSION} && npx @puppeteer/browsers install chrome-headless-shell@{HEADLESS_SHELL_VERSION} --path ~/.agent-browser/browsers"
     )
 }
 
-/// Check once that `agent-browser` is installed and new enough.
-pub(super) async fn check_version() {
+fn not_installed() -> ! {
+    panic!(
+        "browser tests need `{BINARY}`, which isn't installed or isn't on the `PATH`. Install it and Chrome headless shell with `{}`",
+        install()
+    )
+}
+
+/// Check once that `agent-browser` and Chrome headless shell are installed and new enough. A headed
+/// browser needs no headless shell, but `agent-browser`'s own Chrome, which `agent-browser install` installs.
+pub(super) async fn check_requirements() {
     static CHECKED: OnceCell<()> = OnceCell::const_new();
 
     CHECKED
         .get_or_init(|| async {
-            let output = match Command::new(BINARY)
-                .arg("--version")
-                .stdin(Stdio::null())
-                .output()
-                .await
-            {
-                Ok(output) => output,
+            let agent_browser = match version_of(Path::new(BINARY)).await {
+                Ok(version) => version,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => not_installed(),
                 Err(error) => panic!("`{BINARY} --version` couldn't run: {error}"),
             };
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            let version = stdout.split_whitespace().last().unwrap_or_default();
-            let mut parts = version.split('.').map(|part| part.parse::<u64>().unwrap_or(0));
-            let found = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
-
             assert!(
-                found >= MINIMUM_VERSION,
-                "browser tests need `{BINARY}` {}.{} or newer, but `{}` is installed. Update it with `{INSTALL}`",
-                MINIMUM_VERSION.0,
-                MINIMUM_VERSION.1,
-                stdout.trim(),
+                is_at_least(&agent_browser, AGENT_BROWSER_MINIMUM),
+                "browser tests need `{BINARY}` {AGENT_BROWSER_MINIMUM} or newer, but `{agent_browser}` is installed. Update it with `{}`",
+                install()
             );
+
+            if flag("BROWSER_DEBUG") || flag("BROWSER_HEADED") {
+                return;
+            }
+            let Some(shell) = headless_shell() else {
+                panic!(
+                    "browser tests need Chrome headless shell, which isn't installed in `~/{HEADLESS_SHELLS}`. Install it with `{}`, or set `BROWSER_EXECUTABLE_PATH` to one",
+                    install()
+                )
+            };
+            let found = version_of(&shell).await.unwrap_or_else(|error| {
+                panic!("Chrome headless shell `{}` couldn't run: {error}", shell.display())
+            });
+            assert!(
+                is_at_least(&found, HEADLESS_SHELL_MINIMUM),
+                "browser tests need Chrome headless shell {HEADLESS_SHELL_MINIMUM} or newer, but `{}` is `{found}`. Update it with `{}`",
+                shell.display(),
+                install()
+            );
+            let _ = HEADLESS_SHELL.set(shell.display().to_string());
         })
         .await;
+}
+
+/// The Chrome headless shell in `BROWSER_EXECUTABLE_PATH`, or else the newest one the install
+/// command installed, in `<platform>-<version>/chrome-headless-shell-<platform>/`.
+fn headless_shell() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("BROWSER_EXECUTABLE_PATH").filter(|path| !path.is_empty()) {
+        return Some(path.into());
+    }
+    let binary = if cfg!(windows) {
+        "chrome-headless-shell.exe"
+    } else {
+        "chrome-headless-shell"
+    };
+
+    std::fs::read_dir(std::env::home_dir()?.join(HEADLESS_SHELLS))
+        .ok()?
+        .flatten()
+        .filter_map(|install| {
+            let name = install.file_name().to_string_lossy().into_owned();
+            let version = parse_version(name.rsplit('-').next()?);
+            let shell = std::fs::read_dir(install.path())
+                .ok()?
+                .flatten()
+                .map(|platform| platform.path().join(binary))
+                .find(|shell| shell.is_file())?;
+
+            Some((version, shell))
+        })
+        .max_by(|(a, _), (b, _)| a.cmp(b))
+        .map(|(_, shell)| shell)
+}
+
+/// The last word of what `program --version` prints, such as `0.38.1` or `159.0.8154.112`.
+async fn version_of(program: &Path) -> std::io::Result<String> {
+    let output = Command::new(program)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .output()
+        .await?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+
+    Ok(stdout.split_whitespace().last().unwrap_or_default().to_owned())
+}
+
+fn is_at_least(version: &str, minimum: &str) -> bool {
+    parse_version(version) >= parse_version(minimum)
+}
+
+fn parse_version(version: &str) -> Vec<u64> {
+    version.split('.').map(|part| part.parse().unwrap_or(0)).collect()
 }

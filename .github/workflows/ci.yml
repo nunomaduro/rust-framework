@@ -282,10 +282,12 @@ jobs:
         with:
           node-version: 24
 
-      - name: Install agent-browser and Chrome
+      # `agent-browser install --with-deps` installs the system libraries that Chrome headless shell needs too.
+      - name: Install agent-browser and Chrome headless shell
         run: |
           npm i -g agent-browser@0.38.1
           agent-browser install --with-deps
+          npx @puppeteer/browsers install chrome-headless-shell@159.0.8154.112 --path ~/.agent-browser/browsers
 
       - uses: Swatinem/rust-cache@v2
         with:
