@@ -200,13 +200,6 @@ async (name, args) => {
       const box = element.getBoundingClientRect();
       return [Math.floor(box.x + box.width / 2), Math.floor(box.y + box.height / 2)];
     },
-    setValue: (selector, value) => {
-      const element = first(selector);
-      element.value = value;
-      element.dispatchEvent(new Event('input', { bubbles: true }));
-      element.dispatchEvent(new Event('change', { bubbles: true }));
-      return null;
-    },
 
     title: (expected) => check(document.title === expected, `expected the page title to be \`${expected}\`, but it's \`${document.title}\``),
     titleContains: (expected) =>

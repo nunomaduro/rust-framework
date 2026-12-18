@@ -107,12 +107,15 @@ fn fill_replaces_what_the_field_holds() {
 }
 
 #[test]
-fn fill_sets_a_value_that_starts_with_two_dashes() {
+fn fill_sets_a_value_that_looks_like_an_option() {
     browse(
         html(r#"<input id="name" name="name" type="text">"#),
         async |app: Application| {
             let page = app.visit("/").await.fill("name", "--help").await;
             assert_eq!(page.value("#name").await, "--help");
+
+            let page = page.fill("name", "-v").await;
+            assert_eq!(page.value("#name").await, "-v");
         },
     );
 }
@@ -754,6 +757,32 @@ fn may_select_multiple_options() {
                 )
                 .await;
             assert_eq!(selected, json!(["us", "mx"]));
+        },
+    );
+}
+
+#[test]
+fn may_select_options_that_look_like_options() {
+    browse(
+        html(
+            r#"<select id="sizes" name="sizes[]" multiple>
+                <option value="-v">Small</option>
+                <option value="--headed">Medium</option>
+                <option value="large">-- Large --</option>
+            </select>"#,
+        ),
+        async |app: Application| {
+            let page = app
+                .visit("/")
+                .await
+                .select("sizes", ["-v", "--headed", "-- Large --"])
+                .await;
+            let selected = page
+                .script(
+                    "() => Array.from(document.querySelector('#sizes').options).filter(option => option.selected).map(option => option.value)",
+                )
+                .await;
+            assert_eq!(selected, json!(["-v", "--headed", "large"]));
         },
     );
 }

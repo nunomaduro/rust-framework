@@ -283,6 +283,22 @@ fn the_application_reads_a_cookie_the_test_set() {
     });
 }
 
+#[test]
+fn the_application_reads_a_cookie_whose_value_looks_like_an_option() {
+    let app = routes(|route| {
+        route.get("/", |request: laravel::http::Request| async move {
+            Html(format!("<p>Theme: {}</p>", request.cookie("theme").unwrap_or_default()))
+        });
+    });
+    browse(app, async |app: Application| {
+        app.visit("/")
+            .cookie("theme", "--headed")
+            .await
+            .assert_see("Theme: --headed")
+            .await;
+    });
+}
+
 async fn show_post(Params(id): Params<u64>) -> Html<String> {
     Html(format!("<h1>Post {id}</h1>"))
 }

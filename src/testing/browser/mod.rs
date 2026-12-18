@@ -26,6 +26,8 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 const TYPING_DELAY: Duration = Duration::from_millis(100);
 const SNAPSHOT_LINES: usize = 120;
+/// Where browser tests keep their files, below the home directory.
+const DIRECTORY: &str = ".agent-browser/laravel-rust-browsers";
 
 /// Define steps that each run one of `page.js`'s checks with the method's arguments.
 macro_rules! checks {
@@ -1233,8 +1235,30 @@ fn bullets(items: &[String]) -> String {
     })
 }
 
+/// The directory of the browser slots, the failure screenshots, and `agent-browser`'s configuration.
+fn directory() -> PathBuf {
+    let Some(home) = std::env::home_dir() else {
+        panic!("browser tests keep their files in the home directory, which this user doesn't have")
+    };
+    let directory = home.join(DIRECTORY);
+
+    // Only the user may use it, since anyone could plant links in a directory they share, such as `/tmp`...
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(&directory).unwrap_or_else(|error| {
+        panic!(
+            "the browser tests' directory `{}` couldn't be created: {error}",
+            directory.display()
+        )
+    });
+
+    directory
+}
+
 fn screenshot_path() -> PathBuf {
-    let directory = std::env::temp_dir().join("laravel-rust-browsers").join("screenshots");
+    let directory = directory().join("screenshots");
     let _ = std::fs::create_dir_all(&directory);
     let name: String = std::thread::current()
         .name()

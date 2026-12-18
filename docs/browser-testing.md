@@ -51,10 +51,12 @@ The method names follow [Pest's browser plugin](https://pestphp.com/docs/browser
 Browser tests drive [Chrome headless shell](https://developer.chrome.com/blog/chrome-headless-shell), a light build of Chrome without a window, through the [`agent-browser`](https://github.com/vercel-labs/agent-browser) command-line tool. They need `agent-browser` 0.38 or newer and Chrome headless shell 159 or newer. Install the versions Laravel is tested with once:
 
 ```shell
-npm i -g agent-browser@0.38.1 && npx @puppeteer/browsers install chrome-headless-shell@159.0.8154.112 --path ~/.agent-browser/browsers
+npm i -g agent-browser@0.38.1 && npx @puppeteer/browsers@3.3.3 install chrome-headless-shell@159.0.8154.112 --path ~/.agent-browser/browsers
 ```
 
 Laravel uses the newest headless shell in `~/.agent-browser/browsers/chrome-headless-shell`. To use one installed elsewhere, set `BROWSER_EXECUTABLE_PATH` to it. A browser test fails with the same instructions when either tool is missing or older than Laravel supports.
+
+Browser tests always start a browser of their own. They don't read your `agent-browser` configuration files, and they ignore the environment variables that connect `agent-browser` to another browser or restore its state, such as `AGENT_BROWSER_AUTO_CONNECT` and `AGENT_BROWSER_PROFILE`.
 
 To watch a test in a window, as [`BROWSER_HEADED` and `BROWSER_DEBUG`](#failures-and-debugging) do, also install `agent-browser`'s full Chrome with `agent-browser install`.
 
@@ -214,7 +216,7 @@ When a step fails, the test panics with the step, why it failed, the page's URL 
 the browser step `assert_see("Welcome back")` failed: expected to see `Welcome back`, but it isn't on the page or isn't visible
 
 Page: http://127.0.0.1:41723/login (Sign in)
-Screenshot: /tmp/laravel-rust-browsers/screenshots/auth--users_can_sign_in.png
+Screenshot: /home/taylor/.agent-browser/laravel-rust-browsers/screenshots/auth--users_can_sign_in.png
 
 Accessibility snapshot:
 - heading "Sign in" [level=1, ref=e1]
