@@ -44,7 +44,7 @@ impl Browser {
 
     async fn start(application: &Application) -> Self {
         // A missing driver should fail at once, not after waiting for a slot...
-        super::driver::check_version().await;
+        super::driver::check_requirements().await;
         let (slot, number) = lease().await;
 
         let listener = tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
@@ -201,9 +201,8 @@ async fn lease() -> (File, usize) {
         .and_then(|max| max.trim().parse::<usize>().ok())
         .filter(|&max| max > 0)
         .unwrap_or_else(|| {
-            std::thread::available_parallelism()
-                .map_or(1, |cores| cores.get() / 2)
-                .clamp(1, 4)
+            // One browser per core, as more add little; at most 8, since each takes about 400 MB...
+            std::thread::available_parallelism().map_or(1, |cores| cores.get().min(8))
         });
     let directory = std::env::temp_dir().join("laravel-rust-browsers");
     std::fs::create_dir_all(&directory)
