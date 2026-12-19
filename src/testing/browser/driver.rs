@@ -282,12 +282,40 @@ impl Driver {
     /// Run one of `page.js`'s operations.
     pub(super) async fn page(&self, operation: &str, args: &Value) -> Result<Value, Failure> {
         let script = format!("({PAGE_SCRIPT})({}, {args})", Value::from(operation));
-        let reply = self.eval(&script).await?;
+        let mut reply = self.eval(&script).await?;
+        // The page asked to close its window, so the operation runs in the tab the test goes back to...
+        while reply["closing"] == Value::Bool(true) {
+            self.run(&["tab", "close"]).await?;
+            reply = self.eval(&script).await?;
+        }
 
         match reply.get("ok") {
             Some(value) => Ok(value.clone()),
             None => Err(reply["fail"].as_str().unwrap_or("the page gave no reason").to_owned()),
         }
+    }
+
+    /// Whether the browser saved the response of the navigation to `url`, which started at `since` in milliseconds
+    /// since the epoch, as a file: a response that's an attachment.
+    pub(super) async fn is_download(&self, url: &str, since: f64) -> Result<bool, Failure> {
+        let requests = self
+            .run(&["network", "requests", "--type", "document", "--filter", url])
+            .await?;
+
+        Ok(requests["requests"].as_array().into_iter().flatten().any(|request| {
+            request["url"] == url
+                && request["timestamp"]
+                    .as_f64()
+                    .is_some_and(|timestamp| timestamp >= since)
+                && request["responseHeaders"].as_object().is_some_and(|headers| {
+                    headers.iter().any(|(name, value)| {
+                        name.eq_ignore_ascii_case("content-disposition")
+                            && value
+                                .as_str()
+                                .is_some_and(|value| value.trim_start().to_ascii_lowercase().starts_with("attachment"))
+                    })
+                })
+        }))
     }
 
     /// Evaluate JavaScript in the page, awaiting a promise.

@@ -1084,6 +1084,118 @@ fn may_drag_an_element_to_another_element_using_element_names() {
     });
 }
 
+/// A page with links to a file, one that names it with `download` and one whose response is an attachment, and a
+/// button that counts its clicks.
+fn downloads() -> Application {
+    routes(|route| {
+        route.get("/", || async {
+            Html(
+                r#"<a href="/orders.csv" download>Download CSV</a> <a href="/orders/export">Export everything</a>
+                <button id="count" onclick="this.textContent = 'Clicked ' + (++this.dataset.clicks)" data-clicks="0">Count</button>"#,
+            )
+        });
+        route.get("/orders.csv", || async { "id,total\n1,10\n" });
+        route.get("/orders/export", || async {
+            (
+                [(
+                    laravel::axum::http::header::CONTENT_DISPOSITION,
+                    "attachment; filename=\"orders.csv\"",
+                )],
+                "id,total\n1,10\n",
+            )
+        });
+    })
+}
+
+#[test]
+fn a_click_on_a_download_link_does_not_wait_for_a_page() {
+    browse(downloads(), async |app: Application| {
+        let page = app.visit("/").await;
+        let started = Instant::now();
+        let page = page.click("Download CSV").click("#count").assert_see("Clicked 1").await;
+
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "took {:?}",
+            started.elapsed()
+        );
+        page.assert_path_is("/").await;
+    });
+}
+
+#[test]
+fn a_click_on_a_link_to_an_attachment_does_not_wait_for_a_page() {
+    browse(downloads(), async |app: Application| {
+        let page = app.visit("/").await;
+        let started = Instant::now();
+        let page = page
+            .click("Export everything")
+            .click("#count")
+            .click("#count")
+            .assert_see("Clicked 2")
+            .await;
+
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "took {:?}",
+            started.elapsed()
+        );
+        page.assert_path_is("/").await;
+    });
+}
+
+/// A page that opens a helper window, which says goodbye to it and closes itself at once or after a moment.
+fn helper() -> Application {
+    routes(|route| {
+        route.get("/", || async {
+            Html(
+                r#"<button onclick="window.open('/helper', 'helper', 'popup')">Open the helper</button>
+                <p id="said"></p>
+                <script>let heard = 0; addEventListener('message', (event) => { document.getElementById('said').textContent = `${event.data} ${++heard}`; });</script>"#,
+            )
+        });
+        route.get("/helper", || async {
+            Html(
+                r#"<button onclick="opener.postMessage('Bye', '*'); window.close()">Close now</button>
+                <button onclick="opener.postMessage('Later', '*'); setTimeout(() => window.close(), 200)">Close soon</button>"#,
+            )
+        });
+    })
+}
+
+#[test]
+fn a_click_that_closes_its_window_returns_the_test_to_the_opener() {
+    browse(helper(), async |app: Application| {
+        let mut page = app.visit("/").await;
+        for round in 1..=3 {
+            page = page
+                .click("Open the helper")
+                .assert_path_is("/helper")
+                .click("Close now")
+                .assert_path_is("/")
+                .assert_see_in("#said", &format!("Bye {round}"))
+                .await;
+        }
+    });
+}
+
+#[test]
+fn a_window_that_closes_while_a_script_runs_returns_the_test_to_the_opener() {
+    browse(helper(), async |app: Application| {
+        let page = app.visit("/").await.click("Open the helper").click("Close soon").await;
+        let started = Instant::now();
+        page.script("() => new Promise((resolve) => setTimeout(resolve, 500))")
+            .await;
+        page.assert_path_is("/").assert_see_in("#said", "Later 1").await;
+
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "took {:?}",
+            started.elapsed()
+        );
+    });
+}
+
 #[test]
 fn may_attach_a_file_by_name_and_by_id() {
     browse(

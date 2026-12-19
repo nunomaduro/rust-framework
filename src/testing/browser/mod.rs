@@ -1137,12 +1137,27 @@ impl Page {
         driver.fill(element, value).await
     }
 
-    /// Wait for the navigation that the last action started, if any.
+    /// Wait for the navigation that the last action started, if any. A navigation whose response the browser saves as
+    /// a file never finishes, and the page stays.
     async fn settle(&self, deadline: Instant) {
         let driver = &self.browser.driver;
         let args = json!([]);
 
-        let _ = retry(deadline, || driver.page("settled", &args)).await;
+        let _ = retry(deadline, || async {
+            let pending = driver.page("settled", &args).await?;
+            let Some(url) = pending["url"].as_str() else {
+                return Ok(());
+            };
+            if driver
+                .is_download(url, pending["since"].as_f64().unwrap_or_default())
+                .await?
+            {
+                return driver.page("downloaded", &args).await.map(drop);
+            }
+
+            Err("the page is still navigating".to_owned())
+        })
+        .await;
     }
 
     async fn fail(&self, title: &str, location: &'static Location<'static>, failure: Failure) -> ! {

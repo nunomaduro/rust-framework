@@ -2,9 +2,13 @@
 async (name, args) => {
   // A navigation to another document never settles, so the flag stays set until the page is replaced...
   const state = (window.__laravelBrowser ??= (() => {
-    const state = { navigating: false, marks: 0 };
+    const state = { navigating: false, destination: null, since: 0, closing: false, marks: 0 };
+    // A link with a bare `download` attribute has a download request of `""`...
     navigation.addEventListener('navigate', (event) => {
-      if (!event.hashChange && !event.downloadRequest) state.navigating = true;
+      if (event.hashChange || event.downloadRequest !== null) return;
+      state.navigating = true;
+      state.destination = event.destination.url;
+      state.since = Date.now();
     });
     const settled = () => {
       state.navigating = false;
@@ -15,8 +19,17 @@ async (name, args) => {
     addEventListener('pageshow', (event) => {
       if (event.persisted) settled();
     });
+    // A browser command that is running when its tab closes never gets an answer, and the browser answers no other
+    // command for 30 seconds. So a window that may close itself only says so, and the driver closes its tab between
+    // commands. Others, which the browser keeps open, close as before...
+    const close = window.close.bind(window);
+    window.close = () => {
+      if (opener === null && history.length > 1) close();
+      else state.closing = true;
+    };
     return state;
   })());
+  if (state.closing) return { closing: true };
 
   class Failure extends Error {}
   const fail = (message) => {
@@ -197,10 +210,17 @@ async (name, args) => {
   const check = (passes, message) => (passes ? null : fail(message));
 
   const operations = {
+    // Returns null, or the URL and start time of a navigation that hasn't finished, which may have become a download.
     // The flag is read after two timer turns, so a navigation that the page starts from a zero-delay timer has begun...
     settled: async () => {
       await new Promise((resolve) => setTimeout(() => setTimeout(resolve, 0), 0));
-      return check(!state.navigating && document.readyState !== 'loading', 'the page is still navigating');
+      check(document.readyState !== 'loading', 'the page is still loading');
+      return state.navigating ? { url: state.destination, since: state.since } : null;
+    },
+    // The browser saved the navigation's response as a file, so the page stays...
+    downloaded: () => {
+      state.navigating = false;
+      return null;
     },
     // Goes `delta` entries through the history, and returns the entry's key and the document's mark it leaves, for
     // `traversed`, or null when there's no entry to go to. The Navigation API lists only the entries of the page's own
