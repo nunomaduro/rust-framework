@@ -199,7 +199,8 @@ impl IntoFuture for PendingPage {
 /// Assertions, and the lookup of the element a step uses, retry for up to 5 seconds, so a step
 /// waits for content that a script or a slow response adds. Steps that change the page, such as
 /// [`click`](Self::click), [`press`](Self::press), and [`navigate`](Self::navigate), run once,
-/// so a slow page can't make them run twice. After a click, the page waits for any navigation the
+/// so a slow page can't make them run twice. When the page replaces their element before they use
+/// it, as a re-render can, they find the new one. After a click, the page waits for any navigation the
 /// click started, and [`back`](Self::back) and [`forward`](Self::forward) wait for the page they
 /// go to.
 ///
@@ -1005,8 +1006,15 @@ impl Page {
                     })
                     .await?;
                 } else {
-                    let element = retry(deadline, || self.locate(selector, action)).await?;
-                    self.perform(action, &element, deadline).await?;
+                    loop {
+                        let element = retry(deadline, || self.locate(selector, action)).await?;
+                        match self.perform(action, &element, deadline).await {
+                            // The page replaced the element after the step found it, as a re-render does,
+                            // so the action never ran and may look for the new one...
+                            Err(failure) if is_gone(&failure, &element) && Instant::now() < deadline => {}
+                            result => break result?,
+                        }
+                    }
                 }
                 if action.may_navigate() {
                     self.settle(deadline).await;
@@ -1263,6 +1271,13 @@ impl<T: AsRef<str>> IntoValues for &Vec<T> {
     fn into_values(self) -> Vec<String> {
         self.as_slice().into_values()
     }
+}
+
+/// Whether `failure` says that the marked `element` left the page before the action could use it,
+/// as `agent-browser` and `page.js` report it.
+fn is_gone(failure: &str, element: &str) -> bool {
+    failure.starts_with(&format!("Element not found: {element}"))
+        || failure.starts_with(&format!("no element matches `{element}`"))
 }
 
 /// Fail when the test's pages have any of `what`, such as console messages.

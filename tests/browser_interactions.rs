@@ -120,6 +120,34 @@ fn fill_sets_a_value_that_looks_like_an_option() {
     );
 }
 
+/// A page that replaces the element a step marks with a copy, once, as a re-render between the
+/// step finding the element and using it does.
+const RE_RENDERS: &str = r#"<button onclick="window.presses = (window.presses ?? 0) + 1; document.getElementById('clicks').textContent = `clicked ${window.presses}`">Go</button>
+<p id="clicks"></p>
+<script>
+    new MutationObserver((records) => {
+        for (const { target } of records) {
+            if (!target.hasAttribute('data-laravel-browser') || target.dataset.replaced) continue;
+            const fresh = target.cloneNode(true);
+            fresh.removeAttribute('data-laravel-browser');
+            fresh.dataset.replaced = 'yes';
+            setTimeout(() => target.replaceWith(fresh), 0);
+        }
+    }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-laravel-browser'] });
+</script>"#;
+
+#[test]
+fn a_click_finds_its_element_again_when_the_page_re_renders_it() {
+    browse(html(RE_RENDERS), async |app: Application| {
+        app.visit("/")
+            .await
+            .click("Go")
+            .assert_see_in("#clicks", "clicked 1")
+            .assert_script("window.presses", 1)
+            .await;
+    });
+}
+
 #[test]
 fn fill_sets_inputs_that_typing_cannot_fill() {
     browse(
