@@ -192,6 +192,29 @@ fn a_click_scrolls_its_element_out_from_under_a_fixed_bar() {
 }
 
 #[test]
+fn a_click_reaches_a_link_that_wraps_across_lines() {
+    browse(
+        html(
+            r#"<p style="width: 14rem; font: 16px/1.5 sans-serif">If the button doesn't work, <a href="/verified">open this
+            link to verify your email address</a> instead.</p>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .await
+                // The center of the link's box falls between its lines, on the paragraph's text...
+                .assert_script(
+                    "(() => { const link = document.querySelector('a'); const box = link.getBoundingClientRect(); \
+                     return link.getClientRects().length > 1 && document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) !== link; })()",
+                    true,
+                )
+                .click("open this link to verify your email address")
+                .assert_path_is("/verified")
+                .await;
+        },
+    );
+}
+
+#[test]
 fn a_click_leaves_the_scroll_alone_when_its_element_is_reachable() {
     browse(html(SCROLL_BOX), async |app: Application| {
         let page = app.visit("/").await;

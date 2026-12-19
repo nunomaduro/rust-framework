@@ -153,22 +153,27 @@ async (name, args) => {
     return found.find(isUsable) ?? fail(`${subject} matching ${describe(selector, value)} ${verb} ${wanted}`);
   };
 
-  // Whether a click at the element's center reaches it, or something inside it: not clipped by a scrolled container,
+  const middle = (box) => [box.x + box.width / 2, box.y + box.height / 2];
+  // Whether a click at the point reaches the element, or something inside it: not clipped by a scrolled container,
   // not covered by a fixed bar, and inside the viewport...
-  const isHittable = (element) => {
-    const box = element.getBoundingClientRect();
-    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  const reaches = (element, [x, y]) => {
     if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
     const root = element.getRootNode();
     const top = (root.elementFromPoint ? root : document).elementFromPoint(x, y);
     return top !== null && (top === element || element.contains(top));
+  };
+  // The point a click reaches the element at: the center of its box, or, for an inline element that wraps, whose box's
+  // center falls between its lines, the center of the first of its lines that a click reaches. Null when none does...
+  const hitPoint = (element) => {
+    const lines = [...element.getClientRects()].filter((box) => box.width > 0 && box.height > 0).map(middle);
+    return [middle(element.getBoundingClientRect()), ...lines].find((point) => reaches(element, point)) ?? null;
   };
   // Scrolls the element to the center of every container that scrolls it, as a person would before clicking it. The
   // browser only scrolls the window, so it would click outside a container that clips the element, or on a fixed bar
   // that covers it. An element that a click already reaches stays where it is, so the page's scroll positions don't
   // change for nothing...
   const reveal = (element) => {
-    if (!isHittable(element)) element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+    if (hitPoint(element) === null) element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
   };
   // A label that a field assertion found by its text stands for the field it labels, as it does for `check`...
   const field = (selector, value = null) => {
@@ -253,11 +258,19 @@ async (name, args) => {
       } catch {}
       return null;
     },
+    // Where the mouse should click the element, for a click that `agent-browser click` would aim at the center of its box
+    // and miss. Null when the center reaches it...
+    aim: (selector) => {
+      const element = first(selector);
+      if (reaches(element, middle(element.getBoundingClientRect()))) return null;
+      const point = hitPoint(element);
+      return point === null ? null : point.map(Math.floor);
+    },
+    // Where the mouse clicks the element, for a click that only the mouse can make, such as with the right button...
     center: (selector) => {
       const element = first(selector);
-      element.scrollIntoView({ block: 'center', inline: 'center' });
-      const box = element.getBoundingClientRect();
-      return [Math.floor(box.x + box.width / 2), Math.floor(box.y + box.height / 2)];
+      reveal(element);
+      return (hitPoint(element) ?? middle(element.getBoundingClientRect())).map(Math.floor);
     },
 
     title: (expected) => check(document.title === expected, `expected the page title to be \`${expected}\`, but it's \`${document.title}\``),

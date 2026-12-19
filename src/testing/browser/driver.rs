@@ -150,17 +150,29 @@ impl Driver {
     }
 
     pub(super) async fn click(&self, element: &str) -> Result<(), Failure> {
-        self.run(&["click", element]).await.map(drop)
+        // `click` aims at the center of the element's box, which misses a link that wraps across
+        // lines, so the mouse clicks where `page.js` finds the element instead...
+        let aim = self.page("aim", &json!([element])).await?;
+        match aim.as_array() {
+            Some(point) => self.click_at(&point[0], &point[1], "left").await,
+            None => self.run(&["click", element]).await.map(drop),
+        }
     }
 
     pub(super) async fn right_click(&self, element: &str) -> Result<(), Failure> {
         // `click` only presses the left button...
         let center = self.page("center", &json!([element])).await?;
-        let (x, y) = (center[0].to_string(), center[1].to_string());
+
+        self.click_at(&center[0], &center[1], "right").await
+    }
+
+    /// Press and release the mouse `button` at a point in the viewport.
+    async fn click_at(&self, x: &Value, y: &Value, button: &str) -> Result<(), Failure> {
+        let (x, y) = (x.to_string(), y.to_string());
 
         self.run(&["mouse", "move", &x, &y]).await?;
-        self.run(&["mouse", "down", "right"]).await?;
-        self.run(&["mouse", "up", "right"]).await.map(drop)
+        self.run(&["mouse", "down", button]).await?;
+        self.run(&["mouse", "up", button]).await.map(drop)
     }
 
     pub(super) async fn fill(&self, element: &str, value: &str) -> Result<(), Failure> {
