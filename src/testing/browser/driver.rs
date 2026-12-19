@@ -204,8 +204,11 @@ impl Driver {
         self.run(&["uncheck", element]).await.map(drop)
     }
 
-    pub(super) async fn upload(&self, element: &str, path: &str) -> Result<(), Failure> {
-        self.run(&["upload", element, path]).await.map(drop)
+    pub(super) async fn upload(&self, element: &str, paths: &[String]) -> Result<(), Failure> {
+        let mut args = vec!["upload", element];
+        args.extend(paths.iter().map(String::as_str));
+
+        self.run(&args).await.map(drop)
     }
 
     pub(super) async fn hover(&self, element: &str) -> Result<(), Failure> {

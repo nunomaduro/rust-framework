@@ -121,6 +121,79 @@ fn fill_sets_a_value_that_looks_like_an_option() {
 }
 
 #[test]
+fn fill_sets_inputs_that_typing_cannot_fill() {
+    browse(
+        html(
+            r#"<input name="birthday" type="date"><input name="alarm" type="time"><input name="meeting" type="datetime-local">
+            <input name="shade" type="color"><input name="volume" type="range" min="0" max="10"><p id="changes"></p>
+            <script>
+                document.addEventListener('change', (event) => document.getElementById('changes').textContent += event.target.name + ' ');
+            </script>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .await
+                .fill("birthday", "1990-05-17")
+                .fill("alarm", "07:30")
+                .fill("meeting", "2026-12-19T09:15")
+                .fill("shade", "#ff0000")
+                .fill("volume", "7")
+                .assert_value("birthday", "1990-05-17")
+                .assert_value("alarm", "07:30")
+                .assert_value("meeting", "2026-12-19T09:15")
+                .assert_value("shade", "#ff0000")
+                .assert_value("volume", "7")
+                .assert_see_in("#changes", "birthday alarm meeting shade volume")
+                .await;
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "`1990-13-45` isn't a valid value for an input of the type `date`")]
+fn filling_a_date_input_with_an_invalid_date_fails() {
+    browse(
+        html(r#"<input name="birthday" type="date">"#),
+        async |app: Application| {
+            app.visit("/").await.fill("birthday", "1990-13-45").await;
+        },
+    );
+}
+
+/// A field whose own `value` setter records what the page set, as React's does, so it reports
+/// only a change that the setter didn't make.
+const CONTROLLED: &str = r#"<input id="search" value="plants"><textarea id="notes">Water them</textarea><p id="seen"></p>
+<script>
+    for (const field of document.querySelectorAll('input, textarea')) {
+        const native = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value');
+        let tracked = field.value;
+        Object.defineProperty(field, 'value', {
+            get() { return native.get.call(this); },
+            set(value) { tracked = String(value); native.set.call(this, value); },
+        });
+        field.addEventListener('input', () => {
+            if (field.value === tracked) return;
+            tracked = field.value;
+            document.getElementById('seen').textContent += `${field.id}=[${field.value}] `;
+        });
+    }
+</script>"#;
+
+#[test]
+fn clear_empties_a_controlled_field_so_its_page_sees_it() {
+    browse(html(CONTROLLED), async |app: Application| {
+        app.visit("/")
+            .await
+            .clear("search")
+            .fill("notes", "")
+            .assert_value("search", "")
+            .assert_value("notes", "")
+            .assert_see_in("#seen", "search=[] notes=[]")
+            .await;
+    });
+}
+
+#[test]
 fn can_fill_an_input_with_exact_match_css_selectors() {
     browse(
         html(r#"<form><input type="text" name="username" id="username" value="Initial Value"></form>"#),
@@ -937,6 +1010,40 @@ fn attach_resolves_a_relative_path_against_the_base_path() {
                 .script("document.querySelector('[name=manifest]').files[0].name")
                 .await;
             assert_eq!(name, json!("Cargo.toml"));
+        },
+    );
+}
+
+#[test]
+fn may_attach_several_files_to_a_multiple_file_input() {
+    browse(
+        html(r#"<input type="file" name="photos[]" multiple>"#),
+        async |app: Application| {
+            let files = TempDir::with_files("browser-attach-files", &[("one.txt", "1"), ("two.txt", "22")]);
+            let page = app
+                .visit("/")
+                .await
+                .attach_files("photos[]", [files.join("one.txt"), files.join("two.txt")])
+                .await;
+            let names = page
+                .script("[...document.querySelector('input').files].map((file) => file.name)")
+                .await;
+            assert_eq!(names, json!(["one.txt", "two.txt"]));
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "two.txt` doesn't exist")]
+fn attaching_files_fails_when_one_is_missing() {
+    browse(
+        html(r#"<input type="file" name="photos" multiple>"#),
+        async |app: Application| {
+            let files = TempDir::with_files("browser-attach-missing", &[("one.txt", "1")]);
+            app.visit("/")
+                .await
+                .attach_files("photos", [files.join("one.txt"), files.join("two.txt")])
+                .await;
         },
     );
 }

@@ -104,9 +104,10 @@ async (name, args) => {
   };
   const first = (selector, value = null) => find(selector, value)[0] ?? noMatch(selector, value);
 
+  // Content of a closed `<details>` keeps its box, but `checkVisibility` sees that it's skipped...
   const isVisible = (element) => {
     const box = element.getBoundingClientRect();
-    return box.width > 0 && box.height > 0 && getComputedStyle(element).visibility !== 'hidden';
+    return box.width > 0 && box.height > 0 && element.checkVisibility({ visibilityProperty: true });
   };
   const isDisabled = (element) => {
     if (element.getAttribute('aria-disabled') === 'true') return true;
@@ -121,6 +122,14 @@ async (name, args) => {
       ? element.value
       : fail(`the element isn't an input, select, or text area, so it has no value`);
   const buttons = 'button, input[type=submit], input[type=button], input[type=reset], [role=button], a[href]';
+  // A link by its CSS or `@name`, or else a link whose text is exactly `link`...
+  const links = (link) => {
+    if (isCss(link) || link.startsWith('@')) return find(link);
+    const cache = new Map();
+    return all('a, [role=link]').filter((element) => normalize(textOf(element, cache)) === normalize(link));
+  };
+  // Typing can't fill these inputs, so `fill` sets their value itself...
+  const untypeable = ['date', 'datetime-local', 'month', 'week', 'time', 'color', 'range'];
 
   const actionable = {
     attached: [() => true, 'attached'],
@@ -160,23 +169,46 @@ async (name, args) => {
       await new Promise((resolve) => setTimeout(() => setTimeout(resolve, 0), 0));
       return check(!state.navigating && document.readyState !== 'loading', 'the page is still navigating');
     },
-    // Goes `delta` entries through the history, and returns the key of the entry it leaves, or null when there's none to go to...
+    // Goes `delta` entries through the history, and returns the entry's key and the document's mark it leaves, for
+    // `traversed`, or null when there's no entry to go to. The Navigation API lists only the entries of the page's own
+    // origin. Those of another, such as a payment page, show only in `history.length`, which also counts the blank page
+    // that each test's tab starts on...
     traverse: (delta) => {
-      if (!(delta < 0 ? navigation.canGoBack : navigation.canGoForward)) return null;
-      const key = navigation.currentEntry.key;
+      const canGo = delta < 0 ? navigation.canGoBack : navigation.canGoForward;
+      if (!canGo && history.length - navigation.entries().length <= 1) return null;
+      const key = canGo ? navigation.currentEntry.key : null;
+      const left = (state.left = Math.random().toString(36).slice(2));
       // The traversal starts after this reply, which a page that leaves at once would otherwise lose...
       setTimeout(() => history.go(delta), 0);
-      return key;
+      return [key, left];
     },
-    // Passes once the page that `traverse` went to has loaded, where agent-browser's own `back` sleeps a fixed 500 ms...
-    traversed: (key) =>
-      check(navigation.currentEntry?.key !== key && document.readyState !== 'loading', 'the page is still going through its history'),
+    // Passes once the page that `traverse` went to has loaded, in this document or another, where agent-browser's own
+    // `back` sleeps a fixed 500 ms...
+    traversed: (key, left) =>
+      check(
+        (state.left !== left || (key !== null && navigation.currentEntry?.key !== key)) && document.readyState !== 'loading',
+        'the page is still going through its history',
+      ),
     locate: (selector, value, need, press, keep) => {
       const element = usable(selector, value, need, press);
       if (!keep) document.querySelectorAll('[data-laravel-browser]').forEach((marked) => marked.removeAttribute('data-laravel-browser'));
       const mark = String(++state.marks);
       element.setAttribute('data-laravel-browser', mark);
       return `[data-laravel-browser="${mark}"]`;
+    },
+    // Sets the field's value as typing would and returns true, or returns false when `agent-browser fill` should type it.
+    // Typing nothing sends no events, so a framework such as React never sees an emptied field. The prototype's setter
+    // goes around the one such a framework puts on the field, so the `input` event reports a change...
+    setValue: (selector, value) => {
+      const element = first(selector);
+      const type = element instanceof HTMLInputElement ? HTMLInputElement : element instanceof HTMLTextAreaElement ? HTMLTextAreaElement : null;
+      if (type === null || (value !== '' && !untypeable.includes(element.type))) return false;
+      element.focus();
+      Object.getOwnPropertyDescriptor(type.prototype, 'value').set.call(element, value);
+      if (value !== '' && element.value === '') fail(`\`${value}\` isn't a valid value for an input of the type \`${element.type}\``);
+      element.dispatchEvent(new Event('input', { bubbles: true }));
+      element.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
     },
     text: (selector) => first(selector).textContent ?? '',
     value: (selector) => inputValue(first(selector)),
@@ -232,8 +264,8 @@ async (name, args) => {
       check(withoutMarks(first(selector).innerHTML).includes(code), `expected the source of ${describe(selector)} to contain \`${code}\`, but it doesn't`),
     sourceInMissing: (selector, code) =>
       check(!withoutMarks(first(selector).innerHTML).includes(code), `expected the source of ${describe(selector)} not to contain \`${code}\`, but it does`),
-    seeLink: (link) => check(find(link).some(isVisible), `expected to see the link ${describe(link)}, but it isn't on the page or isn't visible`),
-    dontSeeLink: (link) => check(find(link).length === 0, `expected not to see the link ${describe(link)}, but it's on the page`),
+    seeLink: (link) => check(links(link).some(isVisible), `expected to see the link ${describe(link)}, but it isn't on the page or isn't visible`),
+    dontSeeLink: (link) => check(links(link).length === 0, `expected not to see the link ${describe(link)}, but it's on the page`),
     checked: (field) => check(first(field).checked === true, `expected ${describe(field)} to be checked, but it isn't`),
     notChecked: (field) => check(first(field).checked !== true, `expected ${describe(field)} not to be checked, but it is`),
     indeterminate: (field) => {

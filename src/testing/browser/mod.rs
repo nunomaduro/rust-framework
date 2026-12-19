@@ -255,7 +255,7 @@ enum Action {
     Select(Vec<String>),
     Check,
     Uncheck,
-    Attach(String),
+    Attach(Vec<String>),
     Hover,
     Drag(String),
     Keys(Vec<String>),
@@ -421,9 +421,11 @@ impl Page {
         assert_source_in_has(selector, code) => "sourceInHas";
         /// Assert that the HTML inside the element matching `selector` doesn't contain `code`.
         assert_source_in_missing(selector, code) => "sourceInMissing";
-        /// Assert that a visible element matches `link`, such as a link's text.
+        /// Assert that a visible link has the text `link`, or matches `link` as CSS or `@name`.
+        /// Other elements with that text don't count.
         assert_see_link(link) => "seeLink";
-        /// Assert that no element matches `link`, visible or not.
+        /// Assert that no link has the text `link`, or matches `link` as CSS or `@name`, visible
+        /// or not.
         assert_dont_see_link(link) => "dontSeeLink";
         /// Assert that the checkbox matching `field` is checked.
         assert_checked(field) => "checked";
@@ -668,7 +670,8 @@ impl Page {
         self.act("submit()".to_owned(), "[type=\"submit\"]", Action::Click)
     }
 
-    /// Replace the value of the field matching `field` with `value`.
+    /// Replace the value of the field matching `field` with `value`. Date, time, color, and range
+    /// inputs, which can't be typed into, get the value as a person picking it would give it.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
     pub fn fill(self, field: &str, value: &str) -> Self {
@@ -754,10 +757,30 @@ impl Page {
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
     pub fn attach(self, field: &str, path: impl Into<PathBuf>) -> Self {
-        let path = self.application.config().app.base_path.join(path.into());
-        let path = path.display().to_string();
+        let path = self.resolve_file(path);
 
-        self.act(call("attach", &[field, &path]), field, Action::Attach(path))
+        self.act(call("attach", &[field, &path]), field, Action::Attach(vec![path]))
+    }
+
+    /// Choose several files for the file input matching `field`, which must accept several, as
+    /// `<input type="file" multiple>` does. Relative paths resolve as with [`attach`](Self::attach).
+    #[track_caller]
+    #[must_use = "a page step does nothing unless the page is awaited"]
+    pub fn attach_files<P: Into<PathBuf>>(self, field: &str, paths: impl IntoIterator<Item = P>) -> Self {
+        let paths: Vec<String> = paths.into_iter().map(|path| self.resolve_file(path)).collect();
+
+        self.act(
+            format!("attach_files({field:?}, {paths:?})"),
+            field,
+            Action::Attach(paths),
+        )
+    }
+
+    /// The path of a file to attach, which a relative `path` gives from the application's base path.
+    fn resolve_file(&self, path: impl Into<PathBuf>) -> String {
+        let path = self.application.config().app.base_path.join(path.into());
+
+        path.display().to_string()
     }
 
     /// Focus the element matching `selector` and press each key, such as `"Enter"`, `"a"`, or
@@ -969,8 +992,8 @@ impl Page {
             Kind::JavascriptErrors => expect_none("JavaScript errors", &driver.javascript_errors().await?),
             Kind::ConsoleLogs => expect_none("console messages", &driver.console_messages().await?),
             Kind::Act { selector, action } => {
-                if let Action::Attach(path) = action
-                    && !Path::new(path).is_file()
+                if let Action::Attach(paths) = action
+                    && let Some(path) = paths.iter().find(|path| !Path::new(path).is_file())
                 {
                     return Err(format!("the file `{path}` doesn't exist"));
                 }
@@ -1023,12 +1046,12 @@ impl Page {
         match action {
             Action::Click | Action::Press | Action::Radio(_) => driver.click(element).await,
             Action::RightClick => driver.right_click(element).await,
-            Action::Fill(value) => driver.fill(element, value).await,
+            Action::Fill(value) => self.fill_field(element, value).await,
             Action::Append(value) => {
                 let current = driver.page("value", &json!([element])).await?;
                 let value = format!("{}{value}", current.as_str().unwrap_or_default());
 
-                driver.fill(element, &value).await
+                self.fill_field(element, &value).await
             }
             Action::TypeSlowly(value) => {
                 driver.page("caretToEnd", &json!([element])).await?;
@@ -1048,7 +1071,7 @@ impl Page {
             Action::Select(options) => driver.select(element, options).await,
             Action::Check => driver.check(element).await,
             Action::Uncheck => driver.uncheck(element).await,
-            Action::Attach(path) => driver.upload(element, path).await,
+            Action::Attach(paths) => driver.upload(element, paths).await,
             Action::Hover => driver.hover(element).await,
             Action::Drag(to) => {
                 // The last argument keeps the mark of the element being dragged...
@@ -1069,15 +1092,41 @@ impl Page {
 
     /// Go `delta` pages through the browser's history, once, and wait for the page it goes to.
     async fn traverse(&self, delta: i32, deadline: Instant) -> Result<(), Failure> {
-        let driver = &self.browser.driver;
-        let key = driver.page("traverse", &json!([delta])).await?;
-
-        if !key.is_null() {
-            let args = json!([key]);
-            let _ = retry(deadline, || driver.page("traversed", &args)).await;
+        // Going back from the test's first page, when a page of another origin follows it, reaches the blank page
+        // that the test's tab starts on, which isn't one of the test's pages...
+        if self.go(delta, deadline).await?
+            && delta < 0
+            && self.browser.driver.eval("location.href").await? == "about:blank"
+        {
+            self.go(1, deadline).await?;
         }
 
         Ok(())
+    }
+
+    /// Run `page.js`'s `traverse`, wait for the page it goes to, and return whether it went past the Navigation API,
+    /// to or from a page of another origin.
+    async fn go(&self, delta: i32, deadline: Instant) -> Result<bool, Failure> {
+        let driver = &self.browser.driver;
+        let going = driver.page("traverse", &json!([delta])).await?;
+        if going.is_null() {
+            return Ok(false);
+        }
+
+        let _ = retry(deadline, || driver.page("traversed", &going)).await;
+
+        Ok(going[0].is_null())
+    }
+
+    /// Fill the field, which `page.js` does itself when typing can't, as for a date input.
+    async fn fill_field(&self, element: &str, value: &str) -> Result<(), Failure> {
+        let driver = &self.browser.driver;
+
+        if driver.page("setValue", &json!([element, value])).await? == Value::Bool(true) {
+            return Ok(());
+        }
+
+        driver.fill(element, value).await
     }
 
     /// Wait for the navigation that the last action started, if any.

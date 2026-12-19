@@ -388,6 +388,61 @@ fn may_navigate_back_and_forward() {
 }
 
 #[test]
+fn may_navigate_back_and_forward_across_origins() {
+    browse(
+        routes(|route| {
+            route.get("/page-a", || async { Html("page 1") });
+        }),
+        async |app: Application| {
+            app.visit("/page-a")
+                .await
+                .navigate("data:text/html,<title>Away</title><h1>Elsewhere</h1>")
+                .assert_title("Away")
+                .back()
+                .assert_see("page 1")
+                .assert_path_is("/page-a")
+                .forward()
+                .assert_title("Away")
+                .back()
+                .assert_path_is("/page-a")
+                .await;
+        },
+    );
+}
+
+#[test]
+fn back_and_forward_stay_on_the_first_and_last_pages() {
+    browse(
+        routes(|route| {
+            route.get("/page-a", || async { Html("page 1") });
+        }),
+        async |app: Application| {
+            let started = std::time::Instant::now();
+            let page = app
+                .visit("/page-a")
+                .await
+                .back()
+                .assert_path_is("/page-a")
+                .forward()
+                .assert_path_is("/page-a")
+                .await;
+            assert!(started.elapsed().as_secs_f64() < 2.0, "took {:?}", started.elapsed());
+
+            // A page of another origin after the first page doesn't take `back` past it...
+            page.navigate("data:text/html,<title>Away</title>")
+                .back()
+                .assert_path_is("/page-a")
+                .back()
+                .assert_path_is("/page-a")
+                .assert_see("page 1")
+                .forward()
+                .assert_title("Away")
+                .await;
+        },
+    );
+}
+
+#[test]
 fn goes_back_and_forward_as_soon_as_the_page_is_ready() {
     browse(
         routes(|route| {

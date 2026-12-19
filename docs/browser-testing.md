@@ -134,7 +134,7 @@ Assertions retry for up to 5 seconds, and so does each step's search for its ele
 | `right_click(selector)` | Clicks the element with the right mouse button. |
 | `press(button)` | Clicks a button or link, such as by its label. |
 | `submit()` | Clicks the page's first submit button. |
-| `fill(field, value)` | Replaces the field's value. |
+| `fill(field, value)` | Replaces the field's value. It also sets date, time, color, and range inputs, which can't be typed into. |
 | `type_text(field, value)` | Replaces the field's value. Pest calls it `type`, which Rust reserves. |
 | `type_slowly(field, value)` | Types one key at a time, 100 milliseconds apart, after the field's value. A line break presses Enter and a tab presses Tab, which moves the focus, as it would for a person. |
 | `append(field, value)` | Adds to the end of the field's value. |
@@ -143,11 +143,12 @@ Assertions retry for up to 5 seconds, and so does each step's search for its ele
 | `check(field)`, `uncheck(field)` | Checks or unchecks a checkbox. |
 | `radio(field, value)` | Selects the radio button with that value. |
 | `attach(field, path)` | Chooses a file for a file input. A relative path starts at your application's base path. |
+| `attach_files(field, paths)` | Chooses several files for a file input that accepts them, such as `["one.jpg", "two.jpg"]`. |
 | `keys(selector, keys)` | Focuses the element and presses keys, such as `"Enter"` or `["ArrowDown", "Enter"]`. |
 | `hover(selector)` | Moves the mouse over the element. |
 | `drag(from, to)` | Drags one element onto another. |
 | `navigate(url)` | Opens another URL. |
-| `back()`, `forward()`, `refresh()` | Moves through the browser's history or reloads. |
+| `back()`, `forward()`, `refresh()` | Moves through the browser's history, also to a page on another site, or reloads. |
 | `resize(width, height)` | Resizes the viewport. |
 
 <a name="reading-the-page"></a>
@@ -176,7 +177,7 @@ let theme = page.script("localStorage.getItem('theme')").await; // serde_json::V
 
 `assert_see` and `assert_dont_see` look for visible text anywhere on the page, without regard to letter case or extra whitespace. `assert_see_in`, `assert_dont_see_in`, `assert_see_anything_in`, and `assert_see_nothing_in` look in one element. `assert_title` and `assert_title_contains` check the page's title, and `assert_source_has`, `assert_source_missing`, `assert_source_in_has`, and `assert_source_in_missing` check its HTML.
 
-`assert_count(selector, count)` counts matching elements. `assert_visible`, `assert_missing`, `assert_present`, and `assert_not_present` check whether elements show or exist, and `assert_see_link` and `assert_dont_see_link` check links. `assert_attribute`, `assert_attribute_missing`, `assert_attribute_contains`, `assert_attribute_doesnt_contain`, `assert_aria_attribute`, and `assert_data_attribute` check an element's attributes. `assert_focused` and `assert_not_focused` check the focus.
+`assert_count(selector, count)` counts matching elements. `assert_visible`, `assert_missing`, `assert_present`, and `assert_not_present` check whether elements show or exist, and `assert_see_link` and `assert_dont_see_link` check for a link by its text, and ignore other elements with that text. `assert_attribute`, `assert_attribute_missing`, `assert_attribute_contains`, `assert_attribute_doesnt_contain`, `assert_aria_attribute`, and `assert_data_attribute` check an element's attributes. `assert_focused` and `assert_not_focused` check the focus.
 
 `assert_script(expression, expected)` compares the value of JavaScript with `expected` as JSON:
 

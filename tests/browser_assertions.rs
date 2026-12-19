@@ -344,6 +344,49 @@ fn may_fail_when_asserting_a_link_is_not_present_but_it_is() {
 }
 
 #[test]
+fn link_assertions_only_match_links() {
+    browse(
+        html(
+            r#"<ol><li>Shipping</li><li><a href="/account"><span>Account</span></a></li><li><span role="link">Help</span></li></ol>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .await
+                .assert_dont_see_link("Shipping")
+                .assert_see_link("Account")
+                .assert_see_link("Help")
+                .await;
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "expected to see the link `Shipping`, but it isn't on the page or isn't visible")]
+fn may_fail_when_asserting_plain_text_is_a_link() {
+    browse(html(r#"<p>Shipping</p>"#), async |app: Application| {
+        app.visit("/").await.assert_see_link("Shipping").await;
+    });
+}
+
+#[test]
+fn the_content_of_a_closed_details_element_isnt_visible() {
+    browse(
+        html(r#"<details id="more"><summary>More</summary><p id="secret">Hidden until opened</p></details>"#),
+        async |app: Application| {
+            app.visit("/")
+                .await
+                .assert_see("More")
+                .assert_dont_see("Hidden until opened")
+                .assert_missing("#secret")
+                .click("More")
+                .assert_see("Hidden until opened")
+                .assert_visible("#secret")
+                .await;
+        },
+    );
+}
+
+#[test]
 fn may_assert_element_attributes() {
     browse(
         html(
