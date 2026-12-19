@@ -153,6 +153,34 @@ async (name, args) => {
     return found.find(isUsable) ?? fail(`${subject} matching ${describe(selector, value)} ${verb} ${wanted}`);
   };
 
+  // Whether a click at the element's center reaches it, or something inside it: not clipped by a scrolled container,
+  // not covered by a fixed bar, and inside the viewport...
+  const isHittable = (element) => {
+    const box = element.getBoundingClientRect();
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
+    const root = element.getRootNode();
+    const top = (root.elementFromPoint ? root : document).elementFromPoint(x, y);
+    return top !== null && (top === element || element.contains(top));
+  };
+  // Scrolls the element to the center of every container that scrolls it, as a person would before clicking it. The
+  // browser only scrolls the window, so it would click outside a container that clips the element, or on a fixed bar
+  // that covers it. An element that a click already reaches stays where it is, so the page's scroll positions don't
+  // change for nothing...
+  const reveal = (element) => {
+    if (!isHittable(element)) element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+  };
+  // A label that a field assertion found by its text stands for the field it labels, as it does for `check`...
+  const field = (selector, value = null) => {
+    const element = first(selector, value);
+    return element instanceof HTMLLabelElement && element.control !== null ? element.control : element;
+  };
+  const checkable = (selector) => {
+    const element = field(selector);
+    const isBox = element instanceof HTMLInputElement && ['checkbox', 'radio'].includes(element.type);
+    return isBox ? element : fail(`${describe(selector)} isn't a checkbox or radio button`);
+  };
+
   // The mark that `locate` leaves on an element isn't part of the page's source...
   const withoutMarks = (html) => html.replace(/ data-laravel-browser="\d+"/g, '');
 
@@ -191,6 +219,7 @@ async (name, args) => {
       ),
     locate: (selector, value, need, press, keep) => {
       const element = usable(selector, value, need, press);
+      if (need !== 'attached') reveal(element);
       if (!keep) document.querySelectorAll('[data-laravel-browser]').forEach((marked) => marked.removeAttribute('data-laravel-browser'));
       const mark = String(++state.marks);
       element.setAttribute('data-laravel-browser', mark);
@@ -266,11 +295,11 @@ async (name, args) => {
       check(!withoutMarks(first(selector).innerHTML).includes(code), `expected the source of ${describe(selector)} not to contain \`${code}\`, but it does`),
     seeLink: (link) => check(links(link).some(isVisible), `expected to see the link ${describe(link)}, but it isn't on the page or isn't visible`),
     dontSeeLink: (link) => check(links(link).length === 0, `expected not to see the link ${describe(link)}, but it's on the page`),
-    checked: (field) => check(first(field).checked === true, `expected ${describe(field)} to be checked, but it isn't`),
-    notChecked: (field) => check(first(field).checked !== true, `expected ${describe(field)} not to be checked, but it is`),
-    indeterminate: (field) => {
-      const element = first(field);
-      return check(element.checked !== true && element.indeterminate === true, `expected ${describe(field)} to be indeterminate, but it isn't`);
+    checked: (selector) => check(checkable(selector).checked, `expected ${describe(selector)} to be checked, but it isn't`),
+    notChecked: (selector) => check(!checkable(selector).checked, `expected ${describe(selector)} not to be checked, but it is`),
+    indeterminate: (selector) => {
+      const element = checkable(selector);
+      return check(!element.checked && element.indeterminate, `expected ${describe(selector)} to be indeterminate, but it isn't`);
     },
     radioSelected: (field, value) =>
       check(first(field, value).checked === true, `expected the radio button ${describe(field, value)} to be selected, but it isn't`),
@@ -279,18 +308,18 @@ async (name, args) => {
       if (radios.length === 0) noMatch(field);
       return check(!radios.some((radio) => radio.checked === true), `expected no radio button in ${describe(field)} to be selected, but one is`);
     },
-    selected: (field, value) => {
-      const actual = inputValue(first(field));
-      return check(actual === value, `expected \`${value}\` to be selected in ${describe(field)}, but \`${actual}\` is`);
+    selected: (selector, value) => {
+      const actual = inputValue(field(selector));
+      return check(actual === value, `expected \`${value}\` to be selected in ${describe(selector)}, but \`${actual}\` is`);
     },
-    notSelected: (field, value) =>
-      check(inputValue(first(field)) !== value, `expected \`${value}\` not to be selected in ${describe(field)}, but it is`),
-    hasValue: (field, value) => {
-      const actual = inputValue(first(field));
-      return check(actual === value, `expected ${describe(field)} to have the value \`${value}\`, but it has \`${actual}\``);
+    notSelected: (selector, value) =>
+      check(inputValue(field(selector)) !== value, `expected \`${value}\` not to be selected in ${describe(selector)}, but it is`),
+    hasValue: (selector, value) => {
+      const actual = inputValue(field(selector));
+      return check(actual === value, `expected ${describe(selector)} to have the value \`${value}\`, but it has \`${actual}\``);
     },
-    valueIsNot: (field, value) =>
-      check(inputValue(first(field)) !== value, `expected ${describe(field)} not to have the value \`${value}\`, but it does`),
+    valueIsNot: (selector, value) =>
+      check(inputValue(field(selector)) !== value, `expected ${describe(selector)} not to have the value \`${value}\`, but it does`),
     hasAttribute: (selector, attribute, value) => {
       const actual = first(selector).getAttribute(attribute);
       return check(actual === value, `expected ${describe(selector)} to have \`${attribute}\` set to \`${value}\`, but it's ${actual === null ? 'missing' : `\`${actual}\``}`);

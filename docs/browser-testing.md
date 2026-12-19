@@ -123,7 +123,7 @@ A bare tag name, such as `h1` or `form`, has no CSS punctuation, so it matches a
 
 Page methods queue steps and return the page, so they chain. Awaiting the page runs the steps in order and returns the page, ready for more steps.
 
-Assertions retry for up to 5 seconds, and so does each step's search for its element. A step therefore waits for content that a script or a slow request adds, without a sleep. Steps that change the page, such as `click`, `press`, `keys`, `drag`, `append`, `type_slowly`, `navigate`, `back`, `forward`, and `refresh`, run once, so a slow page can't make them run twice. When the page replaces their element before they use it, as a re-render can, they find the new one. After a click, a key press, or a drag, the page waits for any navigation it started, and `back` and `forward` wait for the page they go to.
+Assertions retry for up to 5 seconds, and so does each step's search for its element. A step therefore waits for content that a script or a slow request adds, without a sleep. Steps that change the page, such as `click`, `press`, `keys`, `drag`, `append`, `type_slowly`, `navigate`, `back`, `forward`, and `refresh`, run once, so a slow page can't make them run twice. When the page replaces their element before they use it, as a re-render can, they find the new one. Before a step clicks, types into, or hovers over an element that a click wouldn't reach where it is, it scrolls the element to the center of every container that scrolls it, as a person would. That reaches an element below the visible part of a scrolling box, or under a fixed bar. After a click, a key press, or a drag, the page waits for any navigation it started, and `back` and `forward` wait for the page they go to.
 
 <a name="interacting-with-the-page"></a>
 ## Interacting with the page
@@ -188,7 +188,7 @@ page.assert_script("window.cart.items.length", 2).await;
 <a name="form-assertions"></a>
 ### Form assertions
 
-`assert_value` and `assert_value_is_not` check a field's value, and `assert_selected` and `assert_not_selected` a select box's. `assert_checked`, `assert_not_checked`, and `assert_indeterminate` check checkboxes, and `assert_radio_selected` and `assert_radio_not_selected` radio buttons. `assert_enabled` and `assert_disabled` check fields, and `assert_button_enabled` and `assert_button_disabled` buttons.
+`assert_value` and `assert_value_is_not` check a field's value, and `assert_selected` and `assert_not_selected` a select box's. `assert_checked`, `assert_not_checked`, and `assert_indeterminate` check checkboxes and radio buttons, and fail for any other element. `assert_radio_selected` and `assert_radio_not_selected` check a group of radio buttons. When a field assertion finds a `<label>` by its text, as `assert_checked("Birds")` does, it checks the field the label is for, the one `check("Birds")` checks. `assert_enabled` and `assert_disabled` check fields, and `assert_button_enabled` and `assert_button_disabled` buttons.
 
 <a name="url-assertions"></a>
 ### URL assertions

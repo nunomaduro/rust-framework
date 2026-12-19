@@ -428,9 +428,9 @@ impl Page {
         /// Assert that no link has the text `link`, or matches `link` as CSS or `@name`, visible
         /// or not.
         assert_dont_see_link(link) => "dontSeeLink";
-        /// Assert that the checkbox matching `field` is checked.
+        /// Assert that the checkbox matching `field`, such as by its label's text, is checked.
         assert_checked(field) => "checked";
-        /// Assert that the checkbox matching `field` isn't checked.
+        /// Assert that the checkbox matching `field`, such as by its label's text, isn't checked.
         assert_not_checked(field) => "notChecked";
         /// Assert that the checkbox matching `field` is indeterminate: neither checked nor
         /// unchecked.
@@ -641,8 +641,8 @@ impl Page {
         )
     }
 
-    /// Click the element matching `selector`, such as a link's text. Waits for any navigation
-    /// the click starts.
+    /// Click the element matching `selector`, such as a link's text, first scrolling it into
+    /// view inside any container that scrolls it. Waits for any navigation the click starts.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
     pub fn click(self, selector: &str) -> Self {

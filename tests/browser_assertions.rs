@@ -576,6 +576,42 @@ fn may_fail_when_asserting_a_checkbox_is_not_checked_but_it_is() {
     );
 }
 
+/// Checkboxes and a field that their labels' text finds, as `check` finds them.
+const LABELLED: &str = r#"<label><input type="checkbox" name="topics" value="birds" checked> Birds</label>
+<label><input type="checkbox" name="topics" value="plants"> Plants</label>
+<label for="city">City</label><input id="city" name="town" value="Lisbon">
+<p id="note">Not a checkbox</p>"#;
+
+#[test]
+fn may_assert_fields_found_by_their_labels_text() {
+    browse(html(LABELLED), async |app: Application| {
+        app.visit("/")
+            .await
+            .assert_checked("Birds")
+            .assert_not_checked("Plants")
+            .assert_value("City", "Lisbon")
+            .check("Plants")
+            .assert_checked("Plants")
+            .await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected `Birds` not to be checked, but it is")]
+fn may_fail_when_asserting_a_checkbox_found_by_its_label_is_not_checked_but_it_is() {
+    browse(html(LABELLED), async |app: Application| {
+        app.visit("/").await.assert_not_checked("Birds").await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "`#note` isn't a checkbox or radio button")]
+fn may_fail_when_asserting_that_something_other_than_a_checkbox_is_not_checked() {
+    browse(html(LABELLED), async |app: Application| {
+        app.visit("/").await.assert_not_checked("#note").await;
+    });
+}
+
 #[test]
 fn may_assert_a_checkbox_is_indeterminate() {
     browse(

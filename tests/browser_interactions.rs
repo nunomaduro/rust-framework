@@ -148,6 +148,62 @@ fn a_click_finds_its_element_again_when_the_page_re_renders_it() {
     });
 }
 
+/// Forty buttons in a box that shows about ten. The twelfth is inside the window's viewport but
+/// below the box's visible part, so only scrolling the box reaches it.
+const SCROLL_BOX: &str = r#"<div id="box" style="height: 200px; overflow: auto">
+    <script>
+        for (let n = 1; n <= 40; n++) {
+            document.write(`<p style="margin: 0; padding: 4px 0"><button onclick="document.getElementById('clicked').textContent = 'clicked ${n}'">Button ${n}</button></p>`);
+        }
+    </script>
+</div>
+<p id="clicked"></p>"#;
+
+#[test]
+fn a_click_scrolls_its_element_into_view_inside_a_scrolled_container() {
+    browse(html(SCROLL_BOX), async |app: Application| {
+        app.visit("/")
+            .await
+            .click("Button 12")
+            .assert_see_in("#clicked", "clicked 12")
+            .assert_script("document.getElementById('box').scrollTop > 0", true)
+            .await;
+    });
+}
+
+#[test]
+fn a_click_scrolls_its_element_out_from_under_a_fixed_bar() {
+    browse(
+        html(
+            r#"<div style="height: 660px"></div>
+            <button onclick="document.getElementById('clicked').textContent = 'clicked'">Under the bar</button>
+            <p id="clicked"></p>
+            <div style="height: 2000px"></div>
+            <nav style="position: fixed; bottom: 0; left: 0; right: 0; height: 100px; background: #fff">Tabs</nav>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .await
+                .click("Under the bar")
+                .assert_see_in("#clicked", "clicked")
+                .await;
+        },
+    );
+}
+
+#[test]
+fn a_click_leaves_the_scroll_alone_when_its_element_is_reachable() {
+    browse(html(SCROLL_BOX), async |app: Application| {
+        let page = app.visit("/").await;
+        page.script("document.getElementById('box').scrollTop = 30").await;
+
+        page.click("Button 3")
+            .assert_see_in("#clicked", "clicked 3")
+            .assert_script("document.getElementById('box').scrollTop", 30)
+            .await;
+    });
+}
+
 #[test]
 fn fill_sets_inputs_that_typing_cannot_fill() {
     browse(
