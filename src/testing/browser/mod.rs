@@ -138,6 +138,7 @@ impl PendingPage {
             browser: Browser::of(&self.application).await,
             application: self.application,
             steps: Mutex::new(Vec::new()),
+            typed: Mutex::new(None),
         };
         let title = call("visit", &[&self.url]);
 
@@ -215,6 +216,8 @@ pub struct Page {
     application: Application,
     browser: Arc<Browser>,
     steps: Mutex<Vec<Step>>,
+    /// The text `type_in_dialog` typed, which `accept_dialog` enters into the prompt.
+    typed: Mutex<Option<String>>,
 }
 
 impl fmt::Debug for Page {
@@ -243,6 +246,9 @@ enum Kind {
     Forward,
     Refresh,
     Resize(u32, u32),
+    DialogOpened(String),
+    TypeInDialog(String),
+    AnswerDialog { accept: bool },
 }
 
 enum Action {
@@ -310,8 +316,15 @@ where
     loop {
         match attempt().await {
             Ok(value) => return Ok(value),
-            Err(failure) if Instant::now() >= deadline => return Err(failure),
-            Err(_) => tokio::time::sleep(POLL_INTERVAL).await,
+            Err(failure) => {
+                if let Some(blocked) = driver::blocked_by_dialog(&failure) {
+                    return Err(blocked);
+                }
+                if Instant::now() >= deadline {
+                    return Err(failure);
+                }
+                tokio::time::sleep(POLL_INTERVAL).await;
+            }
         }
     }
 }
@@ -525,6 +538,43 @@ impl Page {
     #[must_use = "a page step does nothing unless the page is awaited"]
     pub fn assert_no_console_logs(self) -> Self {
         self.then("assert_no_console_logs()".to_owned(), Kind::ConsoleLogs)
+    }
+
+    /// Assert that a JavaScript `confirm` or `prompt` dialog that says `message` is open. Waits
+    /// for it, as the other assertions do.
+    #[track_caller]
+    #[must_use = "a page step does nothing unless the page is awaited"]
+    pub fn assert_dialog_opened(self, message: &str) -> Self {
+        self.then(
+            call("assert_dialog_opened", &[message]),
+            Kind::DialogOpened(message.to_owned()),
+        )
+    }
+}
+
+/// Steps that answer a JavaScript `confirm` or `prompt` dialog, which blocks the page until it's
+/// answered. Each waits for a dialog to open. `alert` dialogs close by themselves.
+impl Page {
+    /// Type `text` into the open prompt, which `accept_dialog` then enters.
+    #[track_caller]
+    #[must_use = "a page step does nothing unless the page is awaited"]
+    pub fn type_in_dialog(self, text: &str) -> Self {
+        self.then(call("type_in_dialog", &[text]), Kind::TypeInDialog(text.to_owned()))
+    }
+
+    /// Close the open dialog with its OK button. A prompt returns the text `type_in_dialog`
+    /// typed, or else the text it started with.
+    #[track_caller]
+    #[must_use = "a page step does nothing unless the page is awaited"]
+    pub fn accept_dialog(self) -> Self {
+        self.then("accept_dialog()".to_owned(), Kind::AnswerDialog { accept: true })
+    }
+
+    /// Close the open dialog with its Cancel button.
+    #[track_caller]
+    #[must_use = "a page step does nothing unless the page is awaited"]
+    pub fn dismiss_dialog(self) -> Self {
+        self.then("dismiss_dialog()".to_owned(), Kind::AnswerDialog { accept: false })
     }
 }
 
@@ -1027,6 +1077,52 @@ impl Page {
             Kind::Forward => self.traverse(1, deadline).await,
             Kind::Refresh => driver.reload().await,
             Kind::Resize(width, height) => driver.resize(*width, *height).await,
+            Kind::DialogOpened(expected) => {
+                retry(deadline, || async {
+                    match driver.dialog().await? {
+                        Some(dialog) if dialog.message == *expected => Ok(()),
+                        Some(dialog) => Err(format!(
+                            "expected a dialog that says `{expected}`, but the open {} dialog says `{}`",
+                            dialog.kind, dialog.message
+                        )),
+                        None => Err(format!("expected a dialog that says `{expected}`, but none is open")),
+                    }
+                })
+                .await
+            }
+            Kind::TypeInDialog(text) => {
+                retry(deadline, || async {
+                    match driver.dialog().await? {
+                        Some(dialog) if dialog.kind == "prompt" => Ok(()),
+                        Some(dialog) => Err(format!(
+                            "expected a prompt to type in, but the open dialog is a {}",
+                            dialog.kind
+                        )),
+                        None => Err("expected a prompt to type in, but no dialog is open".to_owned()),
+                    }
+                })
+                .await?;
+                *self.typed.lock().unwrap_or_else(PoisonError::into_inner) = Some(text.clone());
+
+                Ok(())
+            }
+            Kind::AnswerDialog { accept } => {
+                let dialog = retry(deadline, || async {
+                    driver
+                        .dialog()
+                        .await?
+                        .ok_or_else(|| "expected a dialog to answer, but none is open".to_owned())
+                })
+                .await?;
+                let typed = self.typed.lock().unwrap_or_else(PoisonError::into_inner).take();
+                // OK on a prompt returns what's in its box, which starts with its default text...
+                let text = (*accept && dialog.kind == "prompt").then(|| typed.unwrap_or(dialog.default));
+                driver.answer_dialog(*accept, text.as_deref()).await?;
+                // Answering a confirm may submit a form or follow a link...
+                self.settle(deadline).await;
+
+                Ok(())
+            }
         }
     }
 
@@ -1207,6 +1303,11 @@ impl Page {
             .collect();
         if !reported.is_empty() {
             let _ = write!(report, "\nErrors the application reported:{}", bullets(&reported));
+        }
+
+        // A dialog blocks the page, so a screenshot would never finish and a snapshot fails...
+        if matches!(driver.dialog().await, Ok(Some(_))) {
+            return report;
         }
 
         let screenshot = screenshot_path();

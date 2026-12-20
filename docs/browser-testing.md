@@ -8,6 +8,7 @@
 - [Finding elements](#finding-elements)
 - [Waiting](#waiting)
 - [Interacting with the page](#interacting-with-the-page)
+    - [Dialogs](#dialogs)
 - [Reading the page](#reading-the-page)
 - [Available assertions](#available-assertions)
     - [Content assertions](#content-assertions)
@@ -150,6 +151,26 @@ Assertions retry for up to 5 seconds, and so does each step's search for its ele
 | `navigate(url)` | Opens another URL. |
 | `back()`, `forward()`, `refresh()` | Moves through the browser's history, also to a page on another site, or reloads. |
 | `resize(width, height)` | Resizes the viewport. |
+
+<a name="dialogs"></a>
+### Dialogs
+
+A JavaScript `confirm` or `prompt` blocks the page until someone answers it. `assert_dialog_opened` checks its message, `accept_dialog` presses OK, and `dismiss_dialog` presses Cancel. For a prompt, `type_in_dialog` types the answer first; OK without it returns the text the prompt started with. Each step waits for a dialog to open:
+
+```rust
+app.visit("/posts")
+    .await
+    .press("Delete")
+    .assert_dialog_opened("Delete this post?")
+    .accept_dialog()
+    .assert_see("Post deleted.")
+    .press("Rename")
+    .type_in_dialog("New title")
+    .accept_dialog()
+    .await;
+```
+
+While a dialog is open, every other step fails at once and names it. An `alert` closes by itself, as if someone had pressed OK, so `assert_dialog_opened` doesn't see it.
 
 <a name="reading-the-page"></a>
 ## Reading the page

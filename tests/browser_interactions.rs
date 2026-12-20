@@ -1387,3 +1387,150 @@ fn may_set_the_viewport_size() {
         },
     );
 }
+
+const DIALOGS: &str = r#"
+    <button onclick="out.textContent = String(confirm('Delete it?'))">Delete</button>
+    <button onclick="out.textContent = String(prompt('Your name?', 'Guest'))">Rename</button>
+    <button onclick="setTimeout(() => { out.textContent = String(confirm('Still there?')) }, 300)">Later</button>
+    <button onclick="alert('Saved'); out.textContent = 'after the alert'">Save</button>
+    <a href="/gone" onclick="return confirm('Leave the page?')">Leave</a>
+    <p id="out">nothing</p>"#;
+
+fn dialogs() -> Application {
+    routes(|route| {
+        route.get("/", || async { Html(DIALOGS) });
+        route.get("/gone", || async { Html("<h1>Gone</h1>") });
+    })
+}
+
+#[test]
+fn may_accept_or_dismiss_a_confirm_dialog() {
+    browse(dialogs(), async |app: Application| {
+        app.visit("/")
+            .await
+            .press("Delete")
+            .assert_dialog_opened("Delete it?")
+            .accept_dialog()
+            .assert_see_in("#out", "true")
+            .press("Delete")
+            .dismiss_dialog()
+            .assert_see_in("#out", "false")
+            .await;
+    });
+}
+
+#[test]
+fn may_type_in_a_prompt_or_keep_its_default() {
+    browse(dialogs(), async |app: Application| {
+        app.visit("/")
+            .await
+            .press("Rename")
+            .assert_dialog_opened("Your name?")
+            .type_in_dialog("Taylor")
+            .accept_dialog()
+            .assert_see_in("#out", "Taylor")
+            // OK without typing returns the text the prompt started with, as for a person...
+            .press("Rename")
+            .accept_dialog()
+            .assert_see_in("#out", "Guest")
+            .press("Rename")
+            .type_in_dialog("Abigail")
+            .dismiss_dialog()
+            .assert_see_in("#out", "null")
+            // A dismissed prompt's text doesn't carry over to the next one...
+            .press("Rename")
+            .accept_dialog()
+            .assert_see_in("#out", "Guest")
+            .await;
+    });
+}
+
+#[test]
+fn waits_for_a_dialog_that_opens_later() {
+    browse(dialogs(), async |app: Application| {
+        app.visit("/")
+            .await
+            .press("Later")
+            .assert_dialog_opened("Still there?")
+            .accept_dialog()
+            .assert_see_in("#out", "true")
+            .await;
+    });
+}
+
+#[test]
+fn accepting_a_confirm_follows_the_link_it_guards() {
+    browse(dialogs(), async |app: Application| {
+        app.visit("/")
+            .await
+            .click("Leave")
+            .dismiss_dialog()
+            .assert_path_is("/")
+            .click("Leave")
+            .accept_dialog()
+            .assert_path_is("/gone")
+            .assert_see("Gone")
+            .await;
+    });
+}
+
+#[test]
+fn an_alert_closes_by_itself() {
+    browse(dialogs(), async |app: Application| {
+        app.visit("/")
+            .await
+            .press("Save")
+            .assert_see_in("#out", "after the alert")
+            .await;
+    });
+}
+
+#[test]
+fn an_unanswered_dialog_fails_the_next_step_at_once() {
+    browse(dialogs(), async |app: Application| {
+        let page = app.visit("/").await;
+        let (message, elapsed) =
+            crate::browser_support::failure(
+                async move { drop(page.press("Delete").assert_see_in("#out", "true").await) },
+            )
+            .await;
+
+        assert!(
+            message.starts_with(
+                "the browser step `assert_see_in(\"#out\", \"true\")` failed: A JavaScript confirm dialog is blocking the page: \"Delete it?\". Answer it with `accept_dialog()` or `dismiss_dialog()`"
+            ),
+            "{message}"
+        );
+        assert!(elapsed < Duration::from_secs(4), "the step took {elapsed:?}");
+    });
+}
+
+#[test]
+fn a_dialog_with_another_message_fails_the_assertion() {
+    browse(dialogs(), async |app: Application| {
+        let page = app.visit("/").await.press("Delete").await;
+        let (message, _) =
+            crate::browser_support::failure(async move { drop(page.assert_dialog_opened("Delete everything?").await) })
+                .await;
+
+        assert!(
+            message.contains(
+                "expected a dialog that says `Delete everything?`, but the open confirm dialog says `Delete it?`"
+            ),
+            "{message}"
+        );
+    });
+}
+
+#[test]
+fn answering_without_a_dialog_fails() {
+    browse(dialogs(), async |app: Application| {
+        let page = app.visit("/").await;
+        let (message, _) = crate::browser_support::failure(async move { drop(page.accept_dialog().await) }).await;
+
+        assert!(
+            message.contains("expected a dialog to answer, but none is open"),
+            "{message}"
+        );
+    });
+}

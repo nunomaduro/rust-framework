@@ -42,6 +42,25 @@ const MAX_EARLIER_ERRORS: usize = 500;
 
 pub(super) type Failure = String;
 
+/// A JavaScript `confirm` or `prompt` dialog. `agent-browser` dismisses an `alert` by itself.
+#[derive(Debug)]
+pub(super) struct Dialog {
+    pub(super) kind: String,
+    pub(super) message: String,
+    /// The text a prompt starts with.
+    pub(super) default: String,
+}
+
+/// The failure in the test's terms when `failure` is `agent-browser` refusing a command because a
+/// dialog blocks the page, which no retry gets past.
+pub(super) fn blocked_by_dialog(failure: &str) -> Option<Failure> {
+    let (refusal, _) = failure.split_once(". Resolve it with")?;
+
+    refusal.contains("dialog is blocking the page").then(|| {
+        format!("{refusal}. Answer it with `accept_dialog()` or `dismiss_dialog()`, after `type_in_dialog(text)` for a prompt")
+    })
+}
+
 /// The sessions whose browser this test process started, which later tests on the slot reuse.
 static STARTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -134,6 +153,30 @@ impl Driver {
 
     pub(super) async fn reload(&self) -> Result<(), Failure> {
         self.run(&["reload"]).await.map(drop)
+    }
+
+    /// The JavaScript dialog that blocks the page, if one is open.
+    pub(super) async fn dialog(&self) -> Result<Option<Dialog>, Failure> {
+        let status = self.run(&["dialog", "status"]).await?;
+        if status["hasDialog"] != Value::Bool(true) {
+            return Ok(None);
+        }
+        let text = |key: &str| status[key].as_str().unwrap_or_default().to_owned();
+
+        Ok(Some(Dialog {
+            kind: text("type"),
+            message: text("message"),
+            default: text("defaultPrompt"),
+        }))
+    }
+
+    /// Close the open dialog with its OK button, typing `text` into a prompt first, or with its
+    /// Cancel button.
+    pub(super) async fn answer_dialog(&self, accept: bool, text: Option<&str>) -> Result<(), Failure> {
+        let mut args = vec!["dialog", if accept { "accept" } else { "dismiss" }];
+        args.extend(text);
+
+        self.run(&args).await.map(drop)
     }
 
     pub(super) async fn resize(&self, width: u32, height: u32) -> Result<(), Failure> {
