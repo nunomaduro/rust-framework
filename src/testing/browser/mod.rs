@@ -25,6 +25,8 @@ use crate::url::RouteParams;
 const TIMEOUT: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 const TYPING_DELAY: Duration = Duration::from_millis(100);
+/// How long a download that started may take to finish.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30);
 const SNAPSHOT_LINES: usize = 120;
 /// Where browser tests keep their files, below the home directory.
 const DIRECTORY: &str = ".agent-browser/laravel-rust-browsers";
@@ -979,6 +981,50 @@ impl Page {
         self.read_string("content()".to_owned(), "content", json!([]))
     }
 
+    /// Click the element matching `selector`, wait for the download the click starts, and return
+    /// the file. It waits 5 seconds for the download to start, and 30 for it to finish.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::prelude::*;
+    /// # async fn test(app: Application) {
+    /// let page = app.visit("/orders").await;
+    /// let file = page.download("Export").await;
+    ///
+    /// assert_eq!(file.name, "orders.csv");
+    /// assert!(file.text().starts_with("Order,Customer"));
+    /// # }
+    /// ```
+    #[track_caller]
+    pub fn download(&self, selector: &str) -> impl Future<Output = Download> + Send + '_ {
+        let location = Location::caller();
+        let title = call("download", &[selector]);
+        let click = Step {
+            title: title.clone(),
+            location,
+            kind: Kind::Act {
+                selector: selector.to_owned(),
+                action: Action::Click,
+            },
+        };
+
+        async move {
+            self.run_queued().await;
+            let downloading = async {
+                let downloads = self.browser.driver.watch_downloads().await?;
+                self.run(&click).await?;
+
+                downloads.saved(Instant::now() + TIMEOUT).await
+            };
+            match downloading.await {
+                Ok(saved) => Download {
+                    name: saved.name,
+                    contents: saved.contents,
+                },
+                Err(failure) => self.fail(&title, location, failure).await,
+            }
+        }
+    }
+
     /// Run JavaScript in the page once and return its value as JSON, such as
     /// `page.script("localStorage.getItem('theme')")`. The script may be an expression, a
     /// function, or a body that starts with `return`. A promise is awaited.
@@ -1023,6 +1069,25 @@ impl Page {
             Ok(value) => value,
             Err(failure) => self.fail(&title, location, failure).await,
         }
+    }
+}
+
+/// A file that the browser downloaded, from [`Page::download`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Download {
+    /// The file's name as the browser saved it, from the response's `Content-Disposition`, the
+    /// link's `download` attribute, or its URL.
+    pub name: String,
+    /// The file's bytes.
+    pub contents: Vec<u8>,
+}
+
+impl Download {
+    /// The file's contents as text, with any invalid UTF-8 replaced.
+    #[must_use]
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.contents).into_owned()
     }
 }
 

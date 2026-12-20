@@ -1679,3 +1679,94 @@ fn a_frame_of_another_origin_is_out_of_reach() {
         );
     });
 }
+
+// `URL` alone is the document's URL inside an inline handler...
+const DOWNLOADS: &str = r#"
+    <a href="/orders.csv">Export</a>
+    <a href="/notes.txt" download="renamed.txt">Save the notes</a>
+    <form method="post" action="/report"><input name="title" value="Sales"><button>Build the report</button></form>
+    <button onclick="const link = document.createElement('a'); link.href = window.URL.createObjectURL(new Blob(['made,here\n'])); link.download = 'made.csv'; link.click()">Make a file</button>
+    <a href="/elsewhere">Go elsewhere</a>
+    <p>Downloads</p>"#;
+
+#[derive(serde::Deserialize, laravel::validation::Validate)]
+#[validate(anyone)]
+struct Report {
+    title: String,
+}
+
+fn saved_files() -> Application {
+    routes(|route| {
+        route.get("/", || async { Html(DOWNLOADS) });
+        route.get("/orders.csv", || async {
+            (
+                [(
+                    laravel::axum::http::header::CONTENT_DISPOSITION,
+                    "attachment; filename=\"orders.csv\"",
+                )],
+                "number,total\nA-1,9.50\n",
+            )
+        });
+        route.get("/notes.txt", || async { "a note" });
+        route.post(
+            "/report",
+            |laravel::validation::Valid(report): laravel::validation::Valid<Report>| async move {
+                (
+                    [(
+                        laravel::axum::http::header::CONTENT_DISPOSITION,
+                        "attachment; filename=\"report.txt\"",
+                    )],
+                    format!("Report: {}", report.title),
+                )
+            },
+        );
+        route.get("/elsewhere", || async { Html("<p>Elsewhere</p>") });
+    })
+}
+
+#[test]
+fn may_download_the_files_that_links_forms_and_scripts_save() {
+    browse(saved_files(), async |app: Application| {
+        let page = app.visit("/").await;
+
+        let file = page.download("Export").await;
+        assert_eq!(
+            (file.name.as_str(), file.text().as_str()),
+            ("orders.csv", "number,total\nA-1,9.50\n")
+        );
+        // A second download of the same name is its own file...
+        assert_eq!(page.download("Export").await.name, "orders.csv");
+
+        let file = page.download("Save the notes").await;
+        assert_eq!((file.name.as_str(), file.text().as_str()), ("renamed.txt", "a note"));
+
+        let page = page.fill("title", "Returns").await;
+        let file = page.download("Build the report").await;
+        assert_eq!(
+            (file.name.as_str(), file.text().as_str()),
+            ("report.txt", "Report: Returns")
+        );
+
+        let file = page.download("Make a file").await;
+        assert_eq!(
+            (file.name.as_str(), file.contents.as_slice()),
+            ("made.csv", b"made,here\n".as_slice())
+        );
+
+        page.assert_path_is("/").assert_see("Downloads").await;
+    });
+}
+
+#[test]
+fn a_click_that_starts_no_download_fails() {
+    browse(saved_files(), async |app: Application| {
+        let page = app.visit("/").await;
+        let (message, _) =
+            crate::browser_support::failure(async move { drop(page.download("Go elsewhere").await) }).await;
+
+        assert!(
+            message.contains("`download(\"Go elsewhere\")` failed: expected a download to start, but none did"),
+            "{message}"
+        );
+    });
+}
