@@ -1653,7 +1653,9 @@ fn steps_within_a_frame_act_in_its_page() {
             .assert_path_is("/")
             .navigate("/")
             // The page loads at its top, so the frame starts below the visible part...
-            .within_frame("#inline", |frame| frame.press("Press me").assert_see("Pressed").assert_see("Inline words"))
+            .within_frame("#inline", |frame| {
+                frame.press("Press me").assert_see("Pressed").assert_see("Inline words")
+            })
             .assert_dont_see("Inline words")
             .await;
     });
