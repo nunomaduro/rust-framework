@@ -184,6 +184,11 @@ async (name, args) => {
   // not covered by a fixed bar, and inside the viewport...
   const reaches = (element, [x, y]) => {
     if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
+    // A frame may be out of the top page's view, where the mouse moves...
+    if (window.frameElement !== null) {
+      const [left, top] = onScreen([x, y]);
+      if (left < 0 || top < 0 || left >= window.top.innerWidth || top >= window.top.innerHeight) return false;
+    }
     const root = element.getRootNode();
     const top = (root.elementFromPoint ? root : document).elementFromPoint(x, y);
     return top !== null && (top === element || element.contains(top));

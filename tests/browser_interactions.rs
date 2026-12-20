@@ -1599,7 +1599,7 @@ const FRAMES: &str = r#"
     <div style="height: 900px">The parent page</div>
     <p id="log">No message.</p>
     <iframe id="widget" src="/widget" style="margin: 40px; border: 9px solid; padding: 13px; width: 500px; height: 220px"></iframe>
-    <iframe id="inline" srcdoc="<p>Inline words</p>"></iframe>
+    <iframe id="inline" srcdoc="<p>Inline words</p><button onclick=&quot;this.textContent = 'Pressed'&quot;>Press me</button>"></iframe>
     <iframe id="sealed" sandbox srcdoc="<p>Sealed words</p>"></iframe>
     <script>addEventListener('message', (event) => { log.textContent = event.data; });</script>"#;
 
@@ -1651,7 +1651,9 @@ fn steps_within_a_frame_act_in_its_page() {
             })
             .assert_see_in("#log", "Got hello")
             .assert_path_is("/")
-            .within_frame("#inline", |frame| frame.assert_see("Inline words"))
+            .navigate("/")
+            // The page loads at its top, so the frame starts below the visible part...
+            .within_frame("#inline", |frame| frame.press("Press me").assert_see("Pressed").assert_see("Inline words"))
             .assert_dont_see("Inline words")
             .await;
     });
