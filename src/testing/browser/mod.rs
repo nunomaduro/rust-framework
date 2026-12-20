@@ -249,6 +249,10 @@ enum Kind {
     DialogOpened(String),
     TypeInDialog(String),
     AnswerDialog { accept: bool },
+    EnterFrame(String),
+    LeaveFrame,
+    SwitchTab(usize),
+    TabCount(usize),
 }
 
 enum Action {
@@ -575,6 +579,48 @@ impl Page {
     #[must_use = "a page step does nothing unless the page is awaited"]
     pub fn dismiss_dialog(self) -> Self {
         self.then("dismiss_dialog()".to_owned(), Kind::AnswerDialog { accept: false })
+    }
+}
+
+/// Steps for the test's tabs and frames. A click that opens a tab or window goes on in it, and
+/// these go back to another one, or into a frame.
+impl Page {
+    /// Go on in the test's tab at `index`, counting from 0 in the order the tabs opened. Waits
+    /// for a tab that opens later.
+    #[track_caller]
+    #[must_use = "a page step does nothing unless the page is awaited"]
+    pub fn switch_to_tab(self, index: usize) -> Self {
+        self.then(format!("switch_to_tab({index})"), Kind::SwitchTab(index))
+    }
+
+    /// Assert that the test has `count` tabs and windows open.
+    #[track_caller]
+    #[must_use = "a page step does nothing unless the page is awaited"]
+    pub fn assert_tab_count(self, count: usize) -> Self {
+        self.then(format!("assert_tab_count({count})"), Kind::TabCount(count))
+    }
+
+    /// Run `steps` inside the iframe matching `selector`, once its page has loaded. They find
+    /// elements and check text in the frame's page, and their scripts run in it. The frame's page
+    /// must have the test's own origin, and can't be a frame inside another frame.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::prelude::*;
+    /// # async fn test(app: Application) {
+    /// app.visit("/checkout")
+    ///     .await
+    ///     .within_frame("#payment", |frame| frame.fill("card", "4242 4242 4242 4242").press("Pay"))
+    ///     .assert_see("Paid")
+    ///     .await;
+    /// # }
+    /// ```
+    #[track_caller]
+    #[must_use = "a page step does nothing unless the page is awaited"]
+    pub fn within_frame(self, selector: &str, steps: impl FnOnce(Self) -> Self) -> Self {
+        let title = call("within_frame", &[selector]);
+        let inside = steps(self.then(title.clone(), Kind::EnterFrame(selector.to_owned())));
+
+        inside.then(format!("the end of {title}"), Kind::LeaveFrame)
     }
 }
 
@@ -1123,6 +1169,41 @@ impl Page {
 
                 Ok(())
             }
+            Kind::EnterFrame(selector) => {
+                if driver.frame().is_some() {
+                    return Err("a frame inside another frame is out of reach: `agent-browser` only goes into the top page's frames".to_owned());
+                }
+                let args = json!([selector]);
+                let frame = retry(deadline, || driver.page("frame", &args)).await?;
+
+                driver.enter_frame(frame.as_str().unwrap_or_default()).await
+            }
+            Kind::LeaveFrame => driver.leave_frame().await,
+            Kind::SwitchTab(index) => {
+                if driver.frame().is_some() {
+                    return Err("the test is inside a frame: switch tabs after `within_frame`'s steps".to_owned());
+                }
+                let id = retry(deadline, || async {
+                    let tabs = driver.tabs().await?;
+                    tabs.get(*index)
+                        .cloned()
+                        .ok_or_else(|| format!("expected a tab at index {index}, but {}", open_tabs(tabs.len())))
+                })
+                .await?;
+
+                driver.switch_tab(&id).await
+            }
+            Kind::TabCount(expected) => {
+                retry(deadline, || async {
+                    let count = driver.tabs().await?.len();
+                    if count == *expected {
+                        Ok(())
+                    } else {
+                        Err(format!("expected {}, but {}", tabs(*expected), open_tabs(count)))
+                    }
+                })
+                .await
+            }
         }
     }
 
@@ -1394,6 +1475,16 @@ impl<T: AsRef<str>> IntoValues for &Vec<T> {
 fn is_gone(failure: &str, element: &str) -> bool {
     failure.starts_with(&format!("Element not found: {element}"))
         || failure.starts_with(&format!("no element matches `{element}`"))
+}
+
+/// `count` tabs, as in `2 tabs`.
+fn tabs(count: usize) -> String {
+    format!("{count} tab{}", if count == 1 { "" } else { "s" })
+}
+
+/// That `count` tabs are open, as in `1 tab is open`.
+fn open_tabs(count: usize) -> String {
+    format!("{} {} open", tabs(count), if count == 1 { "is" } else { "are" })
 }
 
 /// Fail when the test's pages have any of `what`, such as console messages.

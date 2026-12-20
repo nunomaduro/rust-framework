@@ -1534,3 +1534,144 @@ fn answering_without_a_dialog_fails() {
         );
     });
 }
+
+const OPENER: &str = r#"
+    <p>The opener</p>
+    <a href="/other" target="_blank">Read more</a>
+    <button onclick="helper = window.open('/other', 'helper', 'popup')">Open the helper</button>
+    <button onclick="helper.close()">Close the helper</button>"#;
+
+fn tabs() -> Application {
+    routes(|route| {
+        route.get("/", || async { Html(OPENER) });
+        route.get("/other", || async { Html("<p>Another page</p>") });
+    })
+}
+
+#[test]
+fn may_switch_between_the_tabs_a_test_opened() {
+    browse(tabs(), async |app: Application| {
+        app.visit("/")
+            .await
+            .click("Read more")
+            .assert_path_is("/other")
+            .assert_tab_count(2)
+            .switch_to_tab(0)
+            .assert_path_is("/")
+            .assert_see("The opener")
+            .switch_to_tab(1)
+            .assert_see("Another page")
+            .await;
+    });
+}
+
+#[test]
+fn the_opener_may_close_a_window_the_test_left() {
+    browse(tabs(), async |app: Application| {
+        app.visit("/")
+            .await
+            .press("Open the helper")
+            .assert_see("Another page")
+            .switch_to_tab(0)
+            .press("Close the helper")
+            .assert_tab_count(1)
+            .assert_see("The opener")
+            .await;
+    });
+}
+
+#[test]
+fn switching_to_a_tab_that_isnt_open_fails() {
+    browse(tabs(), async |app: Application| {
+        let page = app.visit("/").await;
+        let (message, _) = crate::browser_support::failure(async move { drop(page.switch_to_tab(1).await) }).await;
+
+        assert!(
+            message.contains("`switch_to_tab(1)` failed: expected a tab at index 1, but 1 tab is open"),
+            "{message}"
+        );
+    });
+}
+
+// The frame sits below the fold, with a margin, border, and padding, so a click that misses where its content starts
+// lands on the parent page...
+const FRAMES: &str = r#"
+    <div style="height: 900px">The parent page</div>
+    <p id="log">No message.</p>
+    <iframe id="widget" src="/widget" style="margin: 40px; border: 9px solid; padding: 13px; width: 500px; height: 220px"></iframe>
+    <iframe id="inline" srcdoc="<p>Inline words</p>"></iframe>
+    <iframe id="sealed" sandbox srcdoc="<p>Sealed words</p>"></iframe>
+    <script>addEventListener('message', (event) => { log.textContent = event.data; });</script>"#;
+
+const WIDGET: &str = r#"
+    <p>Inside the frame</p>
+    <input name="note">
+    <button onclick="sent.textContent = 'Sent ' + document.querySelector('[name=note]').value; parent.postMessage('Got ' + document.querySelector('[name=note]').value, '*')">Send</button>
+    <p id="sent"></p>
+    <div id="menu" oncontextmenu="event.preventDefault(); this.textContent = 'Menu opened'">Right-click me</div>
+    <label><input type="checkbox" name="agree"> Agree</label>
+    <span id="tip" onmouseover="this.textContent = 'Tip shown'">Hover me</span>"#;
+
+fn frames() -> Application {
+    routes(|route| {
+        route.get("/", || async { Html(FRAMES) });
+        // A policy without `unsafe-eval`, which forbids evaluating strings as scripts...
+        route.get("/widget", || async {
+            (
+                [("content-security-policy", "script-src 'self' 'unsafe-inline'")],
+                Html(WIDGET),
+            )
+        });
+    })
+}
+
+#[test]
+fn steps_within_a_frame_act_in_its_page() {
+    browse(frames(), async |app: Application| {
+        app.visit("/")
+            .await
+            .assert_dont_see("Inside the frame")
+            .within_frame("#widget", |frame| {
+                frame
+                    .assert_see("Inside the frame")
+                    .assert_dont_see("The parent page")
+                    .fill("note", "hello")
+                    .press("Send")
+                    .assert_see_in("#sent", "Sent hello")
+                    .right_click("#menu")
+                    .assert_see("Menu opened")
+                    .check("agree")
+                    .assert_checked("agree")
+                    .uncheck("agree")
+                    .assert_not_checked("agree")
+                    .hover("#tip")
+                    .assert_see("Tip shown")
+                    .assert_path_is("/widget")
+                    .assert_script("document.querySelector('[name=note]').value", "hello")
+            })
+            .assert_see_in("#log", "Got hello")
+            .assert_path_is("/")
+            .within_frame("#inline", |frame| frame.assert_see("Inline words"))
+            .assert_dont_see("Inline words")
+            .await;
+    });
+}
+
+#[test]
+fn a_frame_of_another_origin_is_out_of_reach() {
+    browse(frames(), async |app: Application| {
+        let page = app.visit("/").await;
+        let (message, _) = crate::browser_support::failure(async move {
+            drop(
+                page.within_frame("#sealed", |frame| frame.assert_see("Sealed words"))
+                    .await,
+            )
+        })
+        .await;
+
+        assert!(
+            message.contains("`within_frame(\"#sealed\")` failed: the frame `#sealed` shows a page of another origin, or is sandboxed"),
+            "{message}"
+        );
+    });
+}

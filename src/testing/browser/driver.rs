@@ -61,6 +61,11 @@ pub(super) fn blocked_by_dialog(failure: &str) -> Option<Failure> {
     })
 }
 
+/// A script that tells the page whether the test is in its tab, for `page.js`.
+fn active(active: bool) -> String {
+    format!("{{ if (window.__laravelBrowser) window.__laravelBrowser.active = {active}; }}")
+}
+
 /// The sessions whose browser this test process started, which later tests on the slot reuse.
 static STARTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -74,6 +79,8 @@ pub(super) struct Driver {
     debug: bool,
     /// The page errors of earlier tests, which `agent-browser` can't clear.
     earlier_errors: AtomicUsize,
+    /// The CSS that selects the iframe that `within_frame` went into, in the top page.
+    frame: Mutex<Option<String>>,
 }
 
 impl Driver {
@@ -85,6 +92,7 @@ impl Driver {
             headless_shell,
             debug: flag("BROWSER_DEBUG"),
             earlier_errors: AtomicUsize::new(0),
+            frame: Mutex::new(None),
         }
     }
 
@@ -179,6 +187,48 @@ impl Driver {
         self.run(&args).await.map(drop)
     }
 
+    /// The iframe that `within_frame` went into, as the CSS that selects it in the top page.
+    pub(super) fn frame(&self) -> Option<String> {
+        self.frame.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Run the commands that follow inside the iframe that `frame` selects in the top page.
+    pub(super) async fn enter_frame(&self, frame: &str) -> Result<(), Failure> {
+        self.run(&["frame", frame]).await?;
+        *self.frame.lock().unwrap_or_else(PoisonError::into_inner) = Some(frame.to_owned());
+
+        Ok(())
+    }
+
+    /// Run the commands that follow in the top page again.
+    pub(super) async fn leave_frame(&self) -> Result<(), Failure> {
+        *self.frame.lock().unwrap_or_else(PoisonError::into_inner) = None;
+
+        self.run(&["frame", "main"]).await.map(drop)
+    }
+
+    /// The ids of the test's tabs, in the order they opened.
+    pub(super) async fn tabs(&self) -> Result<Vec<String>, Failure> {
+        let list = self.run(&["tab", "list"]).await?;
+
+        Ok(list["tabs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|tab| tab["tabId"].as_str().unwrap_or_default().to_owned())
+            .collect())
+    }
+
+    /// Go on in the tab `id`.
+    pub(super) async fn switch_tab(&self, id: &str) -> Result<(), Failure> {
+        // No command runs in the tab the test leaves, so it may close itself at once. A page with a dialog open
+        // answers no script, and its tab stays...
+        let _ = self.eval(&active(false)).await;
+        self.run(&["tab", id]).await?;
+
+        self.eval(&active(true)).await.map(drop)
+    }
+
     pub(super) async fn resize(&self, width: u32, height: u32) -> Result<(), Failure> {
         let (width, height) = (width.to_string(), height.to_string());
 
@@ -252,11 +302,28 @@ impl Driver {
     }
 
     pub(super) async fn check(&self, element: &str) -> Result<(), Failure> {
-        self.run(&["check", element]).await.map(drop)
+        self.set_checked(element, true).await
     }
 
     pub(super) async fn uncheck(&self, element: &str) -> Result<(), Failure> {
-        self.run(&["uncheck", element]).await.map(drop)
+        self.set_checked(element, false).await
+    }
+
+    async fn set_checked(&self, element: &str, checked: bool) -> Result<(), Failure> {
+        if self.frame().is_none() {
+            return self
+                .run(&[if checked { "check" } else { "uncheck" }, element])
+                .await
+                .map(drop);
+        }
+
+        // `agent-browser check` misses where a frame's content starts, so the mouse clicks the box...
+        let operation = if checked { "notChecked" } else { "checked" };
+        if self.page(operation, &json!([element])).await.is_ok() {
+            self.click(element).await?;
+        }
+
+        Ok(())
     }
 
     pub(super) async fn upload(&self, element: &str, paths: &[String]) -> Result<(), Failure> {
@@ -267,10 +334,25 @@ impl Driver {
     }
 
     pub(super) async fn hover(&self, element: &str) -> Result<(), Failure> {
-        self.run(&["hover", element]).await.map(drop)
+        if self.frame().is_none() {
+            return self.run(&["hover", element]).await.map(drop);
+        }
+
+        // `agent-browser hover` misses where a frame's content starts...
+        let center = self.page("center", &json!([element])).await?;
+        let (x, y) = (center[0].to_string(), center[1].to_string());
+
+        self.run(&["mouse", "move", &x, &y]).await.map(drop)
     }
 
     pub(super) async fn drag(&self, from: &str, to: &str) -> Result<(), Failure> {
+        if self.frame().is_some() {
+            return Err(
+                "`drag` can't reach inside a frame: `agent-browser drag` misses where the frame's content starts"
+                    .to_owned(),
+            );
+        }
+
         self.run(&["drag", from, to]).await.map(drop)
     }
 
@@ -361,8 +443,18 @@ impl Driver {
         }))
     }
 
-    /// Evaluate JavaScript in the page, awaiting a promise.
+    /// Evaluate JavaScript in the page, or in the frame that `within_frame` went into, awaiting a promise.
     pub(super) async fn eval(&self, script: &str) -> Result<Value, Failure> {
+        // `agent-browser` evaluates in the top page even in a frame. In `with`, the script's globals are the frame's,
+        // as `document` and `HTMLInputElement`, which `eval` in the frame would give too, but not where its
+        // Content-Security-Policy forbids `eval`...
+        let script = match self.frame() {
+            Some(frame) => format!(
+                "(() => {{ const frame = document.querySelector({})?.contentWindow; if (!frame) throw new Error('the frame left the page'); with (frame) {{ return ({script}); }} }})()",
+                Value::from(frame)
+            ),
+            None => script.to_owned(),
+        };
         let encoded = base64::engine::general_purpose::STANDARD.encode(script);
         let data = self.run(&["eval", "-b", &encoded]).await?;
 

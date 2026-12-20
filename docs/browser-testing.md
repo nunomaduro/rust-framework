@@ -172,6 +172,36 @@ app.visit("/posts")
 
 While a dialog is open, every other step fails at once and names it. An `alert` closes by itself, as if someone had pressed OK, so `assert_dialog_opened` doesn't see it.
 
+<a name="tabs-and-frames"></a>
+### Tabs and frames
+
+A click that opens a tab or window, such as a link with `target="_blank"` or a script's `window.open`, takes the test into it. `switch_to_tab` goes on in another of the test's tabs, counting from 0 in the order they opened, and waits for a tab that opens later. `assert_tab_count` checks how many are open:
+
+```rust
+app.visit("/")
+    .await
+    .press("Open the helper")
+    .assert_path_is("/helper")
+    .switch_to_tab(0)
+    .press("Close the helper")
+    .assert_tab_count(1)
+    .await;
+```
+
+Steps and assertions see only the top page, not the pages inside its iframes. `within_frame` runs steps inside an iframe once its page has loaded. They find elements and check text in the frame's page, and their scripts run in it:
+
+```rust
+app.visit("/checkout")
+    .await
+    .within_frame("#payment", |frame| {
+        frame.fill("card", "4242 4242 4242 4242").press("Pay").assert_see("Paid")
+    })
+    .assert_see("Thank you for your order")
+    .await;
+```
+
+A frame's page must have the test's own origin: a test can't reach inside a page of another origin, or a frame sandboxed without `allow-same-origin`. A frame inside another frame is out of reach too, and so is `drag` inside a frame.
+
 <a name="reading-the-page"></a>
 ## Reading the page
 

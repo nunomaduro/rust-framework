@@ -2,7 +2,7 @@
 async (name, args) => {
   // A navigation to another document never settles, so the flag stays set until the page is replaced...
   const state = (window.__laravelBrowser ??= (() => {
-    const state = { navigating: false, destination: null, since: 0, closing: false, marks: 0 };
+    const state = { navigating: false, destination: null, since: 0, closing: false, marks: 0, active: true };
     // A link with a bare `download` attribute has a download request of `""`...
     navigation.addEventListener('navigate', (event) => {
       if (event.hashChange || event.downloadRequest !== null) return;
@@ -21,10 +21,11 @@ async (name, args) => {
     });
     // A browser command that is running when its tab closes never gets an answer, and the browser answers no other
     // command for 30 seconds. So a window that may close itself only says so, and the driver closes its tab between
-    // commands. Others, which the browser keeps open, close as before...
+    // commands. A tab the test switched away from runs no command, and others, which the browser keeps open, close as
+    // before...
     const close = window.close.bind(window);
     window.close = () => {
-      if (opener === null && history.length > 1) close();
+      if (!state.active || (opener === null && history.length > 1)) close();
       else state.closing = true;
     };
     return state;
@@ -167,6 +168,18 @@ async (name, args) => {
   };
 
   const middle = (box) => [box.x + box.width / 2, box.y + box.height / 2];
+  // A point in this document's viewport, in the top page's, where the mouse moves. Inside a frame, that adds where the
+  // frame's content starts...
+  const onScreen = ([x, y]) => {
+    for (let frame = window; frame.frameElement !== null; frame = frame.parent) {
+      const element = frame.frameElement;
+      const box = element.getBoundingClientRect();
+      const style = frame.parent.getComputedStyle(element);
+      x += box.x + element.clientLeft + parseFloat(style.paddingLeft);
+      y += box.y + element.clientTop + parseFloat(style.paddingTop);
+    }
+    return [x, y].map(Math.floor);
+  };
   // Whether a click at the point reaches the element, or something inside it: not clipped by a scrolled container,
   // not covered by a fixed bar, and inside the viewport...
   const reaches = (element, [x, y]) => {
@@ -199,6 +212,14 @@ async (name, args) => {
     return isBox ? element : fail(`${describe(selector)} isn't a checkbox or radio button`);
   };
 
+  // Marks the element for a command that takes CSS, and returns the CSS that selects it. Without `keep`, earlier marks
+  // go...
+  const mark = (element, keep) => {
+    if (!keep) document.querySelectorAll('[data-laravel-browser]').forEach((marked) => marked.removeAttribute('data-laravel-browser'));
+    const id = String(++state.marks);
+    element.setAttribute('data-laravel-browser', id);
+    return `[data-laravel-browser="${id}"]`;
+  };
   // The mark that `locate` leaves on an element isn't part of the page's source...
   const withoutMarks = (html) => html.replace(/ data-laravel-browser="\d+"/g, '');
 
@@ -245,10 +266,22 @@ async (name, args) => {
     locate: (selector, value, need, press, keep) => {
       const element = usable(selector, value, need, press);
       if (need !== 'attached') reveal(element);
-      if (!keep) document.querySelectorAll('[data-laravel-browser]').forEach((marked) => marked.removeAttribute('data-laravel-browser'));
-      const mark = String(++state.marks);
-      element.setAttribute('data-laravel-browser', mark);
-      return `[data-laravel-browser="${mark}"]`;
+      return mark(element, keep);
+    },
+    // Marks the iframe that `within_frame` goes into, once its page has loaded. A test can only reach a page of its own
+    // origin inside it...
+    frame: (selector) => {
+      const element = first(selector);
+      if (!(element instanceof HTMLIFrameElement)) fail(`${describe(selector)} isn't an iframe`);
+      const inside = element.contentDocument;
+      if (inside === null) {
+        fail(`the frame ${describe(selector)} shows a page of another origin, or is sandboxed, and a test can only reach inside a page of its own origin`);
+      }
+      // A frame shows a blank page before the one it loads...
+      const source = element.getAttribute('src') ?? '';
+      const blank = inside.URL === 'about:blank' && !['', 'about:blank'].includes(source) && !element.hasAttribute('srcdoc');
+      check(inside.readyState === 'complete' && !blank, `the frame ${describe(selector)} is still loading`);
+      return mark(element, true);
     },
     // Sets the field's value as typing would and returns true, or returns false when `agent-browser fill` should type it.
     // Typing nothing sends no events, so a framework such as React never sees an emptied field. The prototype's setter
@@ -279,18 +312,21 @@ async (name, args) => {
       return null;
     },
     // Where the mouse should click the element, for a click that `agent-browser click` would aim at the center of its box
-    // and miss. Null when the center reaches it...
+    // and miss. Null when the center reaches it. Inside a frame, the mouse always clicks, since `agent-browser click`
+    // misses where the frame's content starts...
     aim: (selector) => {
       const element = first(selector);
-      if (reaches(element, middle(element.getBoundingClientRect()))) return null;
-      const point = hitPoint(element);
-      return point === null ? null : point.map(Math.floor);
+      const box = element.getBoundingClientRect();
+      const inFrame = window.frameElement !== null;
+      if (!inFrame && reaches(element, middle(box))) return null;
+      const point = hitPoint(element) ?? (inFrame ? middle(box) : null);
+      return point === null ? null : onScreen(point);
     },
     // Where the mouse clicks the element, for a click that only the mouse can make, such as with the right button...
     center: (selector) => {
       const element = first(selector);
       reveal(element);
-      return (hitPoint(element) ?? middle(element.getBoundingClientRect())).map(Math.floor);
+      return onScreen(hitPoint(element) ?? middle(element.getBoundingClientRect()));
     },
 
     title: (expected) => check(document.title === expected, `expected the page title to be \`${expected}\`, but it's \`${document.title}\``),
