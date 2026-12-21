@@ -288,7 +288,7 @@ jobs:
       # `agent-browser install --with-deps` installs the system libraries that Chrome headless shell needs too.
       - name: Install agent-browser and Chrome headless shell
         run: |
-          npm i -g agent-browser@0.38.1
+          npm i -g agent-browser@0.45.1
           agent-browser install --with-deps
           npx @puppeteer/browsers@3.3.3 install chrome-headless-shell@159.0.8154.112 --path ~/.agent-browser/browsers
 

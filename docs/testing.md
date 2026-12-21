@@ -1119,10 +1119,10 @@ async fn users_can_sign_in(app: Application) -> laravel::Result<()> {
 <a name="browser-installation"></a>
 ### Installation
 
-Browser tests drive [Chrome headless shell](https://developer.chrome.com/blog/chrome-headless-shell), a light build of Chrome without a window, through the [`agent-browser`](https://github.com/vercel-labs/agent-browser) command-line tool. They need `agent-browser` 0.38 or newer and Chrome headless shell 159 or newer. Install the versions Laravel is tested with:
+Browser tests drive [Chrome headless shell](https://developer.chrome.com/blog/chrome-headless-shell), a light build of Chrome without a window, through the [`agent-browser`](https://github.com/vercel-labs/agent-browser) command-line tool. They need `agent-browser` 0.45.1 or newer and Chrome headless shell 159 or newer. Install the versions Laravel is tested with:
 
 ```shell
-npm i -g agent-browser@0.38.1 && npx @puppeteer/browsers@3.3.3 install chrome-headless-shell@159.0.8154.112 --path ~/.agent-browser/browsers
+npm i -g agent-browser@0.45.1 && npx @puppeteer/browsers@3.3.3 install chrome-headless-shell@159.0.8154.112 --path ~/.agent-browser/browsers
 ```
 
 Laravel uses the newest headless shell in `~/.agent-browser/browsers/chrome-headless-shell`. To use one installed elsewhere, set `BROWSER_EXECUTABLE_PATH` to it. A browser test fails with the same instructions when either tool is missing or older than Laravel supports.

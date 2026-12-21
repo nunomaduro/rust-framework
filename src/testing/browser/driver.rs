@@ -18,11 +18,11 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 const BINARY: &str = "agent-browser";
 // The install command installs these versions, which `docs/testing.md` and the CI workflow name too...
-const AGENT_BROWSER_VERSION: &str = "0.38.1";
+const AGENT_BROWSER_VERSION: &str = "0.45.1";
 const HEADLESS_SHELL_VERSION: &str = "159.0.8154.112";
 const PUPPETEER_BROWSERS_VERSION: &str = "3.3.3";
 // A test fails when a tool is older than its minimum, which `docs/testing.md` names too...
-const AGENT_BROWSER_MINIMUM: &str = "0.38";
+const AGENT_BROWSER_MINIMUM: &str = "0.45.1";
 const HEADLESS_SHELL_MINIMUM: &str = "159";
 /// Where the install command puts browsers, below the home directory.
 const BROWSERS: &str = ".agent-browser/browsers";
@@ -452,28 +452,11 @@ impl Driver {
     }
 
     pub(super) async fn check(&self, element: &str) -> Result<(), Failure> {
-        self.set_checked(element, true).await
+        self.run(&["check", element]).await.map(drop)
     }
 
     pub(super) async fn uncheck(&self, element: &str) -> Result<(), Failure> {
-        self.set_checked(element, false).await
-    }
-
-    async fn set_checked(&self, element: &str, checked: bool) -> Result<(), Failure> {
-        if self.frame().is_none() {
-            return self
-                .run(&[if checked { "check" } else { "uncheck" }, element])
-                .await
-                .map(drop);
-        }
-
-        // `agent-browser check` misses where a frame's content starts, so the mouse clicks the box...
-        let operation = if checked { "notChecked" } else { "checked" };
-        if self.page(operation, &json!([element])).await.is_ok() {
-            self.click(element).await?;
-        }
-
-        Ok(())
+        self.run(&["uncheck", element]).await.map(drop)
     }
 
     pub(super) async fn upload(&self, element: &str, paths: &[String]) -> Result<(), Failure> {
@@ -484,15 +467,7 @@ impl Driver {
     }
 
     pub(super) async fn hover(&self, element: &str) -> Result<(), Failure> {
-        if self.frame().is_none() {
-            return self.run(&["hover", element]).await.map(drop);
-        }
-
-        // `agent-browser hover` misses where a frame's content starts...
-        let center = self.page("center", &json!([element])).await?;
-        let (x, y) = (center[0].to_string(), center[1].to_string());
-
-        self.run(&["mouse", "move", &x, &y]).await.map(drop)
+        self.run(&["hover", element]).await.map(drop)
     }
 
     pub(super) async fn drag(&self, from: &str, to: &str) -> Result<(), Failure> {
@@ -590,16 +565,6 @@ impl Driver {
 
     /// Evaluate JavaScript in the page, or in the frame that `within_frame` went into, awaiting a promise.
     pub(super) async fn eval(&self, script: &str) -> Result<Value, Failure> {
-        // `agent-browser` evaluates in the top page even in a frame. In `with`, the script's globals are the frame's,
-        // as `document` and `HTMLInputElement`, which `eval` in the frame would give too, but not where its
-        // Content-Security-Policy forbids `eval`...
-        let script = match self.frame() {
-            Some(frame) => format!(
-                "(() => {{ const frame = document.querySelector({})?.contentWindow; if (!frame) throw new Error('the frame left the page'); with (frame) {{ return ({script}); }} }})()",
-                Value::from(frame)
-            ),
-            None => script.to_owned(),
-        };
         let encoded = base64::engine::general_purpose::STANDARD.encode(script);
         let data = self.run(&["eval", "-b", &encoded]).await?;
 
@@ -854,7 +819,7 @@ fn headless_shell() -> Option<PathBuf> {
         .map(|(_, shell)| shell)
 }
 
-/// The last word of what `program --version` prints, such as `0.38.1` or `159.0.8154.112`.
+/// The last word of what `program --version` prints, such as `0.45.1` or `159.0.8154.112`.
 async fn version_of(program: &Path) -> std::io::Result<String> {
     let output = Command::new(program)
         .arg("--version")
@@ -880,17 +845,18 @@ mod tests {
 
     #[test]
     fn a_version_is_at_least_a_minimum_it_equals_or_exceeds() {
-        assert!(is_at_least("0.38", "0.38"));
-        assert!(is_at_least("0.38.1", "0.38"));
-        assert!(is_at_least("0.100.0", "0.38"));
+        assert!(is_at_least("0.45.1", "0.45.1"));
+        assert!(is_at_least("0.45.2", "0.45.1"));
+        assert!(is_at_least("0.100.0", "0.45.1"));
         assert!(is_at_least("159.0.8154.112", "159"));
         assert!(is_at_least("160.0.1.2", "159"));
     }
 
     #[test]
     fn a_version_below_the_minimum_is_not_at_least_it() {
-        assert!(!is_at_least("0.9.9", "0.38"));
-        assert!(!is_at_least("0.37.12", "0.38"));
+        assert!(!is_at_least("0.9.9", "0.45.1"));
+        assert!(!is_at_least("0.45", "0.45.1"));
+        assert!(!is_at_least("0.44.12", "0.45.1"));
         assert!(!is_at_least("158.9.9999.999", "159"));
         assert!(!is_at_least("", "159"));
     }

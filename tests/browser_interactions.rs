@@ -195,7 +195,7 @@ fn a_click_scrolls_its_element_out_from_under_a_fixed_bar() {
 fn a_click_reaches_a_link_that_wraps_across_lines() {
     browse(
         html(
-            r#"<p style="width: 14rem; font: 16px/1.5 sans-serif">If the button doesn't work, <a href="/verified">open this
+            r#"<p style="width: 30ch; font: 16px/1.5 monospace">If the button doesn't work, <a href="/verified">open this
             link to verify your email address</a> instead.</p>"#,
         ),
         async |app: Application| {
