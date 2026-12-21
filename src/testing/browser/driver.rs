@@ -17,11 +17,11 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 const BINARY: &str = "agent-browser";
-// The install command installs these versions, which `docs/browser-testing.md` and `.github/workflows/ci.yml` name too...
+// The install command installs these versions, which `docs/testing.md` and the CI workflow name too...
 const AGENT_BROWSER_VERSION: &str = "0.38.1";
 const HEADLESS_SHELL_VERSION: &str = "159.0.8154.112";
 const PUPPETEER_BROWSERS_VERSION: &str = "3.3.3";
-// A test fails when a tool is older than its minimum, which `docs/browser-testing.md` names too...
+// A test fails when a tool is older than its minimum, which `docs/testing.md` names too...
 const AGENT_BROWSER_MINIMUM: &str = "0.38";
 const HEADLESS_SHELL_MINIMUM: &str = "159";
 /// Where the install command puts browsers, below the home directory.
@@ -122,13 +122,8 @@ impl Downloads {
     pub(super) async fn saved(mut self, deadline: Instant) -> Result<Saved, Failure> {
         let saved = self.wait(deadline).await;
         // Later downloads in the test's tab go back to being refused...
-        let context = self.context.clone();
-        let _ = self
-            .call(
-                "Browser.setDownloadBehavior",
-                json!({ "behavior": "default", "browserContextId": context }),
-            )
-            .await;
+        let behavior = json!({ "behavior": "default", "browserContextId": self.context });
+        let _ = self.call("Browser.setDownloadBehavior", behavior).await;
 
         saved
     }
@@ -233,11 +228,9 @@ impl Driver {
         let window = self.run(&["window", "new"]).await?;
         let current = window["tabId"].as_str().unwrap_or_default().to_owned();
 
-        let list = self.run(&["tab", "list"]).await?;
-        for tab in list["tabs"].as_array().into_iter().flatten() {
-            let id = tab["tabId"].as_str().unwrap_or_default();
+        for id in self.tabs().await? {
             if id != current {
-                self.run(&["tab", "close", id]).await?;
+                self.run(&["tab", "close", &id]).await?;
             }
         }
 
@@ -516,10 +509,11 @@ impl Driver {
     /// The uncaught errors that the test's pages threw.
     pub(super) async fn javascript_errors(&self) -> Result<Vec<String>, Failure> {
         let data = self.run(&["errors"]).await?;
-        let errors = data["errors"].as_array().cloned().unwrap_or_default();
 
-        Ok(errors
-            .iter()
+        Ok(data["errors"]
+            .as_array()
+            .into_iter()
+            .flatten()
             .skip(self.earlier_errors.load(Ordering::Relaxed))
             .map(|error| error["text"].as_str().unwrap_or_default().to_owned())
             .collect())
@@ -537,10 +531,11 @@ impl Driver {
 
     async fn console(&self, shows: impl Fn(&str) -> bool) -> Result<Vec<String>, Failure> {
         let data = self.run(&["console"]).await?;
-        let messages = data["messages"].as_array().cloned().unwrap_or_default();
 
-        Ok(messages
-            .iter()
+        Ok(data["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
             .filter_map(|message| {
                 let kind = message["type"].as_str().unwrap_or("log");
                 let text = message["text"].as_str().unwrap_or_default();
@@ -589,14 +584,7 @@ impl Driver {
                 && request["timestamp"]
                     .as_f64()
                     .is_some_and(|timestamp| timestamp >= since)
-                && request["responseHeaders"].as_object().is_some_and(|headers| {
-                    headers.iter().any(|(name, value)| {
-                        name.eq_ignore_ascii_case("content-disposition")
-                            && value
-                                .as_str()
-                                .is_some_and(|value| value.trim_start().to_ascii_lowercase().starts_with("attachment"))
-                    })
-                })
+                && is_attachment(&request["responseHeaders"])
         }))
     }
 
@@ -631,8 +619,8 @@ impl Driver {
 
         // The daemon still answers for a moment after `close`, and a command it answers fails once it
         // exits, so wait for it to go, as `agent-browser` does before it restarts one itself...
-        let started = std::time::Instant::now();
-        while started.elapsed() < CLOSE_TIMEOUT && self.is_running() {
+        let closed = std::time::Instant::now();
+        while closed.elapsed() < CLOSE_TIMEOUT && self.is_running() {
             std::thread::sleep(Duration::from_millis(50));
         }
     }
@@ -733,6 +721,16 @@ impl Driver {
 
         options
     }
+}
+
+/// Whether a response's headers tell the browser to save it as a file.
+fn is_attachment(headers: &Value) -> bool {
+    headers.as_object().into_iter().flatten().any(|(name, value)| {
+        name.eq_ignore_ascii_case("content-disposition")
+            && value
+                .as_str()
+                .is_some_and(|value| value.trim_start().to_ascii_lowercase().starts_with("attachment"))
+    })
 }
 
 /// An empty `agent-browser` configuration. Naming it keeps `agent-browser` from reading the user's

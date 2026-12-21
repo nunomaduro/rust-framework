@@ -6,7 +6,7 @@ use laravel::axum::response::Html;
 use laravel::routing::Params;
 use serde_json::json;
 
-use crate::browser_support::{browse, routes};
+use crate::browser_support::{browse, failure, routes};
 
 async fn test_path() -> Html<&'static str> {
     Html("Test Path Page")
@@ -33,12 +33,9 @@ fn pages() -> Application {
 
 /// The origin of the test's server, such as `http://127.0.0.1:41723`.
 async fn origin(page: &laravel::testing::Page) -> String {
-    let url = page.url().await;
-    let after_scheme = url.find("://").expect("the URL has a scheme") + 3;
-    let end = url[after_scheme..]
-        .find('/')
-        .map_or(url.len(), |slash| after_scheme + slash);
-    url[..end].to_owned()
+    let origin = page.script("location.origin").await;
+
+    origin.as_str().expect("the origin is a string").to_owned()
 }
 
 #[test]
@@ -76,8 +73,7 @@ fn may_fail_when_asserting_a_full_url_that_does_not_match() {
     browse(pages(), async |app: Application| {
         let page = app.visit("/test-url").await;
         let expected = format!("{}/wrong-url", origin(&page).await);
-        let (message, _) =
-            crate::browser_support::failure(async move { drop(page.assert_url_is(&expected).await) }).await;
+        let (message, _) = failure(async move { drop(page.assert_url_is(&expected).await) }).await;
         assert!(
             message.contains("/wrong-url`, but it's `http://127.0.0.1:"),
             "{message}"
@@ -169,8 +165,7 @@ fn may_fail_when_asserting_the_port_is_not_but_it_is() {
         let page = app.visit("/test-url").await;
         let port = origin(&page).await.rsplit(':').next().unwrap().to_owned();
         let expected = format!("expected the port not to be `{port}`, but it is");
-        let (message, _) =
-            crate::browser_support::failure(async move { drop(page.assert_port_is_not(&port).await) }).await;
+        let (message, _) = failure(async move { drop(page.assert_port_is_not(&port).await) }).await;
         assert!(message.contains(&expected), "{message}");
     });
 }

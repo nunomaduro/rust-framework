@@ -12,7 +12,7 @@ Laravel now [limits guest requests](docs/rate-limiting.md) by IPv6 `/64` network
 
 ### Browser testing
 
-Use `app.visit("/login")` to open your application in a real Chrome, click, type, and submit forms, and assert on what the page shows, as [Pest's browser plugin](https://pestphp.com/docs/browser-testing) does. The browser's requests reach the test's own application, so they see the test's rows, fakes, and clock. Assertions wait up to 5 seconds for the page to catch up. A failure shows the step, the page's URL, its console errors, a screenshot, and its accessibility tree. Browser tests need [`agent-browser`](https://github.com/vercel-labs/agent-browser) and Chrome headless shell. To learn more, check out the [browser testing guide](docs/browser-testing.md).
+Use `app.visit("/login")` to open your application in a real Chrome, click, type, and submit forms, and assert on what the page shows, as [Pest's browser plugin](https://pestphp.com/docs/browser-testing) does. The browser's requests reach the test's own application, so they see the test's rows, fakes, and clock. Assertions wait up to 5 seconds for the page to catch up. A failure shows the step, the page's URL, its console errors, a screenshot, and its accessibility tree. Browser tests need [`agent-browser`](https://github.com/vercel-labs/agent-browser) and Chrome headless shell. To learn more, check out the [testing guide](docs/testing.md#browser-testing).
 
 ### Lost database connections
 

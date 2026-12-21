@@ -430,14 +430,6 @@ fn the_snapshot_in_a_failure_report_shows_a_paragraphs_text() {
 }
 
 #[test]
-#[should_panic(expected = "the browser step `assert_see(\"Welcome back\")` failed: expected to see `Welcome back`")]
-fn a_failed_step_panics_with_the_step() {
-    browse(html("<h1>Sign in</h1>"), async |app: Application| {
-        app.visit("/").await.assert_see("Welcome back").await;
-    });
-}
-
-#[test]
 fn a_failed_step_reports_errors_the_application_reported() {
     let app = routes(|route| {
         route.get("/", || async { Html(r#"<a href="/broken">Broken</a>"#) });

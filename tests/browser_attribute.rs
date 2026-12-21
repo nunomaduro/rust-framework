@@ -1,16 +1,9 @@
 use laravel::Application;
-use laravel::axum::response::Html;
 
-use crate::browser_support::configure;
+use crate::browser_support::html;
 
 fn application() -> Application {
-    configure()
-        .with_routing(|routing, _| {
-            routing.web(|route| {
-                route.get("/", || async { Html("<p>Hello</p>") });
-            });
-        })
-        .create()
+    html("<p>Hello</p>")
 }
 
 #[laravel::test(app = crate::browser_attribute::application)]

@@ -1,5 +1,6 @@
 //! The test's browser and the server it visits: the test's application, served on a local port.
 
+use std::convert::Infallible;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -163,33 +164,31 @@ fn router(application: &Application, served: Arc<Served>) -> axum::Router {
                 extensions.insert(PlaintextCookies(cookies));
             }
             let login = served.login().clone();
-            if let Some(login) = login.clone() {
+            let logs_in = login.is_some();
+            if let Some(login) = login {
                 extensions.insert(SessionSeed(login));
             }
 
-            let response = inner.oneshot(request).await;
+            let response = inner.oneshot(request).await.unwrap_or_else(|never| match never {});
             // An error that failed the request is on the response instead of among the reports...
-            if let Ok(response) = &response
-                && let Some(handled) = response
-                    .extensions()
-                    .get::<Handled>()
-                    .filter(|handled| handled.reported)
+            if let Some(handled) = response
+                .extensions()
+                .get::<Handled>()
+                .filter(|handled| handled.reported)
             {
                 served.reports().push(Arc::clone(&handled.error));
             }
             // From the first session on, the session keeps the user, so logging out works...
-            let started = response.as_ref().is_ok_and(|response| {
-                response
-                    .headers()
-                    .get_all(header::SET_COOKIE)
-                    .iter()
-                    .any(|value| value.as_bytes().starts_with(session_cookie.as_bytes()))
-            });
-            if started && login.is_some() {
+            let started = response
+                .headers()
+                .get_all(header::SET_COOKIE)
+                .iter()
+                .any(|value| value.as_bytes().starts_with(session_cookie.as_bytes()));
+            if started && logs_in {
                 *served.login() = None;
             }
 
-            response
+            Ok::<_, Infallible>(response)
         }
     }))
 }

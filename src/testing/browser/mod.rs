@@ -73,9 +73,14 @@ impl Application {
     ///
     /// Browser tests need [`agent-browser`](https://github.com/vercel-labs/agent-browser) and
     /// Chrome headless shell. To install them, check out the
-    /// [browser testing guide](https://github.com/laravel/rust-framework/blob/0.x/docs/browser-testing.md#installation).
+    /// [testing guide](https://github.com/laravel/rust-framework/blob/0.x/docs/testing.md#browser-installation).
     /// Set `BROWSER_HEADED=true` to watch the browser, and `BROWSER_DEBUG=true` to also keep it
     /// open on a failure until you press Enter.
+    ///
+    /// # Panics
+    ///
+    /// Awaiting the visit panics when the application fails to boot, or when the browser can't
+    /// start or open the page.
     #[track_caller]
     pub fn visit(&self, url: impl AsRef<str>) -> PendingPage {
         PendingPage {
@@ -202,10 +207,10 @@ impl IntoFuture for PendingPage {
 /// Assertions, and the lookup of the element a step uses, retry for up to 5 seconds, so a step
 /// waits for content that a script or a slow response adds. Steps that change the page, such as
 /// [`click`](Self::click), [`press`](Self::press), and [`navigate`](Self::navigate), run once,
-/// so a slow page can't make them run twice. When the page replaces their element before they use
-/// it, as a re-render can, they find the new one. After a click, the page waits for any navigation the
-/// click started, and [`back`](Self::back) and [`forward`](Self::forward) wait for the page they
-/// go to.
+/// so a slow page can't make them run twice. When the page replaces their element before they
+/// use it, as a re-render can, they find the new one. After a click, the page waits for any
+/// navigation the click started, and [`back`](Self::back) and [`forward`](Self::forward) wait
+/// for the page they go to.
 ///
 /// # Panics
 ///
@@ -356,16 +361,6 @@ fn call(name: &str, arguments: &[&str]) -> String {
 
 /// Steps that check what the page shows. Each retries until it passes or 5 seconds pass.
 impl Page {
-    #[track_caller]
-    fn then(self, title: String, kind: Kind) -> Self {
-        self.steps().push(Step {
-            title,
-            location: Location::caller(),
-            kind,
-        });
-        self
-    }
-
     #[track_caller]
     fn expect(self, title: String, operation: &'static str, args: Value) -> Self {
         self.then(title, Kind::Check { operation, args })
@@ -875,7 +870,7 @@ impl Page {
         )
     }
 
-    /// The path of a file to attach, which a relative `path` gives from the application's base path.
+    /// The path of a file to attach, with a relative `path` resolved against the application's base path.
     fn resolve_file(&self, path: impl Into<PathBuf>) -> String {
         let path = self.application.config().app.base_path.join(path.into());
 
@@ -945,8 +940,9 @@ impl Page {
     }
 }
 
-/// Methods that read the page. Each runs the page's queued steps first. The getters that read an
-/// element wait for it for up to 5 seconds.
+/// Methods that read the page. Each runs the page's queued steps first, and panics as a failed
+/// step does when it can't read the page. The getters that read an element wait for it for up to
+/// 5 seconds.
 impl Page {
     /// The text of the first element matching `selector`, as its `textContent` has it.
     #[track_caller]
@@ -1119,6 +1115,16 @@ impl IntoFuture for Page {
 }
 
 impl Page {
+    #[track_caller]
+    fn then(self, title: String, kind: Kind) -> Self {
+        self.steps().push(Step {
+            title,
+            location: Location::caller(),
+            kind,
+        });
+        self
+    }
+
     fn steps(&self) -> MutexGuard<'_, Vec<Step>> {
         self.steps.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -1170,8 +1176,7 @@ impl Page {
                     loop {
                         let element = retry(deadline, || self.locate(selector, action)).await?;
                         match self.perform(action, &element, deadline).await {
-                            // The page replaced the element after the step found it, as a re-render does,
-                            // so the action never ran and may look for the new one...
+                            // A re-render replaced the element before the action ran, so find the new one...
                             Err(failure) if is_gone(&failure, &element) && Instant::now() < deadline => {}
                             result => break result?,
                         }
@@ -1342,8 +1347,7 @@ impl Page {
 
     /// Go `delta` pages through the browser's history, once, and wait for the page it goes to.
     async fn traverse(&self, delta: i32, deadline: Instant) -> Result<(), Failure> {
-        // Going back from the test's first page, when a page of another origin follows it, reaches the blank page
-        // that the test's tab starts on, which isn't one of the test's pages...
+        // Going back across origins from the first page reaches the tab's blank start page, so go forward again...
         if self.go(delta, deadline).await?
             && delta < 0
             && self.browser.driver.eval("location.href").await? == "about:blank"
@@ -1602,7 +1606,13 @@ fn screenshot_path() -> PathBuf {
         .name()
         .unwrap_or("browser-test")
         .chars()
-        .map(|c| if c.is_alphanumeric() || c == '_' { c } else { '-' })
+        .map(|character| {
+            if character.is_alphanumeric() || character == '_' {
+                character
+            } else {
+                '-'
+            }
+        })
         .collect();
 
     directory.join(format!("{name}.png"))

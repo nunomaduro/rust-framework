@@ -2,7 +2,7 @@
 async (name, args) => {
   // A navigation to another document never settles, so the flag stays set until the page is replaced...
   const state = (window.__laravelBrowser ??= (() => {
-    const state = { navigating: false, destination: null, since: 0, closing: false, marks: 0, active: true };
+    const state = { navigating: false, destination: null, since: 0, closing: false, left: null, marks: 0, active: true };
     // A link with a bare `download` attribute has a download request of `""`...
     navigation.addEventListener('navigate', (event) => {
       if (event.hashChange || event.downloadRequest !== null) return;

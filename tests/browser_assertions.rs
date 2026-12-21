@@ -1013,9 +1013,11 @@ fn assert_no_javascript_errors_fails_on_a_page_that_throws() {
             let page = app.visit("/").await.assert_see("Thrown").await;
             let (message, elapsed) = failure(async move { drop(page.assert_no_javascript_errors().await) }).await;
             assert!(
-            message.contains("the browser step `assert_no_javascript_errors()` failed: expected no JavaScript errors, but found 1:"),
-            "{message}"
-        );
+                message.contains(
+                    "the browser step `assert_no_javascript_errors()` failed: expected no JavaScript errors, but found 1:"
+                ),
+                "{message}"
+            );
             assert!(message.contains("wqd is not defined"), "{message}");
             assert!(elapsed.as_secs_f64() < 4.0, "the assertion took {elapsed:?}");
         },
