@@ -721,7 +721,7 @@ impl Page {
 ///
 /// Each step waits for its element, such as for a button to be visible and enabled before a
 /// click. Steps that type, select, check, or hover retry until they succeed, since repeating them
-/// is harmless. Clicks, key presses, drags, `append`, and `type_slowly` run once.
+/// is harmless. Clicks, key presses, drags, `append`, and `type_in_slowly` run once.
 impl Page {
     #[track_caller]
     fn act(self, title: String, selector: &str, action: Action) -> Self {
@@ -775,12 +775,8 @@ impl Page {
     /// Replace the value of the field matching `field` with `value`, as [`fill`](Self::fill) does.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn type_text(self, field: &str, value: &str) -> Self {
-        self.act(
-            call("type_text", &[field, value]),
-            field,
-            Action::Fill(value.to_owned()),
-        )
+    pub fn type_in(self, field: &str, value: &str) -> Self {
+        self.act(call("type_in", &[field, value]), field, Action::Fill(value.to_owned()))
     }
 
     /// Type `value` into the field matching `field` one key at a time, 100 milliseconds apart,
@@ -788,9 +784,9 @@ impl Page {
     /// moves the focus to the next field.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn type_slowly(self, field: &str, value: &str) -> Self {
+    pub fn type_in_slowly(self, field: &str, value: &str) -> Self {
         self.act(
-            call("type_slowly", &[field, value]),
+            call("type_in_slowly", &[field, value]),
             field,
             Action::TypeSlowly(value.to_owned()),
         )

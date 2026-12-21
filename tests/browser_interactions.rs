@@ -63,16 +63,11 @@ fn may_clear_a_textarea() {
 }
 
 #[test]
-fn may_clear_a_field_and_then_type_new_text() {
+fn may_clear_a_field_and_then_fill_it() {
     browse(
         html(r#"<input id="name" name="name" type="text" value="John Doe">"#),
         async |app: Application| {
-            let page = app
-                .visit("/")
-                .await
-                .clear("#name")
-                .type_text("#name", "Jane Smith")
-                .await;
+            let page = app.visit("/").await.clear("#name").fill("#name", "Jane Smith").await;
             assert_eq!(page.value("#name").await, "Jane Smith");
         },
     );
@@ -321,15 +316,15 @@ fn can_fill_an_input_with_exact_match_css_selectors() {
 }
 
 #[test]
-fn may_type_text_in_an_input_field_and_a_textarea() {
+fn may_type_in_an_input_field_and_a_textarea() {
     browse(
         html(r#"<input id="name" name="name" type="text" value="Initial Value"><textarea id="message"></textarea>"#),
         async |app: Application| {
             let page = app
                 .visit("/")
                 .await
-                .type_text("#name", "John Doe")
-                .type_text("#message", "Hello World")
+                .type_in("#name", "John Doe")
+                .type_in("#message", "Hello World")
                 .await;
             assert_eq!(page.value("#name").await, "John Doe");
             assert_eq!(page.value("#message").await, "Hello World");
@@ -338,7 +333,7 @@ fn may_type_text_in_an_input_field_and_a_textarea() {
 }
 
 #[test]
-fn may_type_text_slowly_after_what_the_field_holds() {
+fn may_type_in_slowly_after_what_the_field_holds() {
     browse(
         html(
             r#"<input id="name" name="name" type="text" value="Hi ">
@@ -347,7 +342,7 @@ fn may_type_text_slowly_after_what_the_field_holds() {
         async |app: Application| {
             let page = app.visit("/").await;
             let started = Instant::now();
-            let page = page.type_slowly("#name", "John Doe").await;
+            let page = page.type_in_slowly("#name", "John Doe").await;
             let elapsed = started.elapsed();
 
             assert_eq!(page.value("#name").await, "Hi John Doe");
@@ -361,14 +356,14 @@ fn may_type_text_slowly_after_what_the_field_holds() {
 }
 
 #[test]
-fn type_slowly_types_non_ascii_characters_and_a_newline_into_a_textarea() {
+fn type_in_slowly_types_non_ascii_characters_and_a_newline_into_a_textarea() {
     browse(
         html(
             r#"<textarea id="message">Hi </textarea>
             <script>window.enters = 0; document.getElementById("message").addEventListener("keydown", (e) => { if (e.key === "Enter") window.enters++; });</script>"#,
         ),
         async |app: Application| {
-            let page = app.visit("/").await.type_slowly("#message", "héllo\nwörld ✓").await;
+            let page = app.visit("/").await.type_in_slowly("#message", "héllo\nwörld ✓").await;
             assert_eq!(page.value("#message").await, "Hi héllo\nwörld ✓");
             assert_eq!(page.script("window.enters").await, json!(1));
         },

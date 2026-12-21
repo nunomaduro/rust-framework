@@ -1196,7 +1196,7 @@ Page methods queue steps and return the page, so they chain. Awaiting the page r
 
 Assertions retry for up to 5 seconds, and so does each step's search for its element. A step therefore waits for content that a script or a slow request adds, without a sleep.
 
-Steps that change the page, such as `click`, `press`, `keys`, `drag`, `append`, `type_slowly`, `navigate`, `back`, `forward`, and `refresh`, run once, so a slow page can't make them run twice. When the page replaces their element before they use it, as a re-render can, they find the new one.
+Steps that change the page, such as `click`, `press`, `keys`, `drag`, `append`, `type_in_slowly`, `navigate`, `back`, `forward`, and `refresh`, run once, so a slow page can't make them run twice. When the page replaces their element before they use it, as a re-render can, they find the new one.
 
 Before a step clicks, types into, or hovers over an element that a click wouldn't reach where it is, it scrolls the element to the center of every container that scrolls it, as a person would. That reaches an element below the visible part of a scrolling box, or under a fixed bar. A click on a link that wraps across lines clicks its first line that a click reaches, since the center of its box can fall between them.
 
@@ -1212,8 +1212,8 @@ After a click, a key press, or a drag, the page waits for any navigation it star
 | `press(button)` | Clicks a button or link, such as by its label. |
 | `submit()` | Clicks the page's first submit button. |
 | `fill(field, value)` | Replaces the field's value. It also sets date, time, color, and range inputs, which can't be typed into. |
-| `type_text(field, value)` | Replaces the field's value, as `fill` does. |
-| `type_slowly(field, value)` | Types one key at a time, 100 milliseconds apart, after the field's value. A line break presses Enter and a tab presses Tab, which moves the focus, as it would for a person. |
+| `type_in(field, value)` | Replaces the field's value, as `fill` does. |
+| `type_in_slowly(field, value)` | Types one key at a time, 100 milliseconds apart, after the field's value. A line break presses Enter and a tab presses Tab, which moves the focus, as it would for a person. |
 | `append(field, value)` | Adds to the end of the field's value. |
 | `clear(field)` | Empties the field. |
 | `select(field, option)` | Selects options by value or label: `"admin"`, or `["admin", "editor"]`. |
