@@ -547,8 +547,8 @@ async fn only_the_author_may_update_a_post(app: Application) -> laravel::Result<
     .await?;
 
     let other = create!(User {
-        name: "Nuno",
-        email: "nuno@laravel.com",
+        name: "Abigail",
+        email: "abigail@laravel.com",
         password: "password",
     })
     .await?;

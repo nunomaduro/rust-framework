@@ -209,7 +209,7 @@ Pass standard input to a process with `input`, which writes the bytes and closes
 use laravel::process::Process;
 
 let result = Process::new(["wc", "-l"])
-    .input("Taylor\nNuno\n")
+    .input("Taylor\nAbigail\n")
     .run()
     .await?;
 ```

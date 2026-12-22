@@ -1035,7 +1035,7 @@ use crate::models::{Post, User};
 
 let post = create!(Post {
     title: "Hello",
-    user: User { name: "Nuno", email: "nuno@laravel.com", password: "secret" },
+    user: User { name: "Abigail", email: "abigail@laravel.com", password: "secret" },
 })
 .await?;
 ```
@@ -1142,7 +1142,7 @@ use crate::models::User;
 
 let inserted = User::insert(row!([
     User { email: "taylor@laravel.com", name: "Taylor", password: "secret" },
-    User { email: "nuno@laravel.com", name: "Nuno", password: "secret" },
+    User { email: "abigail@laravel.com", name: "Abigail", password: "secret" },
 ]))
 .await?;
 ```
@@ -1640,7 +1640,7 @@ use laravel::model::{self, create};
 
 model::without_events(async {
     create!(User { name: "Taylor", email: "taylor@laravel.com", password: "secret" }).await?;
-    create!(User { name: "Nuno", email: "nuno@laravel.com", password: "secret" }).await?;
+    create!(User { name: "Abigail", email: "abigail@laravel.com", password: "secret" }).await?;
 
     Ok::<_, laravel::Error>(())
 })

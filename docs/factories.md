@@ -221,10 +221,10 @@ let taylor = create!(User::factory() {
 You may also chain column setters directly after `create()`, which pairs naturally with factory states:
 
 ```rust
-let nuno = User::factory()
+let abigail = User::factory()
     .unverified()
     .create()
-    .name("Nuno")
+    .name("Abigail")
     .await?;
 ```
 
@@ -241,7 +241,7 @@ To create multiple records with distinct overrides, pass a list to `create!`:
 ```rust
 let users = create!([
     User::factory() { name: "Taylor" },
-    User::factory() { name: "Nuno" },
+    User::factory() { name: "Abigail" },
 ])
 .await?;
 ```

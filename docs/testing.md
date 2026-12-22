@@ -241,7 +241,7 @@ async fn users_can_sign_up(app: Application) {
         .assert_redirect_to("/dashboard");
 
     app.post("/api/users")
-        .json(json!({ "name": "Nuno", "email": "nuno@laravel.com" }))
+        .json(json!({ "name": "Abigail", "email": "abigail@laravel.com" }))
         .await
         .assert_created();
 }
@@ -460,7 +460,7 @@ app.post("/orders")
     .assert_redirect_to_route(orders::show, &order);
 
 app.post("/invitations")
-    .form([("email", "nuno@laravel.com")])
+    .form([("email", "abigail@laravel.com")])
     .await
     .assert_redirect_to_signed_route(invitations::accept, &invitation);
 ```
@@ -575,7 +575,7 @@ For example, if `/api/users` returns:
 {
     "data": [
         { "id": 1, "name": "Taylor", "email": "taylor@laravel.com" },
-        { "id": 2, "name": "Nuno", "email": "nuno@laravel.com" }
+        { "id": 2, "name": "Abigail", "email": "abigail@laravel.com" }
     ],
     "meta": { "total": 2 }
 }
@@ -594,7 +594,7 @@ async fn users_are_listed(app: Application) {
         .assert_json(json!({
             "data": [
                 { "name": "Taylor" },
-                { "name": "Nuno" },
+                { "name": "Abigail" },
             ],
         }));
 }
@@ -1195,13 +1195,13 @@ Some features involve more than one person, such as a chat where a message from 
 
 ```rust
 let taylor = User::factory().create().await?;
-let nuno = User::factory().create().await?;
+let abigail = User::factory().create().await?;
 
 let taylors_page = app.visit("/chat").acting_as(&taylor).await;
-let nunos_page = app.visit("/chat").acting_as(&nuno).await;
+let abigails_page = app.visit("/chat").acting_as(&abigail).await;
 
-taylors_page.fill("body", "Hi Nuno").press("Send").await;
-nunos_page.assert_see("Hi Nuno").await;
+taylors_page.fill("body", "Hi Abigail").press("Send").await;
+abigails_page.assert_see("Hi Abigail").await;
 ```
 
 Because a second `visit` is a new person, it doesn't keep the first person's login or cart. To continue as the same person, call `navigate` on the page you already have.
