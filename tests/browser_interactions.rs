@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use laravel::Application;
 use laravel::axum::response::Html;
-use laravel::testing::InteractsWithPage;
+use laravel::testing::InteractsWithBrowser;
 use serde_json::{Value, json};
 
 use crate::browser_support::{browse, html, routes};
@@ -1062,8 +1062,6 @@ fn may_drag_an_element_to_another_element_using_element_names() {
     });
 }
 
-/// A page with links to a file, one that names it with `download` and one whose response is an attachment, and a
-/// button that counts its clicks.
 fn downloads() -> Application {
     routes(|route| {
         route.get("/", || async {
@@ -1594,8 +1592,7 @@ fn switching_to_a_tab_that_isnt_open_fails() {
     });
 }
 
-// The frame sits below the fold, with a margin, border, and padding, so a click that misses where its content starts
-// lands on the parent page...
+// The frame sits below the fold with a border and padding, so a misplaced click lands on the parent page...
 const FRAMES: &str = r#"
     <div style="height: 900px">The parent page</div>
     <p id="log">No message.</p>

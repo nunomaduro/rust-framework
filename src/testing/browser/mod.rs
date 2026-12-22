@@ -28,7 +28,6 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 const TYPING_DELAY: Duration = Duration::from_millis(100);
 const SNAPSHOT_LINES: usize = 120;
-/// Where browser tests keep their files, below the home directory.
 const DIRECTORY: &str = ".agent-browser/laravel-rust-browsers";
 
 /// Define steps that each run one of `page.js`'s checks with the method's arguments.
@@ -64,13 +63,13 @@ impl Application {
     ///
     /// The visit is the first step of the page's chain. Awaiting the chain serves the application
     /// on a free port of `127.0.0.1`, starts a browser, opens the page, and runs the steps that
-    /// follow. A path, and a URL on `APP_URL`'s origin, go to that server.
-    /// Other URLs open as they are.
+    /// follow. A path, and a URL on `APP_URL`'s origin, go to that server. Other URLs open as they
+    /// are.
     ///
     /// Each visit is a new person, with cookies, storage, a session, and tabs of their own. The
     /// pages a test opened earlier stay open, so a test can have several people use the
     /// application at once. To take the same person to another page, use
-    /// [`navigate`](InteractsWithPage::navigate):
+    /// [`navigate`](InteractsWithBrowser::navigate):
     ///
     /// ```no_run
     /// # use laravel::testing::prelude::*;
@@ -112,8 +111,9 @@ impl Application {
 
 /// A page to visit, from [`Application::visit`].
 ///
-/// Its own methods sign in a user or add cookies, for this visit only. The page's steps, from [`InteractsWithPage`],
-/// chain after them, and one `.await` opens the page, runs the steps, and returns the [`Page`]:
+/// Its own methods sign in a user or add cookies, for this visit only. The page's steps, from
+/// [`InteractsWithBrowser`], chain after them, and one `.await` opens the page, runs the steps, and
+/// returns the [`Page`]:
 ///
 /// ```no_run
 /// # use laravel::testing::prelude::*;
@@ -172,7 +172,6 @@ impl PendingPage {
         self
     }
 
-    /// Start the browser and open the page.
     async fn open(mut self) -> Page {
         let (title, location) = self.unrun.start();
 
@@ -217,8 +216,8 @@ impl IntoFuture for PendingPage {
 ///
 /// It keeps the cookies, storage, session, and tabs of its visit, apart from the test's other pages.
 ///
-/// Its steps, such as clicking a button or asserting a text, come from [`InteractsWithPage`]. They
-/// chain, and awaiting the chain runs them in order. Its own methods read the page:
+/// Its steps, such as clicking a button or asserting a text, come from [`InteractsWithBrowser`].
+/// They chain, and awaiting the chain runs them in order. Its own methods read the page:
 ///
 /// ```no_run
 /// # use laravel::testing::prelude::*;
@@ -244,7 +243,7 @@ impl fmt::Debug for Page {
     }
 }
 
-/// Steps queued on a page, from the methods of [`InteractsWithPage`].
+/// Steps queued on a page, from the methods of [`InteractsWithBrowser`].
 ///
 /// Awaiting them runs them in order, after the visit when they follow [`Application::visit`], and
 /// returns the page.
@@ -306,7 +305,7 @@ impl<'a> IntoFuture for Steps<&'a Page> {
     }
 }
 
-/// The title and location of a visit or step that hasn't run, which fails the test when dropped.
+/// Fails the test when dropped before it starts.
 #[derive(Debug)]
 struct Unrun(Option<(String, &'static Location<'static>)>);
 
@@ -315,7 +314,6 @@ impl Unrun {
         Self(Some((title, location)))
     }
 
-    /// Return the title and location of what's about to run, which may then be dropped.
     fn start(&mut self) -> (String, &'static Location<'static>) {
         self.0.take().expect("a visit or a step should start once")
     }
@@ -333,7 +331,6 @@ impl Drop for Unrun {
     }
 }
 
-/// A step to run, with the call that queued it, for a failure's message.
 #[derive(Debug)]
 pub struct Step {
     title: String,
@@ -362,14 +359,10 @@ enum Kind {
     TabCount(usize),
 }
 
-/// How a step answers the open dialog.
 #[derive(Debug)]
 enum Answer {
-    /// OK, which a prompt takes with the text it started with.
     Accept,
-    /// OK on a prompt, with this text.
     AcceptPrompt(String),
-    /// Cancel.
     Dismiss,
 }
 
@@ -392,7 +385,6 @@ enum Action {
 }
 
 impl Action {
-    /// What the element must be before the action uses it, as `page.js` names it.
     const fn needs(&self) -> &'static str {
         match self {
             Self::Click
@@ -430,7 +422,6 @@ impl Action {
     }
 }
 
-/// Run `attempt` until it succeeds or the deadline passes, and return its last result.
 async fn retry<T, F, Fut>(deadline: Instant, mut attempt: F) -> Result<T, Failure>
 where
     F: FnMut() -> Fut,
@@ -446,6 +437,7 @@ where
                 if Instant::now() >= deadline {
                     return Err(failure);
                 }
+
                 tokio::time::sleep(POLL_INTERVAL).await;
             }
         }
@@ -464,21 +456,20 @@ fn javascript(source: &str) -> String {
     }
 }
 
-/// A step as the test wrote it, such as `assert_see_in("#cart", "1 item")`.
 fn call(name: &str, arguments: &[&str]) -> String {
     let arguments: Vec<String> = arguments.iter().map(|argument| format!("{argument:?}")).collect();
 
     format!("{name}({})", arguments.join(", "))
 }
 
-/// What a page, a pending visit, and queued steps need to queue a step, for [`InteractsWithPage`].
+/// What [`InteractsWithBrowser`] needs to queue a step.
+///
+/// The `laravel` crate doesn't export this trait, so applications can't call these methods.
 pub trait StepsInternals: Sized {
-    /// What the steps run on: a pending visit, or an open page.
     type On: StepsInternals<On = Self::On>;
 
     fn application(&self) -> &Application;
 
-    /// Queue `step` after the ones already queued.
     fn push(self, step: Step) -> Steps<Self::On>;
 }
 
@@ -575,16 +566,17 @@ fn act<P: StepsInternals>(page: P, title: String, selector: &str, action: Action
 /// # Waiting
 ///
 /// Assertions, and the lookup of the element a step uses, retry for up to 5 seconds, so a step
-/// waits for content that a script or a slow response adds. Steps that change the page, such as
-/// [`click`](Self::click), [`press`](Self::press), and [`navigate`](Self::navigate), run once,
-/// so a slow page can't make them run twice. When the page replaces their element before they
-/// use it, as a re-render can, they find the new one. After a click, the page waits for any
-/// navigation the click started, and [`back`](Self::back) and [`forward`](Self::forward) wait
-/// for the page they go to.
+/// waits for content that a script or a slow response adds. The assertions on console messages and
+/// JavaScript errors don't retry, since those only accumulate.
 ///
-/// Steps that type, select, check, or hover retry until they succeed, since repeating them is
-/// harmless. Clicks, key presses, drags, `append`, and `type_in_slowly` run once. The assertions on
-/// console messages and JavaScript errors don't retry, since those only accumulate.
+/// Steps that fill, select, check, or hover retry until they succeed, since repeating them is
+/// harmless. Clicks, key presses, drags, [`append`](Self::append),
+/// [`type_in_slowly`](Self::type_in_slowly), and [`navigate`](Self::navigate) run once, so a slow
+/// page can't make them run twice. When a re-render replaces a step's element before the step uses
+/// it, the step finds the new one.
+///
+/// After a click, the page waits for any navigation the click started. [`back`](Self::back) and
+/// [`forward`](Self::forward) wait for the page they go to.
 ///
 /// # URLs
 ///
@@ -604,7 +596,7 @@ fn act<P: StepsInternals>(page: P, title: String, selector: &str, action: Action
 /// # Panics
 ///
 /// Awaiting the steps panics on the first one that fails, as [`Steps`] describes.
-pub trait InteractsWithPage: StepsInternals {
+pub trait InteractsWithBrowser: StepsInternals {
     checks! {
         /// Assert that the page's title is `title`.
         assert_title(title) => "title";
@@ -923,7 +915,7 @@ pub trait InteractsWithPage: StepsInternals {
             .destination(
                 HandlerId::of(handler),
                 parameters.into_params(),
-                // Only the path is compared, so any origin does.
+                // Only the path is compared, so any origin does...
                 "http://127.0.0.1",
             )
             .unwrap_or_else(|error| panic!("{error}"));
@@ -1180,10 +1172,12 @@ pub trait InteractsWithPage: StepsInternals {
     }
 }
 
-impl<T: StepsInternals> InteractsWithPage for T {}
+impl<T: StepsInternals> InteractsWithBrowser for T {}
 
-/// Methods that read the page. Each panics as a failed step does when it can't read the page. The getters that read an element wait for it for up to
-/// 5 seconds.
+/// Methods that read the page.
+///
+/// Each panics as a failed step does when it can't read the page. The ones that read an element
+/// wait up to 5 seconds for it.
 impl Page {
     /// The text of the first element matching `selector`, as its `textContent` has it.
     #[track_caller]
@@ -1230,7 +1224,7 @@ impl Page {
     /// # }
     /// ```
     ///
-    /// To run a script only for what it does, use [`execute`](InteractsWithPage::execute).
+    /// To run a script only for what it does, use [`execute`](InteractsWithBrowser::execute).
     #[track_caller]
     pub fn script<T: DeserializeOwned>(&self, script: &str) -> impl Future<Output = T> + Send + '_ {
         let location = Location::caller();
@@ -1329,12 +1323,12 @@ impl Page {
                     loop {
                         let element = retry(deadline, || self.locate(selector, action)).await?;
                         match self.perform(action, &element, deadline).await {
-                            // A re-render replaced the element before the action ran, so find the new one...
                             Err(failure) if is_gone(&failure, &element) && Instant::now() < deadline => {}
                             result => break result?,
                         }
                     }
                 }
+
                 if action.may_navigate() {
                     self.settle(deadline).await;
                 }
@@ -1383,7 +1377,6 @@ impl Page {
                 driver
                     .answer_dialog(!matches!(answer, Answer::Dismiss), text.as_deref())
                     .await?;
-                // Answering a confirm may submit a form or follow a link...
                 self.settle(deadline).await;
 
                 Ok(())
@@ -1392,6 +1385,7 @@ impl Page {
                 if driver.frame().is_some() {
                     return Err("a frame inside another frame is out of reach: `agent-browser` only goes into the top page's frames".to_owned());
                 }
+
                 let args = json!([selector]);
                 let frame = retry(deadline, || driver.page("frame", &args)).await?;
 
@@ -1402,6 +1396,7 @@ impl Page {
                 if driver.frame().is_some() {
                     return Err("the test is inside a frame: switch tabs after `within_frame`'s steps".to_owned());
                 }
+
                 let id = retry(deadline, || async {
                     let tabs = driver.tabs().await?;
                     tabs.get(*index)
@@ -1426,7 +1421,6 @@ impl Page {
         }
     }
 
-    /// Mark the element that `selector` finds for `action`, and return the CSS that selects it.
     async fn locate(&self, selector: &str, action: &Action) -> Result<String, Failure> {
         let value = match action {
             Action::Radio(value) => Some(value),
@@ -1437,7 +1431,6 @@ impl Page {
         self.mark(json!([selector, value, action.needs(), press, false])).await
     }
 
-    /// Run `page.js`'s `locate` with `args`.
     async fn mark(&self, args: Value) -> Result<String, Failure> {
         let css = self.context.driver.page("locate", &args).await?;
 
@@ -1494,7 +1487,6 @@ impl Page {
         }
     }
 
-    /// Go `delta` pages through the browser's history, once, and wait for the page it goes to.
     async fn traverse(&self, delta: i32, deadline: Instant) -> Result<(), Failure> {
         // Going back across origins from the first page reaches the tab's blank start page, so go forward again...
         if self.go(delta, deadline).await?
@@ -1507,8 +1499,7 @@ impl Page {
         Ok(())
     }
 
-    /// Run `page.js`'s `traverse`, wait for the page it goes to, and return whether it went past the Navigation API,
-    /// to or from a page of another origin.
+    /// Returns whether it went to or from a page of another origin.
     async fn go(&self, delta: i32, deadline: Instant) -> Result<bool, Failure> {
         let driver = &self.context.driver;
         let going = driver.page("traverse", &json!([delta])).await?;
@@ -1521,7 +1512,7 @@ impl Page {
         Ok(going[0].is_null())
     }
 
-    /// Fill the field, which `page.js` does itself when typing can't, as for a date input.
+    /// `page.js` fills the fields that typing can't, such as a date input.
     async fn fill_field(&self, element: &str, value: &str) -> Result<(), Failure> {
         let driver = &self.context.driver;
 
@@ -1532,8 +1523,8 @@ impl Page {
         driver.fill(element, value).await
     }
 
-    /// Wait for the navigation that the last action started, if any. A navigation whose response the browser saves as
-    /// a file never finishes, and the page stays.
+    /// Wait for the navigation that the last action started, if any. One that the browser saves as a
+    /// file never finishes.
     async fn settle(&self, deadline: Instant) {
         let driver = &self.context.driver;
         let args = json!([]);
@@ -1565,7 +1556,6 @@ impl Page {
                 "\n{report}\n\nat {location}\n\nThe browser stays open. Press Enter to continue...\n"
             );
             let _ = stderr.flush();
-            // The server keeps answering the browser while the test waits...
             let _ = tokio::task::spawn_blocking(|| std::io::stdin().read_line(&mut String::new())).await;
         }
 
@@ -1594,6 +1584,7 @@ impl Page {
         {
             let _ = write!(report, "\nJavaScript errors:{}", bullets(&errors));
         }
+
         let reported: Vec<String> = self
             .context
             .reports()
@@ -1629,8 +1620,8 @@ impl Page {
 }
 
 /// One value or several, as a string or a path, or as an array, slice, or `Vec` of them, for
-/// [`select`](InteractsWithPage::select), [`attach`](InteractsWithPage::attach), and
-/// [`keys`](InteractsWithPage::keys).
+/// [`select`](InteractsWithBrowser::select), [`attach`](InteractsWithBrowser::attach), and
+/// [`keys`](InteractsWithBrowser::keys).
 #[diagnostic::on_unimplemented(
     message = "`{Self}` isn't a value or a list of values",
     label = "expected a value or a list of them",
@@ -1689,24 +1680,20 @@ impl<T: AsRef<OsStr>> IntoValues for &Vec<T> {
     }
 }
 
-/// Whether `failure` says that the marked `element` left the page before the action could use it,
-/// as `agent-browser` and `page.js` report it.
+/// Whether the marked `element` left the page before the action could use it.
 fn is_gone(failure: &str, element: &str) -> bool {
     failure.starts_with(&format!("Element not found: {element}"))
         || failure.starts_with(&format!("no element matches `{element}`"))
 }
 
-/// `count` tabs, as in `2 tabs`.
 fn tabs(count: usize) -> String {
     format!("{count} tab{}", if count == 1 { "" } else { "s" })
 }
 
-/// That `count` tabs are open, as in `1 tab is open`.
 fn open_tabs(count: usize) -> String {
     format!("{} {} open", tabs(count), if count == 1 { "is" } else { "are" })
 }
 
-/// Fail when the visit's pages have any of `what`, such as console messages.
 fn expect_none(what: &str, found: &[String]) -> Result<(), Failure> {
     if found.is_empty() {
         return Ok(());
@@ -1727,14 +1714,13 @@ fn bullets(items: &[String]) -> String {
     })
 }
 
-/// The directory of the browser slots, the failure screenshots, and `agent-browser`'s configuration.
 fn directory() -> PathBuf {
     let Some(home) = std::env::home_dir() else {
         panic!("browser tests keep their files in the home directory, which this user doesn't have")
     };
     let directory = home.join(DIRECTORY);
 
-    // Only the user may use it, since anyone could plant links in a directory they share, such as `/tmp`...
+    // Anyone could plant links in a directory they share, so only the user may use it...
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]

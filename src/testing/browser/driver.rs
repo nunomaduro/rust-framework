@@ -13,17 +13,14 @@ use tokio::process::Command;
 use tokio::sync::OnceCell;
 
 const BINARY: &str = "agent-browser";
-// The install command installs these versions, which `docs/testing.md` and the CI workflow name too...
+// `docs/testing.md` and the CI workflow name these versions too...
 const AGENT_BROWSER_VERSION: &str = "0.45.1";
 const HEADLESS_SHELL_VERSION: &str = "159.0.8154.112";
 const PUPPETEER_BROWSERS_VERSION: &str = "3.3.3";
-// A test fails when a tool is older than its minimum, which `docs/testing.md` names too...
 const AGENT_BROWSER_MINIMUM: &str = "0.45.1";
 const HEADLESS_SHELL_MINIMUM: &str = "159";
-/// Where the install command puts browsers, below the home directory.
 const BROWSERS: &str = ".agent-browser/browsers";
-/// The user's own `agent-browser` settings that would run a test in another browser, or restore its
-/// cookies and storage.
+/// The user's settings that would run a test in another browser, or restore its storage.
 const IGNORED_SETTINGS: [&str; 6] = [
     "AGENT_BROWSER_AUTO_CONNECT",
     "AGENT_BROWSER_PROFILE",
@@ -34,20 +31,16 @@ const IGNORED_SETTINGS: [&str; 6] = [
 ];
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(60);
-/// How long `close` waits for the daemon to exit.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 const PAGE_SCRIPT: &str = include_str!("page.js");
-/// The page errors a daemon may hold before a visit starts a new one, well below the 1,000 it keeps.
 const MAX_EARLIER_ERRORS: usize = 500;
 
 pub(super) type Failure = String;
 
-/// A JavaScript `confirm` or `prompt` dialog. `agent-browser` dismisses an `alert` by itself.
 #[derive(Debug)]
 pub(super) struct Dialog {
     pub(super) kind: String,
     pub(super) message: String,
-    /// The text a prompt starts with.
     pub(super) default: String,
 }
 
@@ -57,8 +50,7 @@ impl Dialog {
     }
 }
 
-/// The failure in the test's terms when `failure` is `agent-browser` refusing a command because a
-/// dialog blocks the page, which no retry gets past.
+/// Rewords `agent-browser` refusing a command because of an open dialog, which no retry gets past.
 pub(super) fn blocked_by_dialog(failure: &str) -> Option<Failure> {
     let (refusal, _) = failure.split_once(". Resolve it with")?;
 
@@ -69,35 +61,27 @@ pub(super) fn blocked_by_dialog(failure: &str) -> Option<Failure> {
     })
 }
 
-/// A script that tells the page whether the test is in its tab, for `page.js`.
 fn active(active: bool) -> String {
     format!("{{ if (window.__laravelBrowser) window.__laravelBrowser.active = {active}; }}")
 }
 
-/// The sessions whose browser this test process started, which later visits reuse.
 static STARTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// One visit's browser: a browser context of its own, in an `agent-browser` daemon and Chrome that
-/// later visits reuse.
+/// One visit's browser context, in an `agent-browser` daemon and Chrome that later visits reuse.
 ///
-/// Visits open at the same time each have a daemon, since `agent-browser` can't keep contexts of one
-/// daemon apart: it loses the console messages and errors of a tab in the background, and hangs on
-/// one with a dialog open.
+/// Visits open at the same time each have a daemon, since `agent-browser` loses the console
+/// messages and errors of a background tab, and hangs on one with a dialog open.
 #[derive(Debug)]
 pub(super) struct Driver {
     session: String,
-    /// The Chrome headless shell to run, or `None` for a headed browser, which is `agent-browser`'s own Chrome.
+    /// `None` for a headed browser, which is `agent-browser`'s own Chrome.
     headless_shell: Option<&'static str>,
     debug: bool,
-    /// The page errors of earlier visits, which `agent-browser` can't clear.
     earlier_errors: AtomicUsize,
-    /// The CSS that selects the iframe that `within_frame` went into, in the top page.
     frame: Mutex<Option<String>>,
 }
 
 impl Driver {
-    /// The driver for the browser numbered `session` in `slot`, which one visit at a time uses, on
-    /// the Chrome headless shell that [`check_requirements`] found.
     pub(super) fn new(slot: usize, session: usize, headless_shell: Option<&'static str>) -> Self {
         let first = format!("laravel-{}-{slot}", std::process::id());
 
@@ -114,19 +98,16 @@ impl Driver {
         }
     }
 
-    /// Whether the browser stays open after a failure, as `BROWSER_DEBUG` asks.
     pub(super) const fn is_debug(&self) -> bool {
         self.debug
     }
 
-    /// Give the visit a fresh browser context: its own cookies, storage, and pages. The session's
-    /// first visit starts its Chrome, and later ones open a context in it.
     pub(super) async fn launch(&self) -> Result<(), Failure> {
         if started().contains(&self.session) {
-            // A daemon that stopped while idle, or a broken context, starts over...
             if self.fresh_context().await.is_ok() {
                 return Ok(());
             }
+
             self.close();
         }
 
@@ -137,7 +118,6 @@ impl Driver {
         Ok(())
     }
 
-    /// Open a new browser context, close the previous visit's pages, and forget its console.
     async fn fresh_context(&self) -> Result<(), Failure> {
         let window = self.run(&["window", "new"]).await?;
         let current = window["tabId"].as_str().unwrap_or_default().to_owned();
@@ -152,19 +132,18 @@ impl Driver {
         self.skip_earlier_errors().await
     }
 
-    /// Leave out the page errors that the daemon already holds, which `errors --clear` doesn't clear.
     async fn skip_earlier_errors(&self) -> Result<(), Failure> {
         let earlier = self.run(&["errors"]).await?["errors"].as_array().map_or(0, Vec::len);
         if earlier > MAX_EARLIER_ERRORS {
             return Err(format!("the browser holds {earlier} earlier errors"));
         }
+
         self.earlier_errors.store(earlier, Ordering::Relaxed);
 
         Ok(())
     }
 
-    /// Leave the browser to the next visit. `BROWSER_DEBUG` keeps no browser around, since its
-    /// daemons never stop by themselves.
+    /// Leave the browser to the next visit, unless `BROWSER_DEBUG` keeps its daemon from stopping.
     pub(super) fn release(&self) {
         if self.debug {
             self.close();
@@ -179,12 +158,12 @@ impl Driver {
         self.run(&["reload"]).await.map(drop)
     }
 
-    /// The JavaScript dialog that blocks the page, if one is open.
     pub(super) async fn dialog(&self) -> Result<Option<Dialog>, Failure> {
         let status = self.run(&["dialog", "status"]).await?;
         if status["hasDialog"] != Value::Bool(true) {
             return Ok(None);
         }
+
         let text = |key: &str| status[key].as_str().unwrap_or_default().to_owned();
 
         Ok(Some(Dialog {
@@ -194,8 +173,6 @@ impl Driver {
         }))
     }
 
-    /// Close the open dialog with its OK button, typing `text` into a prompt first, or with its
-    /// Cancel button.
     pub(super) async fn answer_dialog(&self, accept: bool, text: Option<&str>) -> Result<(), Failure> {
         let mut args = vec!["dialog", if accept { "accept" } else { "dismiss" }];
         args.extend(text);
@@ -203,12 +180,10 @@ impl Driver {
         self.run(&args).await.map(drop)
     }
 
-    /// The iframe that `within_frame` went into, as the CSS that selects it in the top page.
     pub(super) fn frame(&self) -> Option<String> {
         self.frame.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
-    /// Run the commands that follow inside the iframe that `frame` selects in the top page.
     pub(super) async fn enter_frame(&self, frame: &str) -> Result<(), Failure> {
         self.run(&["frame", frame]).await?;
         *self.frame.lock().unwrap_or_else(PoisonError::into_inner) = Some(frame.to_owned());
@@ -216,14 +191,12 @@ impl Driver {
         Ok(())
     }
 
-    /// Run the commands that follow in the top page again.
     pub(super) async fn leave_frame(&self) -> Result<(), Failure> {
         *self.frame.lock().unwrap_or_else(PoisonError::into_inner) = None;
 
         self.run(&["frame", "main"]).await.map(drop)
     }
 
-    /// The ids of the visit's tabs, in the order they opened.
     pub(super) async fn tabs(&self) -> Result<Vec<String>, Failure> {
         let list = self.run(&["tab", "list"]).await?;
 
@@ -235,10 +208,8 @@ impl Driver {
             .collect())
     }
 
-    /// Go on in the tab `id`.
     pub(super) async fn switch_tab(&self, id: &str) -> Result<(), Failure> {
-        // No command runs in the tab the test leaves, so it may close itself at once. A page with a dialog open
-        // answers no script, and its tab stays...
+        // A tab with an open dialog answers no script, which is fine since the test leaves it...
         let _ = self.eval(&active(false)).await;
         self.run(&["tab", id]).await?;
 
@@ -251,14 +222,12 @@ impl Driver {
         self.run(&["set", "viewport", &width, &height]).await.map(drop)
     }
 
-    /// Set a cookie for the pages of `origin`.
     pub(super) async fn set_cookie(&self, name: &str, value: &str, origin: &str) -> Result<(), Failure> {
         self.run(&["cookies", "set", name, value, "--url", origin])
             .await
             .map(drop)
     }
 
-    /// Set a cookie for the pages of `origin`, which their scripts can't read.
     pub(super) async fn set_hidden_cookie(&self, name: &str, value: &str, origin: &str) -> Result<(), Failure> {
         self.run(&["cookies", "set", name, value, "--url", origin, "--http-only"])
             .await
@@ -266,8 +235,7 @@ impl Driver {
     }
 
     pub(super) async fn click(&self, element: &str) -> Result<(), Failure> {
-        // `click` aims at the center of the element's box, which misses a link that wraps across
-        // lines, so the mouse clicks where `page.js` finds the element instead...
+        // `agent-browser click` aims at the center of the box, which misses a link that wraps across lines...
         let aim = self.page("aim", &json!([element])).await?;
         match aim.as_array() {
             Some(point) => self.click_at(&point[0], &point[1], "left").await,
@@ -276,13 +244,11 @@ impl Driver {
     }
 
     pub(super) async fn right_click(&self, element: &str) -> Result<(), Failure> {
-        // `click` only presses the left button...
         let center = self.page("center", &json!([element])).await?;
 
         self.click_at(&center[0], &center[1], "right").await
     }
 
-    /// Press and release the mouse `button` at a point in the viewport.
     async fn click_at(&self, x: &Value, y: &Value, button: &str) -> Result<(), Failure> {
         let (x, y) = (x.to_string(), y.to_string());
 
@@ -295,15 +261,12 @@ impl Driver {
         self.run(&["fill", element, value]).await.map(drop)
     }
 
-    /// Press a key on the focused element, such as `Enter`, `a`, or `Control+a`.
     pub(super) async fn press(&self, key: &str) -> Result<(), Failure> {
         self.run(&["press", key]).await.map(drop)
     }
 
-    /// Type one character into the focused element.
     pub(super) async fn type_character(&self, character: char) -> Result<(), Failure> {
         let character = character.to_string();
-        // `press` only types ASCII characters...
         let command: &[&str] = if character.is_ascii() {
             &["press", &character]
         } else {
@@ -354,7 +317,6 @@ impl Driver {
         self.run(&["drag", from, to]).await.map(drop)
     }
 
-    /// The uncaught errors that the visit's pages threw.
     pub(super) async fn javascript_errors(&self) -> Result<Vec<String>, Failure> {
         let data = self.run(&["errors"]).await?;
 
@@ -367,12 +329,10 @@ impl Driver {
             .collect())
     }
 
-    /// What the visit's pages wrote to the console, each as `[type] text`.
     pub(super) async fn console_messages(&self) -> Result<Vec<String>, Failure> {
         self.console(|_| true).await
     }
 
-    /// The errors that the visit's pages wrote to the console.
     pub(super) async fn console_errors(&self) -> Result<Vec<String>, Failure> {
         self.console(|kind| kind == "error").await
     }
@@ -397,18 +357,16 @@ impl Driver {
         self.run(&["screenshot", &path.display().to_string()]).await.map(drop)
     }
 
-    /// The page's accessibility tree.
     pub(super) async fn snapshot(&self) -> Result<String, Failure> {
         let data = self.run(&["snapshot"]).await?;
 
         Ok(data["snapshot"].as_str().unwrap_or_default().to_owned())
     }
 
-    /// Run one of `page.js`'s operations.
     pub(super) async fn page(&self, operation: &str, args: &Value) -> Result<Value, Failure> {
         let script = format!("({PAGE_SCRIPT})({}, {args})", Value::from(operation));
         let mut reply = self.eval(&script).await?;
-        // The page asked to close its window, so the operation runs in the tab the test goes back to...
+        // The page asked to close its window, so run the operation in the tab the test goes back to...
         while reply["closing"] == Value::Bool(true) {
             self.run(&["tab", "close"]).await?;
             reply = self.eval(&script).await?;
@@ -420,8 +378,8 @@ impl Driver {
         }
     }
 
-    /// Whether the browser saved the response of the navigation to `url`, which started at `since` in milliseconds
-    /// since the epoch, as a file: a response that's an attachment.
+    /// Whether the browser saved the response of a navigation to `url` as a file. `since` is when the
+    /// navigation started, in milliseconds since the epoch.
     pub(super) async fn is_download(&self, url: &str, since: f64) -> Result<bool, Failure> {
         let requests = self
             .run(&["network", "requests", "--type", "document", "--filter", url])
@@ -436,7 +394,6 @@ impl Driver {
         }))
     }
 
-    /// Evaluate JavaScript in the page, or in the frame that `within_frame` went into, awaiting a promise.
     pub(super) async fn eval(&self, script: &str) -> Result<Value, Failure> {
         let encoded = base64::engine::general_purpose::STANDARD.encode(script);
         let data = self.run(&["eval", "-b", &encoded]).await?;
@@ -444,7 +401,7 @@ impl Driver {
         Ok(data["result"].clone())
     }
 
-    /// Close the browser. It's blocking, since the test's runtime may already be gone.
+    /// Blocks, since the test's runtime may already be gone.
     pub(super) fn close(&self) {
         started().retain(|session| *session != self.session);
 
@@ -455,15 +412,13 @@ impl Driver {
             .stderr(Stdio::null())
             .status();
 
-        // The daemon still answers for a moment after `close`, and a command it answers fails once it
-        // exits, so wait for it to go, as `agent-browser` does before it restarts one itself...
+        // The daemon answers for a moment after `close`, and a command it answers then fails...
         let closed = std::time::Instant::now();
         while closed.elapsed() < CLOSE_TIMEOUT && self.is_running() {
             std::thread::sleep(Duration::from_millis(50));
         }
     }
 
-    /// Whether the session's daemon is still running.
     fn is_running(&self) -> bool {
         let Ok(output) = self.command().args(["session", "list", "--json"]).output() else {
             return false;
@@ -475,13 +430,12 @@ impl Driver {
             .is_some_and(|sessions| sessions.iter().any(|session| *session == self.session.as_str()))
     }
 
-    /// Run one command, such as `["click", "#save"]`, and return its result.
     async fn run(&self, args: &[&str]) -> Result<Value, Failure> {
         self.run_within(args, COMMAND_TIMEOUT).await
     }
 
     async fn run_within(&self, args: &[&str], limit: Duration) -> Result<Value, Failure> {
-        // A batch reads the command from its input, where `agent-browser` can't take a value for one of its options...
+        // A batch reads the command from stdin, where `agent-browser` can't take a value for an option...
         let batch = json!([args]).to_string();
         let mut command = Command::from(self.command());
         command
@@ -494,7 +448,6 @@ impl Driver {
         let run = async {
             let mut child = command.spawn()?;
             if let Some(mut input) = child.stdin.take() {
-                // A command that stops before it reads the batch says why in its output...
                 let _ = input.write_all(batch.as_bytes()).await;
             }
 
@@ -514,7 +467,7 @@ impl Driver {
             }
             json!({ "success": false, "error": stderr })
         });
-        // A batch replies with a result for its command, or with one error when the browser couldn't start...
+        // A batch replies with a list, or with one error when the browser couldn't start...
         let reply = reply.get(0).unwrap_or(&reply);
 
         if reply["success"] == Value::Bool(true) {
@@ -527,10 +480,9 @@ impl Driver {
         }
     }
 
-    /// `agent-browser` for the visit's session, with the daemon's options and without the user's own settings.
     fn command(&self) -> std::process::Command {
         let mut command = std::process::Command::new(BINARY);
-        // Other options would make `agent-browser` restart the daemon, even before closing it...
+        // Every command repeats the daemon's options, since different ones would restart it...
         command
             .args(["--session", &self.session])
             .envs(self.options())
@@ -542,7 +494,6 @@ impl Driver {
         command
     }
 
-    /// The daemon's options, which every command must repeat.
     fn options(&self) -> Vec<(&'static str, &'static str)> {
         let mut options = vec![
             // The daemons a test process leaves behind stop by themselves...
@@ -561,7 +512,6 @@ impl Driver {
     }
 }
 
-/// Whether a response's headers tell the browser to save it as a file.
 fn is_attachment(headers: &Value) -> bool {
     headers.as_object().into_iter().flatten().any(|(name, value)| {
         name.eq_ignore_ascii_case("content-disposition")
@@ -571,8 +521,7 @@ fn is_attachment(headers: &Value) -> bool {
     })
 }
 
-/// An empty `agent-browser` configuration. Naming it keeps `agent-browser` from reading the user's
-/// and the project's, which could run a test in the user's own browser.
+/// An empty configuration, which keeps `agent-browser` from reading the user's and the project's.
 fn configuration() -> &'static str {
     static CONFIGURATION: OnceLock<String> = OnceLock::new();
 
@@ -604,7 +553,6 @@ fn flag(name: &str) -> bool {
     std::env::var(name).is_ok_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "true" | "1"))
 }
 
-/// The command that installs the tested versions of `agent-browser` and Chrome headless shell.
 fn install() -> String {
     format!(
         "npm i -g {BINARY}@{AGENT_BROWSER_VERSION} && npx @puppeteer/browsers@{PUPPETEER_BROWSERS_VERSION} install chrome-headless-shell@{HEADLESS_SHELL_VERSION} --path ~/{BROWSERS}"
@@ -618,9 +566,8 @@ fn not_installed() -> ! {
     )
 }
 
-/// Check once that `agent-browser` and Chrome headless shell are installed and new enough, and
-/// return the headless shell. A headed browser has none, since a headless shell can't show a
-/// window: it's `agent-browser`'s own Chrome, which `agent-browser install` installs.
+/// The headless shell, once the tools are known to be installed and new enough. A headed browser
+/// has none, since a headless shell can't show a window.
 pub(super) async fn check_requirements() -> Option<&'static str> {
     static HEADLESS_SHELL: OnceCell<Option<String>> = OnceCell::const_new();
 
@@ -640,6 +587,7 @@ pub(super) async fn check_requirements() -> Option<&'static str> {
             if flag("BROWSER_DEBUG") || flag("BROWSER_HEADED") {
                 return None;
             }
+
             let Some(shell) = headless_shell() else {
                 panic!(
                     "browser tests need Chrome headless shell, which isn't installed in `~/{BROWSERS}/chrome-headless-shell`. Install it with `{}`, or set `BROWSER_EXECUTABLE_PATH` to one",
@@ -662,12 +610,13 @@ pub(super) async fn check_requirements() -> Option<&'static str> {
         .as_deref()
 }
 
-/// The Chrome headless shell in `BROWSER_EXECUTABLE_PATH`, or else the newest one the install
-/// command installed, in `<platform>-<version>/chrome-headless-shell-<platform>/`.
+/// The one in `BROWSER_EXECUTABLE_PATH`, or the newest one that the install command installed, in
+/// `<platform>-<version>/chrome-headless-shell-<platform>/`.
 fn headless_shell() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("BROWSER_EXECUTABLE_PATH").filter(|path| !path.is_empty()) {
         return Some(path.into());
     }
+
     let binary = if cfg!(windows) {
         "chrome-headless-shell.exe"
     } else {
@@ -692,7 +641,6 @@ fn headless_shell() -> Option<PathBuf> {
         .map(|(_, shell)| shell)
 }
 
-/// The last word of what `program --version` prints, such as `0.45.1` or `159.0.8154.112`.
 async fn version_of(program: &Path) -> std::io::Result<String> {
     let output = Command::new(program)
         .arg("--version")

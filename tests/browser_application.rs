@@ -12,7 +12,7 @@ use laravel::hash::PasswordHash;
 use laravel::http::{Redirect, UploadedFile};
 use laravel::model::create;
 use laravel::routing::Params;
-use laravel::testing::InteractsWithPage;
+use laravel::testing::InteractsWithBrowser;
 use laravel::validation::{Valid, Validate};
 use serde::Deserialize;
 
@@ -134,7 +134,6 @@ fn an_event_fake_records_what_a_browser_request_dispatched() {
     });
 }
 
-/// A service the application increments, which the test swaps for one it can read.
 #[derive(Default)]
 struct Saves(AtomicUsize);
 

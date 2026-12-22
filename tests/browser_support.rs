@@ -5,12 +5,10 @@ use laravel::axum::response::Html;
 use laravel::foundation::ApplicationBuilder;
 use laravel::routing::Router;
 
-/// A testing application whose base path is the crate's root.
 pub fn configure() -> ApplicationBuilder {
     Application::configure().for_testing(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// An application with the `web` routes that `routes` registers.
 pub fn routes(routes: impl FnOnce(&mut Router) + 'static) -> Application {
     configure()
         .with_routing(|routing, _| {
@@ -19,7 +17,6 @@ pub fn routes(routes: impl FnOnce(&mut Router) + 'static) -> Application {
         .create()
 }
 
-/// An application that serves `html` at `/`.
 pub fn html(html: &'static str) -> Application {
     routes(move |route| {
         route.get("/", move || async move { Html(html) });
@@ -36,7 +33,6 @@ pub fn browse(app: Application, test: impl AsyncFnOnce(Application)) {
         .block_on(scoped.scope(async move || test(app).await));
 }
 
-/// The message of the panic that awaiting `steps` fails with, and how long the steps took.
 pub async fn failure(steps: impl IntoFuture) -> (String, Duration) {
     let started = Instant::now();
     let message = crate::support::awaited_failure(steps).await;

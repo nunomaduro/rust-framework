@@ -19,10 +19,7 @@ async (name, args) => {
     addEventListener('pageshow', (event) => {
       if (event.persisted) settled();
     });
-    // A browser command that is running when its tab closes never gets an answer, and the browser answers no other
-    // command for 30 seconds. So a window that may close itself only says so, and the driver closes its tab between
-    // commands. A tab the test switched away from runs no command, and others, which the browser keeps open, close as
-    // before...
+    // A command that is running when its tab closes never gets an answer, so the driver closes the tab instead...
     const close = window.close.bind(window);
     window.close = () => {
       if (!state.active || (opener === null && history.length > 1)) close();
@@ -88,7 +85,6 @@ async (name, args) => {
     }
   };
 
-  // CSS, then `@name` for `data-testid` and `data-test`, then `id`, then `name`, then exact text...
   const find = (selector, value = null) => {
     const withValue = value === null ? '' : `[value=${quote(value)}]`;
     if (isCss(selector)) return all(selector + withValue);
@@ -136,13 +132,11 @@ async (name, args) => {
       ? element.value
       : fail(`the element isn't an input, select, or text area, so it has no value`);
   const buttons = 'button, input[type=submit], input[type=button], input[type=reset], [role=button], a[href]';
-  // A link by its CSS or `@name`, or else a link whose text is exactly `link`...
   const links = (link) => {
     if (isCss(link) || link.startsWith('@')) return find(link);
     const cache = new Map();
     return all('a, [role=link]').filter((element) => normalize(textOf(element, cache)) === normalize(link));
   };
-  // Typing can't fill these inputs, so `fill` sets their value itself...
   const untypeable = ['date', 'datetime-local', 'month', 'week', 'time', 'color', 'range'];
 
   const actionable = {
@@ -168,8 +162,7 @@ async (name, args) => {
   };
 
   const middle = (box) => [box.x + box.width / 2, box.y + box.height / 2];
-  // A point in this document's viewport, in the top page's, where the mouse moves. Inside a frame, that adds where the
-  // frame's content starts...
+  // The mouse moves in the top page's viewport, so a point in a frame adds where the frame's content starts...
   const onScreen = ([x, y]) => {
     for (let frame = window; frame.frameElement !== null; frame = frame.parent) {
       const element = frame.frameElement;
@@ -180,8 +173,6 @@ async (name, args) => {
     }
     return [x, y].map(Math.floor);
   };
-  // Whether a click at the point reaches the element, or something inside it: not clipped by a scrolled container,
-  // not covered by a fixed bar, and inside the viewport...
   const reaches = (element, [x, y]) => {
     if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
     // A frame may be out of the top page's view, where the mouse moves...
@@ -193,20 +184,15 @@ async (name, args) => {
     const top = (root.elementFromPoint ? root : document).elementFromPoint(x, y);
     return top !== null && (top === element || element.contains(top));
   };
-  // The point a click reaches the element at: the center of its box, or, for an inline element that wraps, whose box's
-  // center falls between its lines, the center of the first of its lines that a click reaches. Null when none does...
+  // The center of a link that wraps can fall between its lines, so try the center of each line too...
   const hitPoint = (element) => {
     const lines = [...element.getClientRects()].filter((box) => box.width > 0 && box.height > 0).map(middle);
     return [middle(element.getBoundingClientRect()), ...lines].find((point) => reaches(element, point)) ?? null;
   };
-  // Scrolls the element to the center of every container that scrolls it, as a person would before clicking it. The
-  // browser only scrolls the window, so it would click outside a container that clips the element, or on a fixed bar
-  // that covers it. An element that a click already reaches stays where it is, so the page's scroll positions don't
-  // change for nothing...
+  // The browser only scrolls the window, so scroll the element's containers too, unless a click already reaches it...
   const reveal = (element) => {
     if (hitPoint(element) === null) element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
   };
-  // A label that a field assertion found by its text stands for the field it labels, as it does for `check`...
   const field = (selector, value = null) => {
     const element = first(selector, value);
     return element instanceof HTMLLabelElement && element.control !== null ? element.control : element;
@@ -217,18 +203,14 @@ async (name, args) => {
     return isBox ? element : fail(`${describe(selector)} isn't a checkbox or radio button`);
   };
 
-  // Marks the element for a command that takes CSS, and returns the CSS that selects it. Without `keep`, earlier marks
-  // go...
   const mark = (element, keep) => {
     if (!keep) document.querySelectorAll('[data-laravel-browser]').forEach((marked) => marked.removeAttribute('data-laravel-browser'));
     const id = String(++state.marks);
     element.setAttribute('data-laravel-browser', id);
     return `[data-laravel-browser="${id}"]`;
   };
-  // The mark that `locate` leaves on an element isn't part of the page's source...
   const withoutMarks = (html) => html.replace(/ data-laravel-browser="\d+"/g, '');
 
-  // In a URL pattern, `*` matches anything...
   const wildcard = (pattern, actual) =>
     new RegExp(`^${pattern.split('*').map((part) => part.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')).join('.*')}$`, 'u').test(actual);
   const url = () => new URL(location.href);
@@ -236,22 +218,17 @@ async (name, args) => {
   const check = (passes, message) => (passes ? null : fail(message));
 
   const operations = {
-    // Returns null, or the URL and start time of a navigation that hasn't finished, which may have become a download.
-    // The flag is read after two timer turns, so a navigation that the page starts from a zero-delay timer has begun...
+    // Wait two timer turns, so a navigation that the page starts from a zero-delay timer has begun...
     settled: async () => {
       await new Promise((resolve) => setTimeout(() => setTimeout(resolve, 0), 0));
       check(document.readyState !== 'loading', 'the page is still loading');
       return state.navigating ? { url: state.destination, since: state.since } : null;
     },
-    // The browser saved the navigation's response as a file, so the page stays...
     downloaded: () => {
       state.navigating = false;
       return null;
     },
-    // Goes `delta` entries through the history, and returns the entry's key and the document's mark it leaves, for
-    // `traversed`, or null when there's no entry to go to. The Navigation API lists only the entries of the page's own
-    // origin. Those of another, such as a payment page, show only in `history.length`, which also counts the blank page
-    // that each test's tab starts on...
+    // The Navigation API leaves out other origins' entries, which `history.length` counts with the blank start page...
     traverse: (delta) => {
       const canGo = delta < 0 ? navigation.canGoBack : navigation.canGoForward;
       if (!canGo && history.length - navigation.entries().length <= 1) return null;
@@ -261,8 +238,6 @@ async (name, args) => {
       setTimeout(() => history.go(delta), 0);
       return [key, left];
     },
-    // Passes once the page that `traverse` went to has loaded, in this document or another, where agent-browser's own
-    // `back` sleeps a fixed 500 ms...
     traversed: (key, left) =>
       check(
         (state.left !== left || (key !== null && navigation.currentEntry?.key !== key)) && document.readyState !== 'loading',
@@ -273,8 +248,6 @@ async (name, args) => {
       if (need !== 'attached') reveal(element);
       return mark(element, keep);
     },
-    // Marks the iframe that `within_frame` goes into, once its page has loaded. A test can only reach a page of its own
-    // origin inside it...
     frame: (selector) => {
       const element = first(selector);
       if (!(element instanceof HTMLIFrameElement)) fail(`${describe(selector)} isn't an iframe`);
@@ -288,9 +261,7 @@ async (name, args) => {
       check(inside.readyState === 'complete' && !blank, `the frame ${describe(selector)} is still loading`);
       return mark(element, true);
     },
-    // Sets the field's value as typing would and returns true, or returns false when `agent-browser fill` should type it.
-    // Typing nothing sends no events, so a framework such as React never sees an emptied field. The prototype's setter
-    // goes around the one such a framework puts on the field, so the `input` event reports a change...
+    // Typing nothing sends no events, and React puts its own setter on the field, so use the prototype's...
     setValue: (selector, value) => {
       const element = first(selector);
       const type = element instanceof HTMLInputElement ? HTMLInputElement : element instanceof HTMLTextAreaElement ? HTMLTextAreaElement : null;
@@ -316,9 +287,7 @@ async (name, args) => {
       } catch {}
       return null;
     },
-    // Where the mouse should click the element, for a click that `agent-browser click` would aim at the center of its box
-    // and miss. Null when the center reaches it. Inside a frame, the mouse always clicks, since `agent-browser click`
-    // misses where the frame's content starts...
+    // Null when `agent-browser click` hits the element. It misses inside a frame, so there the mouse always clicks...
     aim: (selector) => {
       const element = first(selector);
       const box = element.getBoundingClientRect();
@@ -327,7 +296,6 @@ async (name, args) => {
       const point = hitPoint(element) ?? (inFrame ? middle(box) : null);
       return point === null ? null : onScreen(point);
     },
-    // Where the mouse clicks the element, for a click that only the mouse can make, such as with the right button...
     center: (selector) => {
       const element = first(selector);
       reveal(element);

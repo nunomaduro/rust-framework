@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use laravel::Application;
 use laravel::axum::response::Html;
 use laravel::http::Request;
-use laravel::testing::InteractsWithPage;
+use laravel::testing::InteractsWithBrowser;
 
 use crate::browser_support::{browse, configure, failure, html, routes};
 use crate::support::TempDir;

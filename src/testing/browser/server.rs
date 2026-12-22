@@ -1,5 +1,4 @@
-//! The test's browser: a context for each visit, and the server they visit, which serves the test's
-//! application on a local port.
+//! The server that a test's browser visits, and a browser context for each visit.
 
 use std::convert::Infallible;
 use std::fs::{File, OpenOptions, TryLockError};
@@ -23,24 +22,20 @@ use crate::errors::{Handled, RecordReports};
 use crate::foundation::Application;
 use crate::session::SessionSeed;
 
-/// The cookie that says which visit a request comes from. The application never sees it.
+/// Says which visit a request comes from. The application never sees it.
 const VISIT_COOKIE: &str = "laravel_browser_visit";
 
-/// A test's browser, which holds a context for each visit.
 #[derive(Debug, Default)]
 pub(super) struct Browser {
-    /// The host, which the first visit starts and later ones share, so a test takes one slot and never waits on itself.
+    /// Shared by every visit, so a test takes one slot and never waits on itself.
     host: OnceCell<Arc<Host>>,
-    /// The contexts so far. A page holds its own for as long as the test may use it.
+    /// Each page holds its own, so a context without another owner is unused.
     contexts: Mutex<Vec<Arc<BrowserContext>>>,
-    /// How many visits the test made.
     visits: AtomicUsize,
-    /// How many browser sessions the visits opened.
     sessions: AtomicUsize,
 }
 
 impl Browser {
-    /// Open a browser context of its own for a visit to `application`.
     pub(super) async fn new_context(application: &Application) -> Arc<BrowserContext> {
         let browser = Self::of(application);
         let host = browser
@@ -59,9 +54,8 @@ impl Browser {
         context
     }
 
-    /// The browser of `application`'s test.
     fn of(application: &Application) -> Arc<Self> {
-        // Held while adding an application's browser, so visits that start together share one...
+        // Visits that start together share one browser...
         static ADDING: Mutex<()> = Mutex::new(());
 
         let _adding = ADDING.lock().unwrap_or_else(PoisonError::into_inner);
@@ -74,7 +68,6 @@ impl Browser {
         browser
     }
 
-    /// Remove a context whose page is gone.
     fn take_unused(&self) -> Option<Arc<BrowserContext>> {
         let mut contexts = self.contexts();
         let unused = contexts.iter().position(|context| Arc::strong_count(context) == 1)?;
@@ -87,11 +80,9 @@ impl Browser {
     }
 }
 
-/// The server that serves the test's application to its browser contexts, in the test's slot.
 #[derive(Debug)]
 pub(super) struct Host {
     pub(super) origin: Url,
-    /// `APP_URL`'s origin, whose URLs go to the test's server.
     app_origin: Option<Origin>,
     visits: Arc<Visits>,
     stop: Option<oneshot::Sender<()>>,
@@ -142,13 +133,10 @@ impl Drop for Host {
     }
 }
 
-/// One visit's browser context.
 #[derive(Debug)]
 pub(super) struct BrowserContext {
     pub(super) driver: Driver,
-    /// Kept until the last context is gone, and the test's slot with it.
     pub(super) host: Arc<Host>,
-    /// The number of its browser session in the slot, from 1.
     session: usize,
     visit: usize,
     served: Arc<Served>,
@@ -180,7 +168,7 @@ impl BrowserContext {
         }
     }
 
-    /// The URL to open for `url`. A path, and a URL on `APP_URL`'s origin, go to the test's server.
+    /// A path, and a URL on `APP_URL`'s origin, go to the test's server.
     pub(super) fn resolve(&self, url: &str) -> String {
         let path = match Url::parse(url) {
             Ok(absolute) if self.host.app_origin == Some(absolute.origin()) => {
@@ -193,13 +181,11 @@ impl BrowserContext {
         self.host.origin.join(&path).map_or(path, String::from)
     }
 
-    /// Log the visit's user in on the first session the browser starts.
     pub(super) fn login(&self, session: Map<String, Value>) {
         *self.served.login() = Some(session);
     }
 
-    /// Set a cookie in the browser, which the application reads as `value` even when its
-    /// middleware decrypts cookies.
+    /// Set a cookie that the application reads as `value`, even when its middleware decrypts cookies.
     pub(super) async fn cookie(&self, name: &str, value: &str) -> Result<(), Failure> {
         // The `cookie` crate encodes a whole cookie, so the value is what follows its name...
         let encoded = cookie::Cookie::new(name, value).encoded().to_string();
@@ -211,7 +197,6 @@ impl BrowserContext {
         Ok(())
     }
 
-    /// The errors the application reported while serving the browser.
     pub(super) fn reports(&self) -> Vec<Arc<Error>> {
         self.served.reports().clone()
     }
@@ -224,7 +209,6 @@ impl Drop for BrowserContext {
     }
 }
 
-/// The visits that the server answers, by the number in their cookie.
 #[derive(Debug, Default)]
 struct Visits(Mutex<Vec<(usize, Arc<Served>)>>);
 
@@ -233,11 +217,10 @@ impl Visits {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The visit that a request with the cookie `visit` comes from.
     fn of(&self, visit: Option<&str>) -> Arc<Served> {
         let visits = self.all();
         let found = match visits.as_slice() {
-            // Some requests carry no cookies, such as a sandboxed frame's, but only one visit can send them here...
+            // A sandboxed frame's requests carry no cookies, but only one visit can send them here...
             [(_, only)] => Some(only),
             several => several
                 .iter()
@@ -249,7 +232,6 @@ impl Visits {
     }
 }
 
-/// Take the visit's cookie out of a request's headers, and return its value.
 fn take_visit(headers: &mut http::HeaderMap) -> Option<String> {
     let cookies = headers.get(header::COOKIE)?.to_str().ok()?;
     let (visits, others): (Vec<&str>, Vec<&str>) = cookies
@@ -268,10 +250,9 @@ fn take_visit(headers: &mut http::HeaderMap) -> Option<String> {
     Some(visit)
 }
 
-/// What a visit adds to each request its browser sends.
 #[derive(Debug, Default)]
 struct Served {
-    /// The session that logs the visit's user in, until a response starts a session.
+    /// Logs the visit's user in, until a response starts a session.
     login: Mutex<Option<Map<String, Value>>>,
     cookies: Mutex<Vec<(String, String)>>,
     reports: RecordReports,
@@ -291,7 +272,6 @@ impl Served {
     }
 }
 
-/// The application's router, adding the visit's login, cookies, and error reports to each request.
 fn router(application: &Application, visits: Arc<Visits>) -> axum::Router {
     let inner = application.router().clone();
     let session_cookie = format!("{}=", application.config().session.cookie);
@@ -309,6 +289,7 @@ fn router(application: &Application, visits: Arc<Visits>) -> axum::Router {
             if !cookies.is_empty() {
                 extensions.insert(PlaintextCookies(cookies));
             }
+
             let login = served.login().clone();
             let logs_in = login.is_some();
             if let Some(login) = login {
@@ -324,6 +305,7 @@ fn router(application: &Application, visits: Arc<Visits>) -> axum::Router {
             {
                 served.reports().push(Arc::clone(&handled.error));
             }
+
             // From the first session on, the session keeps the user, so logging out works...
             let started = response
                 .headers()
@@ -339,7 +321,6 @@ fn router(application: &Application, visits: Arc<Visits>) -> axum::Router {
     }))
 }
 
-/// One of the `BROWSER_MAX_SESSIONS` browser tests that the test processes together run at once.
 #[derive(Debug)]
 struct Slot {
     lock: File,
@@ -348,9 +329,7 @@ struct Slot {
 }
 
 impl Slot {
-    /// Wait for a free slot.
     async fn lease() -> Self {
-        // A missing driver should fail at once, not after waiting for a slot...
         let headless_shell = super::driver::check_requirements().await;
         let (lock, number) = lock_slot().await;
 
@@ -369,14 +348,13 @@ impl Drop for Slot {
     }
 }
 
-/// Wait for a slot's lock, and return it with the slot's number.
 async fn lock_slot() -> (File, usize) {
     let max = std::env::var("BROWSER_MAX_SESSIONS")
         .ok()
         .and_then(|max| max.trim().parse::<usize>().ok())
         .filter(|&max| max > 0)
         .unwrap_or_else(|| {
-            // One browser per core, as more add little; at most 8, so a large machine doesn't fill its memory...
+            // More browsers than cores add little, and more than 8 could fill a large machine's memory...
             std::thread::available_parallelism().map_or(1, |cores| cores.get().min(8))
         });
     let directory = super::directory();
@@ -398,6 +376,7 @@ async fn lock_slot() -> (File, usize) {
                 }
             }
         }
+
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }

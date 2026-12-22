@@ -1,5 +1,5 @@
 use laravel::Application;
-use laravel::testing::InteractsWithPage;
+use laravel::testing::InteractsWithBrowser;
 
 use crate::browser_support::html;
 
