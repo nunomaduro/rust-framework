@@ -1,4 +1,5 @@
 use laravel::Application;
+use laravel::testing::InteractsWithPage;
 
 use crate::browser_support::html;
 
@@ -38,4 +39,12 @@ async fn a_test_whose_steps_all_ran_passes(app: Application) -> laravel::Result<
     assert_eq!(page.text(":is(p)").await, "Hello");
 
     Ok(())
+}
+
+#[laravel::test(app = crate::browser_attribute::application)]
+async fn steps_chained_on_a_visit_return_a_page_to_use_again(app: Application) {
+    let page = app.visit("/").assert_see("Hello").await;
+
+    page.assert_path_is("/").await;
+    assert_eq!(page.text(":is(p)").await, "Hello");
 }

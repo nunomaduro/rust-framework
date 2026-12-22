@@ -1,5 +1,6 @@
 use laravel::Application;
 use laravel::axum::response::Html;
+use laravel::testing::InteractsWithPage;
 
 use crate::browser_support::{browse, failure, html, routes};
 

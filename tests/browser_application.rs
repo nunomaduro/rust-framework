@@ -12,6 +12,7 @@ use laravel::hash::PasswordHash;
 use laravel::http::{Redirect, UploadedFile};
 use laravel::model::create;
 use laravel::routing::Params;
+use laravel::testing::InteractsWithPage;
 use laravel::validation::{Valid, Validate};
 use serde::Deserialize;
 

@@ -2,6 +2,7 @@ use std::time::{Duration, Instant};
 
 use laravel::Application;
 use laravel::axum::response::Html;
+use laravel::testing::InteractsWithPage;
 use serde_json::{Value, json};
 
 use crate::browser_support::{browse, html, routes};
@@ -1338,7 +1339,7 @@ fn runs_a_script_only_once_when_it_takes_longer_than_a_second() {
 
 #[test]
 #[should_panic(expected = "the browser step `assert_see(\"Hello\")` never ran: await the page")]
-fn steps_that_are_never_awaited_panic_when_the_page_drops() {
+fn steps_that_are_never_awaited_panic_when_they_drop() {
     browse(html("<p>Hello</p>"), async |app: Application| {
         let page = app.visit("/").await;
         let _ = page.assert_see("Hello");

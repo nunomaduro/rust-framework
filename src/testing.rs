@@ -11,6 +11,7 @@
 //! - [`RunsJobs`] runs one attempt of a queued job, or one method of a batch callback.
 //! - [`RunsWorkflows`] runs a workflow until it finishes or suspends, and lets the test resume it.
 //! - [`InteractsWithDatabase`] asserts what a test left in the database.
+//! - [`InteractsWithPage`] uses a page in a real browser and asserts what it shows.
 //!
 //! [`Application`] also has methods of its own for tests. [`visit`](Application::visit) opens the
 //! application in a real browser, [`travel`](Application::travel) and the other time-travel
@@ -45,7 +46,7 @@ mod request;
 mod response;
 mod workflow;
 
-pub use self::browser::{IntoValues, Page, PendingPage};
+pub use self::browser::{InteractsWithPage, IntoValues, Page, PendingPage, Steps};
 pub use self::console::{MakesConsoleRequests, TestCommand, TestCommandResult};
 #[cfg(feature = "database")]
 pub use self::database::{DatabaseAssertion, InteractsWithDatabase};

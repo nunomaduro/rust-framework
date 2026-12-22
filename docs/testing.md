@@ -1141,10 +1141,12 @@ To watch a test in a window, as [`BROWSER_HEADED` and `BROWSER_DEBUG`](#failures
 app.visit("/").assert_see("Welcome").await;
 ```
 
-To use the page more than once, await the visit itself, which returns the page:
+Awaiting the chain returns the page, so you may keep it to use it again:
 
 ```rust
-let page = app.visit("/").await;
+let page = app.visit("/").assert_see("Welcome").await;
+
+page.click("About").assert_path_is("/about").await;
 ```
 
 A path, and a URL on `APP_URL`'s origin, go to the test's server. Other URLs open as they are. The pages a test visits share one browser tab, so they share its cookies and session, and a second `visit` replaces the page the first one opened.
@@ -1197,7 +1199,7 @@ A bare tag name, such as `h1` or `form`, has no CSS punctuation, so it matches a
 <a name="waiting"></a>
 ### Waiting
 
-Page methods queue steps and return the page, so they chain. Awaiting the chain runs the steps in order. To use a page after its first steps, bind it to a variable when you visit it:
+Steps chain, and awaiting the chain runs them in order and returns the page:
 
 ```rust
 let page = app.visit("/cart").await;
@@ -1289,7 +1291,7 @@ A frame's page must have the test's own origin: a test can't reach inside a page
 <a name="reading-the-page"></a>
 ### Reading the page
 
-Getters run the queued steps, then return a value:
+Getters read a value from an open page. Await the steps before them first:
 
 ```rust
 let page = app.visit("/cart").await;
@@ -1380,7 +1382,7 @@ BROWSER_DEBUG=true cargo test users_can_sign_in -- --nocapture
 
 `BROWSER_HEADED=true` shows the browser window, so it needs a display. `BROWSER_DEBUG=true` also shows it, and keeps it open on a failure until you press Enter.
 
-A visit or a step that never ran, because the test didn't await it, fails the test as soon as the page is dropped, so a forgotten `.await` can't pass silently.
+A visit or a step that never ran, because the test didn't await it, fails the test as soon as it is dropped, so a forgotten `.await` can't pass silently.
 
 <a name="running-browser-tests"></a>
 ### Running browser tests

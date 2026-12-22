@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use laravel::Application;
 use laravel::axum::response::Html;
 use laravel::routing::Params;
+use laravel::testing::InteractsWithPage;
 
 use crate::browser_support::{browse, failure, routes};
 

@@ -7,11 +7,10 @@ use std::ffi::OsStr;
 use std::fmt;
 use std::future::{Future, IntoFuture};
 use std::io::Write as _;
-use std::ops::Deref;
 use std::panic::Location;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -38,9 +37,8 @@ macro_rules! checks {
         $(
             $(#[$doc])*
             #[track_caller]
-            #[must_use = "a page step does nothing unless the page is awaited"]
-            pub fn $name(&self, $($argument: &str),*) -> &Self {
-                self.expect(call(stringify!($name), &[$($argument),*]), $operation, json!([$($argument),*]))
+            fn $name(self, $($argument: &str),*) -> Steps<Self::On> {
+                expect(self, call(stringify!($name), &[$($argument),*]), $operation, json!([$($argument),*]))
             }
         )*
     };
@@ -84,47 +82,45 @@ impl Application {
     /// boot, or when the browser can't start or open the page.
     #[track_caller]
     pub fn visit(&self, url: impl AsRef<str>) -> PendingPage {
+        let url = url.as_ref();
+
         PendingPage {
-            page: Page {
-                application: self.clone(),
-                browser: OnceLock::new(),
-                visit: Mutex::new(Some(Visit {
-                    url: url.as_ref().to_owned(),
-                    login: None,
-                    cookies: Vec::new(),
-                    location: Location::caller(),
-                })),
-                steps: Mutex::new(Vec::new()),
-            },
+            application: self.clone(),
+            url: url.to_owned(),
+            login: None,
+            cookies: Vec::new(),
+            unrun: Unrun::new(call("visit", &[url]), Location::caller()),
         }
     }
 }
 
 /// A page to visit, from [`Application::visit`].
 ///
-/// Its own methods sign in a user or add cookies. It also has every method of [`Page`], so the
-/// page's steps chain straight after the visit, and one `.await` opens the page and runs them:
+/// Its own methods sign in a user or add cookies. The page's steps, from [`InteractsWithPage`],
+/// chain after them, and one `.await` opens the page, runs the steps, and returns the [`Page`]:
 ///
 /// ```no_run
 /// # use laravel::testing::prelude::*;
 /// # async fn test(app: Application) {
-/// app.visit("/").cookie("theme", "dark").assert_see("Dark mode").await;
+/// let page = app.visit("/").cookie("theme", "dark").assert_see("Dark mode").await;
 /// # }
 /// ```
-///
-/// Awaiting the visit itself returns the [`Page`], to use it more than once.
-#[derive(Debug)]
 #[must_use = "a visit does nothing unless awaited"]
 pub struct PendingPage {
-    page: Page,
-}
-
-/// What opens a page: its URL, and the user and cookies it starts with.
-struct Visit {
+    application: Application,
     url: String,
     login: Option<Map<String, Value>>,
     cookies: Vec<(String, String)>,
-    location: &'static Location<'static>,
+    unrun: Unrun,
+}
+
+impl fmt::Debug for PendingPage {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PendingPage")
+            .field("url", &self.url)
+            .finish_non_exhaustive()
+    }
 }
 
 impl PendingPage {
@@ -140,34 +136,49 @@ impl PendingPage {
     #[track_caller]
     pub fn acting_as<U: crate::auth::Authenticatable>(mut self, user: &U) -> Self {
         let encrypter = self
-            .page
             .application
             .encrypter()
             .unwrap_or_else(|error| panic!("`acting_as` signs the user's session with `APP_KEY`: {error}"));
-        self.visit().login = Some(crate::auth::login_session(user, encrypter));
+        self.login = Some(crate::auth::login_session(user, encrypter));
         self
     }
 
     /// Visit the page with a cookie, which the application reads as `value` even when its
     /// middleware decrypts cookies, as [`TestRequest::cookie`](super::TestRequest::cookie) does.
     pub fn cookie(mut self, name: &str, value: impl AsRef<str>) -> Self {
-        self.visit().cookies.push((name.to_owned(), value.as_ref().to_owned()));
+        self.cookies.push((name.to_owned(), value.as_ref().to_owned()));
         self
     }
 
-    fn visit(&mut self) -> &mut Visit {
-        let visit = self.page.visit.get_mut().unwrap_or_else(PoisonError::into_inner);
+    /// Start the browser and open the page.
+    async fn open(mut self) -> Page {
+        let (title, location) = self.unrun.start();
 
-        visit.as_mut().expect("a pending page hasn't been visited")
-    }
-}
+        if let Err(error) = self.application.boot().await {
+            panic!("{error}\n\nat {location}");
+        }
+        if let Err(problems) = self.application.check_auth_pages() {
+            panic!("{problems}");
+        }
 
-/// The page's steps, which queue after the visit.
-impl Deref for PendingPage {
-    type Target = Page;
+        let page = Page {
+            browser: Browser::of(&self.application).await,
+            application: self.application,
+        };
 
-    fn deref(&self) -> &Page {
-        &self.page
+        if let Some(login) = self.login {
+            page.browser.login(login);
+        }
+        for (name, value) in &self.cookies {
+            if let Err(failure) = page.browser.cookie(name, value).await {
+                page.fail(&title, location, failure).await;
+            }
+        }
+        if let Err(failure) = page.browser.driver.open(&page.browser.resolve(&self.url)).await {
+            page.fail(&title, location, failure).await;
+        }
+
+        page
     }
 }
 
@@ -176,17 +187,14 @@ impl IntoFuture for PendingPage {
     type IntoFuture = Pin<Box<dyn Future<Output = Page> + Send>>;
 
     fn into_future(self) -> Self::IntoFuture {
-        Box::pin(async move {
-            self.page.run_queued().await;
-            self.page
-        })
+        Box::pin(self.open())
     }
 }
 
-/// A page in the test's browser, from [`Application::visit`].
+/// A page open in the test's browser, from awaiting [`Application::visit`].
 ///
-/// Its methods queue steps, such as clicking a button or asserting a text, and return the page,
-/// so steps chain. Awaiting the chain runs its steps in order, and the page is ready for more:
+/// Its steps, such as clicking a button or asserting a text, come from [`InteractsWithPage`]. They
+/// chain, and awaiting the chain runs them in order. Its own methods read the page:
 ///
 /// ```no_run
 /// # use laravel::testing::prelude::*;
@@ -198,61 +206,118 @@ impl IntoFuture for PendingPage {
 /// let total = page.text("#total").await;
 /// # }
 /// ```
-///
-/// # Elements
-///
-/// A selector finds elements by the first of these rules that applies:
-///
-/// - A string that looks like CSS, such as `#total`, `.alert`, or `input[type=email]`, is CSS.
-/// - `@name` finds elements whose `data-test` or `data-testid` attribute is `name`.
-/// - Otherwise, the elements whose `id` is the string, then the ones whose `name` is, then the
-///   ones whose visible text is exactly the string, such as a button's label.
-///
-/// When several elements match, a step uses the first one it can, such as the first visible and
-/// enabled one for a click. [`press`](Self::press) prefers buttons and links.
-///
-/// # Waiting
-///
-/// Assertions, and the lookup of the element a step uses, retry for up to 5 seconds, so a step
-/// waits for content that a script or a slow response adds. Steps that change the page, such as
-/// [`click`](Self::click), [`press`](Self::press), and [`navigate`](Self::navigate), run once,
-/// so a slow page can't make them run twice. When the page replaces their element before they
-/// use it, as a re-render can, they find the new one. After a click, the page waits for any
-/// navigation the click started, and [`back`](Self::back) and [`forward`](Self::forward) wait
-/// for the page they go to.
-///
-/// # Panics
-///
-/// Awaiting the page panics on the first step that fails. The message shows the step, why it
-/// failed, the page's URL, its console and JavaScript errors, errors the application reported
-/// while serving the browser, a screenshot's path, and the page's accessibility tree.
-///
-/// Dropping a page whose visit or steps never ran panics too, so a forgotten `.await` fails the
-/// test.
 pub struct Page {
     application: Application,
-    /// The test's browser, from the first `.await` on.
-    browser: OnceLock<Arc<Browser>>,
-    /// The visit that opens the page, until it runs.
-    visit: Mutex<Option<Visit>>,
-    steps: Mutex<Vec<Step>>,
+    browser: Arc<Browser>,
 }
 
 impl fmt::Debug for Page {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("Page")
-            .field("origin", &self.browser.get().map(|browser| browser.origin.as_str()))
+            .field("origin", &self.browser.origin.as_str())
             .finish_non_exhaustive()
     }
 }
 
-struct Step {
+/// Steps queued on a page, from the methods of [`InteractsWithPage`].
+///
+/// Awaiting them runs them in order, after the visit when they follow [`Application::visit`], and
+/// returns the page.
+///
+/// # Panics
+///
+/// Awaiting the steps panics on the first one that fails. The message shows the step, why it
+/// failed, the page's URL, its console and JavaScript errors, errors the application reported
+/// while serving the browser, a screenshot's path, and the page's accessibility tree.
+///
+/// Dropping a visit or steps that never ran panics too, so a forgotten `.await` fails the test.
+#[derive(Debug)]
+#[must_use = "steps do nothing unless awaited"]
+pub struct Steps<T> {
+    // Dropped before `unrun`, so a visit that never ran is the one the panic names...
+    on: T,
+    steps: Vec<Step>,
+    unrun: Unrun,
+}
+
+impl<T> Steps<T> {
+    fn new(on: T, first: Step) -> Self {
+        Self {
+            on,
+            unrun: Unrun::new(first.title.clone(), first.location),
+            steps: vec![first],
+        }
+    }
+}
+
+impl IntoFuture for Steps<PendingPage> {
+    type Output = Page;
+    type IntoFuture = Pin<Box<dyn Future<Output = Page> + Send>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(async move {
+            let Self { on, steps, mut unrun } = self;
+            let page = on.open().await;
+            unrun.start();
+            page.run_all(steps).await;
+
+            page
+        })
+    }
+}
+
+impl<'a> IntoFuture for Steps<&'a Page> {
+    type Output = &'a Page;
+    type IntoFuture = Pin<Box<dyn Future<Output = &'a Page> + Send + 'a>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(async move {
+            let Self { on, steps, mut unrun } = self;
+            unrun.start();
+            on.run_all(steps).await;
+
+            on
+        })
+    }
+}
+
+/// The title and location of a visit or step that hasn't run, which fails the test when dropped.
+#[derive(Debug)]
+struct Unrun(Option<(String, &'static Location<'static>)>);
+
+impl Unrun {
+    fn new(title: String, location: &'static Location<'static>) -> Self {
+        Self(Some((title, location)))
+    }
+
+    /// Return the title and location of what's about to run, which may then be dropped.
+    fn start(&mut self) -> (String, &'static Location<'static>) {
+        self.0.take().expect("a visit or a step should start once")
+    }
+}
+
+impl Drop for Unrun {
+    fn drop(&mut self) {
+        if let Some((title, location)) = &self.0
+            && !std::thread::panicking()
+        {
+            panic!(
+                "the browser step `{title}` never ran: await the page to run its steps, as in `page.assert_see(\"Saved\").await`\n\nat {location}"
+            );
+        }
+    }
+}
+
+/// A step to run, with the call that queued it, for a failure's message.
+#[derive(Debug)]
+pub struct Step {
     title: String,
     location: &'static Location<'static>,
     kind: Kind,
 }
 
+#[derive(Debug)]
 enum Kind {
     Check { operation: &'static str, args: Value },
     Script { script: String, expected: Value },
@@ -274,6 +339,7 @@ enum Kind {
 }
 
 /// How a step answers the open dialog.
+#[derive(Debug)]
 enum Answer {
     /// OK, which a prompt takes with the text it started with.
     Accept,
@@ -283,6 +349,7 @@ enum Answer {
     Dismiss,
 }
 
+#[derive(Debug)]
 enum Action {
     Click,
     RightClick,
@@ -380,13 +447,140 @@ fn call(name: &str, arguments: &[&str]) -> String {
     format!("{name}({})", arguments.join(", "))
 }
 
-/// Steps that check what the page shows. Each retries until it passes or 5 seconds pass.
-impl Page {
-    #[track_caller]
-    fn expect(&self, title: String, operation: &'static str, args: Value) -> &Self {
-        self.then(title, Kind::Check { operation, args })
+/// What a page, a pending visit, and queued steps need to queue a step, for [`InteractsWithPage`].
+pub trait StepsInternals: Sized {
+    /// What the steps run on: a pending visit, or an open page.
+    type On: StepsInternals<On = Self::On>;
+
+    fn application(&self) -> &Application;
+
+    /// Queue `step` after the ones already queued.
+    fn push(self, step: Step) -> Steps<Self::On>;
+}
+
+impl StepsInternals for PendingPage {
+    type On = Self;
+
+    fn application(&self) -> &Application {
+        &self.application
     }
 
+    fn push(self, step: Step) -> Steps<Self> {
+        Steps::new(self, step)
+    }
+}
+
+impl<'a> StepsInternals for &'a Page {
+    type On = &'a Page;
+
+    fn application(&self) -> &Application {
+        &self.application
+    }
+
+    fn push(self, step: Step) -> Steps<&'a Page> {
+        Steps::new(self, step)
+    }
+}
+
+impl<T: StepsInternals<On = T>> StepsInternals for Steps<T> {
+    type On = T;
+
+    fn application(&self) -> &Application {
+        self.on.application()
+    }
+
+    fn push(mut self, step: Step) -> Self {
+        self.steps.push(step);
+        self
+    }
+}
+
+#[track_caller]
+fn then<P: StepsInternals>(page: P, title: String, kind: Kind) -> Steps<P::On> {
+    page.push(Step {
+        title,
+        location: Location::caller(),
+        kind,
+    })
+}
+
+#[track_caller]
+fn expect<P: StepsInternals>(page: P, title: String, operation: &'static str, args: Value) -> Steps<P::On> {
+    then(page, title, Kind::Check { operation, args })
+}
+
+#[track_caller]
+fn act<P: StepsInternals>(page: P, title: String, selector: &str, action: Action) -> Steps<P::On> {
+    then(
+        page,
+        title,
+        Kind::Act {
+            selector: selector.to_owned(),
+            action,
+        },
+    )
+}
+
+/// The steps of a browser test, such as clicking a button or asserting a text.
+///
+/// They queue on a [`Page`], or on the visit that [`Application::visit`] returns, and chain.
+/// Awaiting the chain runs its steps in order and returns the page:
+///
+/// ```no_run
+/// use laravel::testing::prelude::*;
+///
+/// # async fn test(app: Application) {
+/// let page = app.visit("/cart").assert_see("Your cart").await;
+///
+/// page.click("Checkout").assert_path_is("/checkout").await;
+/// # }
+/// ```
+///
+/// # Elements
+///
+/// A selector finds elements by the first of these rules that applies:
+///
+/// - A string that looks like CSS, such as `#total`, `.alert`, or `input[type=email]`, is CSS.
+/// - `@name` finds elements whose `data-test` or `data-testid` attribute is `name`.
+/// - Otherwise, the elements whose `id` is the string, then the ones whose `name` is, then the
+///   ones whose visible text is exactly the string, such as a button's label.
+///
+/// When several elements match, a step uses the first one it can, such as the first visible and
+/// enabled one for a click. [`press`](Self::press) prefers buttons and links.
+///
+/// # Waiting
+///
+/// Assertions, and the lookup of the element a step uses, retry for up to 5 seconds, so a step
+/// waits for content that a script or a slow response adds. Steps that change the page, such as
+/// [`click`](Self::click), [`press`](Self::press), and [`navigate`](Self::navigate), run once,
+/// so a slow page can't make them run twice. When the page replaces their element before they
+/// use it, as a re-render can, they find the new one. After a click, the page waits for any
+/// navigation the click started, and [`back`](Self::back) and [`forward`](Self::forward) wait
+/// for the page they go to.
+///
+/// Steps that type, select, check, or hover retry until they succeed, since repeating them is
+/// harmless. Clicks, key presses, drags, `append`, and `type_in_slowly` run once. The assertions on
+/// console messages and JavaScript errors don't retry, since those only accumulate.
+///
+/// # URLs
+///
+/// In the URL, scheme, host, path, or fragment that an `_is` assertion expects, `*` matches
+/// anything, as in `assert_path_is("/users/*/edit")`. The `_is_not` assertions compare exactly.
+///
+/// # Dialogs
+///
+/// A JavaScript `confirm` or `prompt` dialog blocks the page until a step answers it. `alert`
+/// dialogs close by themselves.
+///
+/// # Tabs and frames
+///
+/// A click that opens a tab or window goes on in it. [`switch_to_tab`](Self::switch_to_tab) goes
+/// back to another one, and [`within_frame`](Self::within_frame) runs steps inside an iframe.
+///
+/// # Panics
+///
+/// Awaiting the steps panics on the first one that fails, as [`Steps`] describes.
+pub trait InteractsWithPage: StepsInternals {
     checks! {
         /// Assert that the page's title is `title`.
         assert_title(title) => "title";
@@ -409,9 +603,9 @@ impl Page {
 
     /// Assert that exactly `count` elements match `selector`.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn assert_count(&self, selector: &str, count: usize) -> &Self {
-        self.expect(
+    fn assert_count(self, selector: &str, count: usize) -> Steps<Self::On> {
+        expect(
+            self,
             format!("assert_count({selector:?}, {count})"),
             "count",
             json!([selector, count]),
@@ -436,10 +630,10 @@ impl Page {
     ///
     /// Panics when `expected` can't be serialized as JSON.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn assert_script(&self, expression: &str, expected: impl Serialize) -> &Self {
+    fn assert_script(self, expression: &str, expected: impl Serialize) -> Steps<Self::On> {
         let expected = serde_json::to_value(expected).expect("the expected value should serialize");
-        self.then(
+        then(
+            self,
             format!("assert_script({expression:?}, {expected})"),
             Kind::Script {
                 script: javascript(expression),
@@ -500,9 +694,9 @@ impl Page {
 
     /// Assert that the element matching `selector` has `aria-{attribute}` set to `value`.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn assert_aria_attribute(&self, selector: &str, attribute: &str, value: &str) -> &Self {
-        self.expect(
+    fn assert_aria_attribute(self, selector: &str, attribute: &str, value: &str) -> Steps<Self::On> {
+        expect(
+            self,
             format!("assert_aria_attribute({selector:?}, {attribute:?}, {value:?})"),
             "hasAttribute",
             json!([selector, format!("aria-{attribute}"), value]),
@@ -511,9 +705,9 @@ impl Page {
 
     /// Assert that the element matching `selector` has `data-{attribute}` set to `value`.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn assert_data_attribute(&self, selector: &str, attribute: &str, value: &str) -> &Self {
-        self.expect(
+    fn assert_data_attribute(self, selector: &str, attribute: &str, value: &str) -> Steps<Self::On> {
+        expect(
+            self,
             format!("assert_data_attribute({selector:?}, {attribute:?}, {value:?})"),
             "hasAttribute",
             json!([selector, format!("data-{attribute}"), value]),
@@ -548,50 +742,43 @@ impl Page {
     ///
     /// Errors only accumulate, so this assertion doesn't retry.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn assert_no_javascript_errors(&self) -> &Self {
-        self.then("assert_no_javascript_errors()".to_owned(), Kind::JavascriptErrors)
+    fn assert_no_javascript_errors(self) -> Steps<Self::On> {
+        then(self, "assert_no_javascript_errors()".to_owned(), Kind::JavascriptErrors)
     }
 
     /// Assert that the test's pages haven't written to the console so far.
     ///
     /// Messages only accumulate, so this assertion doesn't retry.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn assert_no_console_logs(&self) -> &Self {
-        self.then("assert_no_console_logs()".to_owned(), Kind::ConsoleLogs)
+    fn assert_no_console_logs(self) -> Steps<Self::On> {
+        then(self, "assert_no_console_logs()".to_owned(), Kind::ConsoleLogs)
     }
 
     /// Assert that a JavaScript `confirm` or `prompt` dialog that says `message` is open. Waits
     /// for it, as the other assertions do.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn assert_dialog_opened(&self, message: &str) -> &Self {
-        self.then(
+    fn assert_dialog_opened(self, message: &str) -> Steps<Self::On> {
+        then(
+            self,
             call("assert_dialog_opened", &[message]),
             Kind::DialogOpened(message.to_owned()),
         )
     }
-}
 
-/// Steps that answer a JavaScript `confirm` or `prompt` dialog, which blocks the page until it's
-/// answered. Each waits for a dialog to open. `alert` dialogs close by themselves.
-impl Page {
     /// Close the open dialog with its OK button. A prompt returns the text it started with.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn accept_dialog(&self) -> &Self {
-        self.then("accept_dialog()".to_owned(), Kind::AnswerDialog(Answer::Accept))
+    fn accept_dialog(self) -> Steps<Self::On> {
+        then(self, "accept_dialog()".to_owned(), Kind::AnswerDialog(Answer::Accept))
     }
 
     /// Type `text` into the open prompt and close it with its OK button, so the prompt returns
     /// `text`. Fails when the open dialog is a `confirm`, which has nowhere to type.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn accept_prompt(&self, text: impl AsRef<str>) -> &Self {
+    fn accept_prompt(self, text: impl AsRef<str>) -> Steps<Self::On> {
         let text = text.as_ref();
 
-        self.then(
+        then(
+            self,
             call("accept_prompt", &[text]),
             Kind::AnswerDialog(Answer::AcceptPrompt(text.to_owned())),
         )
@@ -599,28 +786,21 @@ impl Page {
 
     /// Close the open dialog with its Cancel button.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn dismiss_dialog(&self) -> &Self {
-        self.then("dismiss_dialog()".to_owned(), Kind::AnswerDialog(Answer::Dismiss))
+    fn dismiss_dialog(self) -> Steps<Self::On> {
+        then(self, "dismiss_dialog()".to_owned(), Kind::AnswerDialog(Answer::Dismiss))
     }
-}
 
-/// Steps for the test's tabs and frames. A click that opens a tab or window goes on in it, and
-/// these go back to another one, or into a frame.
-impl Page {
     /// Go on in the test's tab at `index`, counting from 0 in the order the tabs opened. Waits
     /// for a tab that opens later.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn switch_to_tab(&self, index: usize) -> &Self {
-        self.then(format!("switch_to_tab({index})"), Kind::SwitchTab(index))
+    fn switch_to_tab(self, index: usize) -> Steps<Self::On> {
+        then(self, format!("switch_to_tab({index})"), Kind::SwitchTab(index))
     }
 
     /// Assert that the test has `count` tabs and windows open.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn assert_tab_count(&self, count: usize) -> &Self {
-        self.then(format!("assert_tab_count({count})"), Kind::TabCount(count))
+    fn assert_tab_count(self, count: usize) -> Steps<Self::On> {
+        then(self, format!("assert_tab_count({count})"), Kind::TabCount(count))
     }
 
     /// Run `steps` inside the iframe matching `selector`, once its page has loaded. They find
@@ -631,27 +811,19 @@ impl Page {
     /// # use laravel::testing::prelude::*;
     /// # async fn test(app: Application) {
     /// app.visit("/checkout")
-    ///     .await
     ///     .within_frame("#payment", |frame| frame.fill("card", "4242 4242 4242 4242").press("Pay"))
     ///     .assert_see("Paid")
     ///     .await;
     /// # }
     /// ```
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn within_frame(&self, selector: &str, steps: impl FnOnce(&Self) -> &Self) -> &Self {
+    fn within_frame(self, selector: &str, steps: impl FnOnce(Steps<Self::On>) -> Steps<Self::On>) -> Steps<Self::On> {
         let title = call("within_frame", &[selector]);
-        let inside = steps(self.then(title.clone(), Kind::EnterFrame(selector.to_owned())));
+        let inside = steps(then(self, title.clone(), Kind::EnterFrame(selector.to_owned())));
 
-        inside.then(format!("the end of {title}"), Kind::LeaveFrame)
+        then(inside, format!("the end of {title}"), Kind::LeaveFrame)
     }
-}
 
-/// Steps that check the page's URL. Each retries until it passes or 5 seconds pass.
-///
-/// In the URL, scheme, host, path, or fragment that an `_is` assertion expects, `*` matches
-/// anything, as in `assert_path_is("/users/*/edit")`. The `_is_not` assertions compare exactly.
-impl Page {
     checks! {
         /// Assert that the page's URL, without its query string and fragment, is `url`. A `url`
         /// that starts with `/` compares only the path.
@@ -669,16 +841,20 @@ impl Page {
     /// Assert that the page's port is `port`. A URL without a port has its scheme's default
     /// port.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn assert_port_is(&self, port: u16) -> &Self {
-        self.expect(format!("assert_port_is({port})"), "portIs", json!([port.to_string()]))
+    fn assert_port_is(self, port: u16) -> Steps<Self::On> {
+        expect(
+            self,
+            format!("assert_port_is({port})"),
+            "portIs",
+            json!([port.to_string()]),
+        )
     }
 
     /// Assert that the page's port isn't `port`.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn assert_port_is_not(&self, port: u16) -> &Self {
-        self.expect(
+    fn assert_port_is_not(self, port: u16) -> Steps<Self::On> {
+        expect(
+            self,
             format!("assert_port_is_not({port})"),
             "portIsNot",
             json!([port.to_string()]),
@@ -714,12 +890,11 @@ impl Page {
     /// Panics when the route's URL can't be built, such as when the handler doesn't handle
     /// exactly one route.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn assert_route<H, T>(&self, handler: H, parameters: impl RouteParams) -> &Self
+    fn assert_route<H, T>(self, handler: H, parameters: impl RouteParams) -> Steps<Self::On>
     where
         H: RouteHandler<T>,
     {
-        let routes = self.application.routes();
+        let routes = self.application().routes();
         let destination = routes
             .destination(
                 HandlerId::of(handler),
@@ -730,7 +905,7 @@ impl Page {
             .unwrap_or_else(|error| panic!("{error}"));
         let path = destination.path.split(['?', '#']).next().unwrap_or("/").to_owned();
 
-        self.expect(format!("assert_route({path:?})"), "pathIs", json!([path]))
+        expect(self, format!("assert_route({path:?})"), "pathIs", json!([path]))
     }
 
     checks! {
@@ -740,9 +915,9 @@ impl Page {
 
     /// Assert that the page's query string has `name`, with any value.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn assert_query_string_present(&self, name: &str) -> &Self {
-        self.expect(
+    fn assert_query_string_present(self, name: &str) -> Steps<Self::On> {
+        expect(
+            self,
             format!("assert_query_string_present({name:?})"),
             "queryStringHas",
             json!([name, null]),
@@ -759,83 +934,69 @@ impl Page {
         /// Assert that the page's URL fragment isn't `fragment`.
         assert_fragment_is_not(fragment) => "fragmentIsNot";
     }
-}
-
-/// Steps that use the page as a person would.
-///
-/// Each step waits for its element, such as for a button to be visible and enabled before a
-/// click. Steps that type, select, check, or hover retry until they succeed, since repeating them
-/// is harmless. Clicks, key presses, drags, `append`, and `type_in_slowly` run once.
-impl Page {
-    #[track_caller]
-    fn act(&self, title: String, selector: &str, action: Action) -> &Self {
-        self.then(
-            title,
-            Kind::Act {
-                selector: selector.to_owned(),
-                action,
-            },
-        )
-    }
 
     /// Click the element matching `selector`, such as a link's text, first scrolling it into
     /// view inside any container that scrolls it. Waits for any navigation the click starts.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn click(&self, selector: &str) -> &Self {
-        self.act(call("click", &[selector]), selector, Action::Click)
+    fn click(self, selector: &str) -> Steps<Self::On> {
+        act(self, call("click", &[selector]), selector, Action::Click)
     }
 
     /// Click the element matching `selector` with the right mouse button.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn right_click(&self, selector: &str) -> &Self {
-        self.act(call("right_click", &[selector]), selector, Action::RightClick)
+    fn right_click(self, selector: &str) -> Steps<Self::On> {
+        act(self, call("right_click", &[selector]), selector, Action::RightClick)
     }
 
     /// Press the button matching `button`, such as its label. Among the elements that match, a
     /// button or link wins, so a heading with the same text doesn't get the click.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn press(&self, button: &str) -> &Self {
-        self.act(call("press", &[button]), button, Action::Press)
+    fn press(self, button: &str) -> Steps<Self::On> {
+        act(self, call("press", &[button]), button, Action::Press)
     }
 
     /// Submit the page's form by clicking its first submit button.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn submit(&self) -> &Self {
-        self.act("submit()".to_owned(), "[type=\"submit\"]", Action::Click)
+    fn submit(self) -> Steps<Self::On> {
+        act(self, "submit()".to_owned(), "[type=\"submit\"]", Action::Click)
     }
 
     /// Replace the value of the field matching `field` with `value`. Date, time, color, and range
     /// inputs, which can't be typed into, get the value as a person picking it would give it.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn fill(&self, field: &str, value: impl AsRef<str>) -> &Self {
+    fn fill(self, field: &str, value: impl AsRef<str>) -> Steps<Self::On> {
         let value = value.as_ref();
 
-        self.act(call("fill", &[field, value]), field, Action::Fill(value.to_owned()))
+        act(
+            self,
+            call("fill", &[field, value]),
+            field,
+            Action::Fill(value.to_owned()),
+        )
     }
 
     /// Replace the value of the field matching `field` with `value`, as [`fill`](Self::fill) does.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn type_in(&self, field: &str, value: impl AsRef<str>) -> &Self {
+    fn type_in(self, field: &str, value: impl AsRef<str>) -> Steps<Self::On> {
         let value = value.as_ref();
 
-        self.act(call("type_in", &[field, value]), field, Action::Fill(value.to_owned()))
+        act(
+            self,
+            call("type_in", &[field, value]),
+            field,
+            Action::Fill(value.to_owned()),
+        )
     }
 
     /// Type `value` into the field matching `field` one key at a time, 100 milliseconds apart,
     /// after what the field already holds. A line break presses Enter and a tab presses Tab, which
     /// moves the focus to the next field.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn type_in_slowly(&self, field: &str, value: impl AsRef<str>) -> &Self {
+    fn type_in_slowly(self, field: &str, value: impl AsRef<str>) -> Steps<Self::On> {
         let value = value.as_ref();
 
-        self.act(
+        act(
+            self,
             call("type_in_slowly", &[field, value]),
             field,
             Action::TypeSlowly(value.to_owned()),
@@ -844,28 +1005,31 @@ impl Page {
 
     /// Add `value` to the end of the value of the field matching `field`.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn append(&self, field: &str, value: impl AsRef<str>) -> &Self {
+    fn append(self, field: &str, value: impl AsRef<str>) -> Steps<Self::On> {
         let value = value.as_ref();
 
-        self.act(call("append", &[field, value]), field, Action::Append(value.to_owned()))
+        act(
+            self,
+            call("append", &[field, value]),
+            field,
+            Action::Append(value.to_owned()),
+        )
     }
 
     /// Empty the field matching `field`.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn clear(&self, field: &str) -> &Self {
-        self.act(call("clear", &[field]), field, Action::Fill(String::new()))
+    fn clear(self, field: &str) -> Steps<Self::On> {
+        act(self, call("clear", &[field]), field, Action::Fill(String::new()))
     }
 
     /// Select options in the select box matching `field`, by their values or labels, such as
     /// `"admin"` or, for a multiple select box, `["admin", "editor"]`.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn select(&self, field: &str, options: impl IntoValues) -> &Self {
+    fn select(self, field: &str, options: impl IntoValues) -> Steps<Self::On> {
         let options = options.into_values();
 
-        self.act(
+        act(
+            self,
             format!("select({field:?}, {options:?})"),
             field,
             Action::Select(options),
@@ -875,23 +1039,25 @@ impl Page {
     /// Check the checkbox matching `field`. To pick one checkbox of a group, use CSS, such as
     /// `input[name="roles[]"][value=admin]`.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn check(&self, field: &str) -> &Self {
-        self.act(call("check", &[field]), field, Action::Check)
+    fn check(self, field: &str) -> Steps<Self::On> {
+        act(self, call("check", &[field]), field, Action::Check)
     }
 
     /// Uncheck the checkbox matching `field`.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn uncheck(&self, field: &str) -> &Self {
-        self.act(call("uncheck", &[field]), field, Action::Uncheck)
+    fn uncheck(self, field: &str) -> Steps<Self::On> {
+        act(self, call("uncheck", &[field]), field, Action::Uncheck)
     }
 
     /// Select the radio button matching `field` whose value is `value`.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn radio(&self, field: &str, value: &str) -> &Self {
-        self.act(call("radio", &[field, value]), field, Action::Radio(value.to_owned()))
+    fn radio(self, field: &str, value: &str) -> Steps<Self::On> {
+        act(
+            self,
+            call("radio", &[field, value]),
+            field,
+            Action::Radio(value.to_owned()),
+        )
     }
 
     /// Choose files for the file input matching `field`, as one path or, for an input that
@@ -899,45 +1065,51 @@ impl Page {
     /// `["one.jpg", "two.jpg"]`. A relative path resolves against the application's base path.
     /// The input may be hidden, as styled file inputs often are.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn attach(&self, field: &str, paths: impl IntoValues) -> &Self {
-        let base = &self.application.config().app.base_path;
+    fn attach(self, field: &str, paths: impl IntoValues) -> Steps<Self::On> {
+        let base = &self.application().config().app.base_path;
         let paths: Vec<String> = paths
             .into_values()
             .into_iter()
             .map(|path| base.join(path).display().to_string())
             .collect();
 
-        self.act(format!("attach({field:?}, {paths:?})"), field, Action::Attach(paths))
+        act(
+            self,
+            format!("attach({field:?}, {paths:?})"),
+            field,
+            Action::Attach(paths),
+        )
     }
 
     /// Focus the element matching `selector` and press each key, such as `"Enter"`, `"a"`, or
     /// `"Control+a"`. Waits for any navigation the keys start.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn keys(&self, selector: &str, keys: impl IntoValues) -> &Self {
+    fn keys(self, selector: &str, keys: impl IntoValues) -> Steps<Self::On> {
         let keys = keys.into_values();
 
-        self.act(format!("keys({selector:?}, {keys:?})"), selector, Action::Keys(keys))
+        act(
+            self,
+            format!("keys({selector:?}, {keys:?})"),
+            selector,
+            Action::Keys(keys),
+        )
     }
 
     /// Move the mouse over the element matching `selector`.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn hover(&self, selector: &str) -> &Self {
-        self.act(call("hover", &[selector]), selector, Action::Hover)
+    fn hover(self, selector: &str) -> Steps<Self::On> {
+        act(self, call("hover", &[selector]), selector, Action::Hover)
     }
 
     /// Drag the element matching `from` onto the element matching `to`.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn drag(&self, from: &str, to: &str) -> &Self {
-        self.act(call("drag", &[from, to]), from, Action::Drag(to.to_owned()))
+    fn drag(self, from: &str, to: &str) -> Steps<Self::On> {
+        act(self, call("drag", &[from, to]), from, Action::Drag(to.to_owned()))
     }
 
     /// Run JavaScript in the page once, for what it does, and ignore its value. The script may be
     /// an expression, a function, or a body that starts with `return`. A promise is awaited. To
-    /// read the script's value, use [`script`](Self::script).
+    /// read the script's value, use [`Page::script`].
     ///
     /// ```no_run
     /// # use laravel::testing::prelude::*;
@@ -946,52 +1118,47 @@ impl Page {
     /// # }
     /// ```
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn execute(&self, script: &str) -> &Self {
-        self.then(call("execute", &[script]), Kind::Execute(javascript(script)))
+    fn execute(self, script: &str) -> Steps<Self::On> {
+        then(self, call("execute", &[script]), Kind::Execute(javascript(script)))
     }
 
     /// Open another URL in the page. A path, and a URL on `APP_URL`'s origin, go to the test's
     /// server, as with [`Application::visit`].
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn navigate(&self, url: impl AsRef<str>) -> &Self {
+    fn navigate(self, url: impl AsRef<str>) -> Steps<Self::On> {
         let url = url.as_ref();
 
-        self.then(call("navigate", &[url]), Kind::Navigate(url.to_owned()))
+        then(self, call("navigate", &[url]), Kind::Navigate(url.to_owned()))
     }
 
     /// Go back to the previous page in the browser's history. Waits for the page it goes to.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn back(&self) -> &Self {
-        self.then("back()".to_owned(), Kind::Back)
+    fn back(self) -> Steps<Self::On> {
+        then(self, "back()".to_owned(), Kind::Back)
     }
 
     /// Go forward to the next page in the browser's history. Waits for the page it goes to.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn forward(&self) -> &Self {
-        self.then("forward()".to_owned(), Kind::Forward)
+    fn forward(self) -> Steps<Self::On> {
+        then(self, "forward()".to_owned(), Kind::Forward)
     }
 
     /// Reload the page.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn refresh(&self) -> &Self {
-        self.then("refresh()".to_owned(), Kind::Refresh)
+    fn refresh(self) -> Steps<Self::On> {
+        then(self, "refresh()".to_owned(), Kind::Refresh)
     }
 
     /// Resize the browser's viewport to `width` by `height` pixels.
     #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn resize(&self, width: u32, height: u32) -> &Self {
-        self.then(format!("resize({width}, {height})"), Kind::Resize(width, height))
+    fn resize(self, width: u32, height: u32) -> Steps<Self::On> {
+        then(self, format!("resize({width}, {height})"), Kind::Resize(width, height))
     }
 }
 
-/// Methods that read the page. Each runs the page's queued steps first, and panics as a failed
-/// step does when it can't read the page. The getters that read an element wait for it for up to
+impl<T: StepsInternals> InteractsWithPage for T {}
+
+/// Methods that read the page. Each panics as a failed step does when it can't read the page. The getters that read an element wait for it for up to
 /// 5 seconds.
 impl Page {
     /// The text of the first element matching `selector`, as its `textContent` has it.
@@ -1039,7 +1206,7 @@ impl Page {
     /// # }
     /// ```
     ///
-    /// To run a script only for what it does, use [`execute`](Self::execute).
+    /// To run a script only for what it does, use [`execute`](InteractsWithPage::execute).
     #[track_caller]
     pub fn script<T: DeserializeOwned>(&self, script: &str) -> impl Future<Output = T> + Send + '_ {
         let location = Location::caller();
@@ -1047,8 +1214,7 @@ impl Page {
         let source = javascript(script);
 
         async move {
-            self.run_queued().await;
-            let failure = match self.browser().driver.eval(&source).await {
+            let failure = match self.browser.driver.eval(&source).await {
                 Ok(value) => match T::deserialize(&value) {
                     Ok(value) => return value,
                     Err(error) => format!(
@@ -1082,9 +1248,8 @@ impl Page {
         args: Value,
         location: &'static Location<'static>,
     ) -> Value {
-        self.run_queued().await;
         let deadline = Instant::now() + TIMEOUT;
-        let driver = &self.browser().driver;
+        let driver = &self.browser.driver;
         match retry(deadline, || driver.page(operation, &args)).await {
             Ok(value) => value,
             Err(failure) => self.fail(&title, location, failure).await,
@@ -1092,95 +1257,8 @@ impl Page {
     }
 }
 
-impl Drop for Page {
-    fn drop(&mut self) {
-        let visit = self.visit.get_mut().unwrap_or_else(PoisonError::into_inner);
-        let steps = self.steps.get_mut().unwrap_or_else(PoisonError::into_inner);
-        let pending = match (visit, steps.first()) {
-            (Some(visit), _) => Some((call("visit", &[&visit.url]), visit.location)),
-            (None, Some(step)) => Some((step.title.clone(), step.location)),
-            (None, None) => None,
-        };
-
-        if let Some((title, location)) = pending
-            && !std::thread::panicking()
-        {
-            panic!(
-                "the browser step `{title}` never ran: await the page to run its steps, as in `page.assert_see(\"Saved\").await`\n\nat {location}"
-            );
-        }
-    }
-}
-
-impl<'a> IntoFuture for &'a Page {
-    type Output = Self;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self> + Send + 'a>>;
-
-    fn into_future(self) -> Self::IntoFuture {
-        Box::pin(async move {
-            self.run_queued().await;
-            self
-        })
-    }
-}
-
 impl Page {
-    #[track_caller]
-    fn then(&self, title: String, kind: Kind) -> &Self {
-        self.steps().push(Step {
-            title,
-            location: Location::caller(),
-            kind,
-        });
-        self
-    }
-
-    fn steps(&self) -> MutexGuard<'_, Vec<Step>> {
-        self.steps.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// The test's browser, which the visit starts before any step runs.
-    fn browser(&self) -> &Browser {
-        self.browser
-            .get()
-            .expect("the visit should open the browser before a step uses it")
-    }
-
-    /// Run the visit, when it hasn't run yet: start the browser and open the page.
-    async fn open(&self) {
-        let visit = self.visit.lock().unwrap_or_else(PoisonError::into_inner).take();
-        let Some(visit) = visit else {
-            return;
-        };
-
-        if let Err(error) = self.application.boot().await {
-            panic!("{error}\n\nat {}", visit.location);
-        }
-        if let Err(problems) = self.application.check_auth_pages() {
-            panic!("{problems}");
-        }
-
-        let browser = Browser::of(&self.application).await;
-        let browser = self.browser.get_or_init(|| browser);
-        let title = call("visit", &[&visit.url]);
-
-        if let Some(login) = visit.login {
-            browser.login(login);
-        }
-        for (name, value) in &visit.cookies {
-            if let Err(failure) = browser.cookie(name, value).await {
-                self.fail(&title, visit.location, failure).await;
-            }
-        }
-        if let Err(failure) = browser.driver.open(&browser.resolve(&visit.url)).await {
-            self.fail(&title, visit.location, failure).await;
-        }
-    }
-
-    async fn run_queued(&self) {
-        self.open().await;
-
-        let steps = std::mem::take(&mut *self.steps());
+    async fn run_all(&self, steps: Vec<Step>) {
         for step in steps {
             if let Err(failure) = self.run(&step).await {
                 self.fail(&step.title, step.location, failure).await;
@@ -1190,7 +1268,7 @@ impl Page {
 
     async fn run(&self, step: &Step) -> Result<(), Failure> {
         let deadline = Instant::now() + TIMEOUT;
-        let driver = &self.browser().driver;
+        let driver = &self.browser.driver;
 
         match &step.kind {
             Kind::Check { operation, args } => retry(deadline, || driver.page(operation, args)).await.map(drop),
@@ -1239,7 +1317,7 @@ impl Page {
 
                 Ok(())
             }
-            Kind::Navigate(url) => driver.open(&self.browser().resolve(url)).await,
+            Kind::Navigate(url) => driver.open(&self.browser.resolve(url)).await,
             Kind::Back => self.traverse(-1, deadline).await,
             Kind::Forward => self.traverse(1, deadline).await,
             Kind::Refresh => driver.reload().await,
@@ -1337,13 +1415,13 @@ impl Page {
 
     /// Run `page.js`'s `locate` with `args`.
     async fn mark(&self, args: Value) -> Result<String, Failure> {
-        let css = self.browser().driver.page("locate", &args).await?;
+        let css = self.browser.driver.page("locate", &args).await?;
 
         Ok(css.as_str().unwrap_or_default().to_owned())
     }
 
     async fn perform(&self, action: &Action, element: &str, deadline: Instant) -> Result<(), Failure> {
-        let driver = &self.browser().driver;
+        let driver = &self.browser.driver;
 
         match action {
             Action::Click | Action::Press | Action::Radio(_) => driver.click(element).await,
@@ -1397,7 +1475,7 @@ impl Page {
         // Going back across origins from the first page reaches the tab's blank start page, so go forward again...
         if self.go(delta, deadline).await?
             && delta < 0
-            && self.browser().driver.eval("location.href").await? == "about:blank"
+            && self.browser.driver.eval("location.href").await? == "about:blank"
         {
             self.go(1, deadline).await?;
         }
@@ -1408,7 +1486,7 @@ impl Page {
     /// Run `page.js`'s `traverse`, wait for the page it goes to, and return whether it went past the Navigation API,
     /// to or from a page of another origin.
     async fn go(&self, delta: i32, deadline: Instant) -> Result<bool, Failure> {
-        let driver = &self.browser().driver;
+        let driver = &self.browser.driver;
         let going = driver.page("traverse", &json!([delta])).await?;
         if going.is_null() {
             return Ok(false);
@@ -1421,7 +1499,7 @@ impl Page {
 
     /// Fill the field, which `page.js` does itself when typing can't, as for a date input.
     async fn fill_field(&self, element: &str, value: &str) -> Result<(), Failure> {
-        let driver = &self.browser().driver;
+        let driver = &self.browser.driver;
 
         if driver.page("setValue", &json!([element, value])).await? == Value::Bool(true) {
             return Ok(());
@@ -1433,7 +1511,7 @@ impl Page {
     /// Wait for the navigation that the last action started, if any. A navigation whose response the browser saves as
     /// a file never finishes, and the page stays.
     async fn settle(&self, deadline: Instant) {
-        let driver = &self.browser().driver;
+        let driver = &self.browser.driver;
         let args = json!([]);
 
         let _ = retry(deadline, || async {
@@ -1456,7 +1534,7 @@ impl Page {
     async fn fail(&self, title: &str, location: &'static Location<'static>, failure: Failure) -> ! {
         let report = self.report(title, &failure).await;
 
-        if self.browser().driver.is_debug() {
+        if self.browser.driver.is_debug() {
             let mut stderr = std::io::stderr();
             let _ = write!(
                 stderr,
@@ -1473,7 +1551,7 @@ impl Page {
     async fn report(&self, title: &str, failure: &str) -> String {
         use std::fmt::Write as _;
 
-        let driver = &self.browser().driver;
+        let driver = &self.browser.driver;
         let mut report = format!("the browser step `{title}` failed: {failure}\n");
 
         if let Ok(page) = driver.eval("({ url: location.href, title: document.title })").await {
@@ -1493,7 +1571,7 @@ impl Page {
             let _ = write!(report, "\nJavaScript errors:{}", bullets(&errors));
         }
         let reported: Vec<String> = self
-            .browser()
+            .browser
             .reports()
             .iter()
             .map(|error| format!("{error:#}"))
@@ -1527,7 +1605,8 @@ impl Page {
 }
 
 /// One value or several, as a string or a path, or as an array, slice, or `Vec` of them, for
-/// [`Page::select`], [`Page::attach`], and [`Page::keys`].
+/// [`select`](InteractsWithPage::select), [`attach`](InteractsWithPage::attach), and
+/// [`keys`](InteractsWithPage::keys).
 #[diagnostic::on_unimplemented(
     message = "`{Self}` isn't a value or a list of values",
     label = "expected a value or a list of them",
