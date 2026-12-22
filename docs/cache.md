@@ -296,7 +296,7 @@ if cache::add("report:monthly:started", true, 10.minutes()).await? {
 Use `cache::put_many` to store several key-value pairs with a shared lifetime, and `cache::touch` to extend an existing key's lifetime without rewriting its value:
 
 ```rust
-cache::put_many([("user:1:name", "Taylor"), ("user:2:name", "Abigail")], 10.minutes()).await?;
+cache::put_many([("user:1:name", "Taylor"), ("user:2:name", "Nuno")], 10.minutes()).await?;
 
 cache::touch("report:monthly", 30.minutes()).await?;
 ```

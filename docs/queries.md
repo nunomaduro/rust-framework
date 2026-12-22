@@ -788,7 +788,7 @@ To insert multiple rows in a single statement, pass an array or `Vec` of `values
 db::table("users")
     .insert([
         values! { name: "Taylor", votes: 0 },
-        values! { name: "Abigail", votes: 3 },
+        values! { name: "Nuno", votes: 3 },
     ])
     .await?;
 ```
@@ -796,7 +796,7 @@ db::table("users")
 When the rows come from a dynamic collection like a `Vec`, map each item into `values!` and collect into a `Vec`:
 
 ```rust
-let emails = vec!["taylor@example.com", "abigail@example.com", "jess@example.com"];
+let emails = vec!["taylor@example.com", "nuno@example.com", "jess@example.com"];
 
 let rows: Vec<_> = emails
     .iter()
@@ -820,7 +820,7 @@ To skip rows that would violate a unique constraint, use `insert_or_ignore`:
 db::table("users")
     .insert_or_ignore([
         values! { id: 1, email: "taylor@example.com" },
-        values! { id: 2, email: "abigail@example.com" },
+        values! { id: 2, email: "nuno@example.com" },
     ])
     .await?;
 ```

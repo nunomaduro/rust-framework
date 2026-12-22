@@ -959,8 +959,8 @@ You may also insert a parent and its related models in a single `create!` call b
 let post = create!(Post {
     title: "Hello",
     user: User {
-        name: "Abigail",
-        email: "abigail@laravel.com",
+        name: "Nuno",
+        email: "nuno@laravel.com",
         password: "secret",
     },
 })
