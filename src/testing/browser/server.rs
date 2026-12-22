@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use ::url::{Origin, Position, Url};
 use axum::body::Body;
+use axum::serve::ListenerExt as _;
 use http::header;
 use serde_json::{Map, Value};
 use tokio::sync::{OnceCell, oneshot};
@@ -110,9 +111,18 @@ impl Host {
         let visits = Arc::new(Visits::default());
         let router = router(application, Arc::clone(&visits));
         let (stop, stopped) = oneshot::channel::<()>();
-        tokio::spawn(crate::foundation::serve_for_testing(listener, router, async {
-            let _ = stopped.await;
-        }));
+        // Send each response chunk as soon as it's written, as the application's own server does...
+        let listener = listener.tap_io(|stream| {
+            let _ = stream.set_nodelay(true);
+        });
+        let service = router.into_make_service_with_connect_info::<SocketAddr>();
+        tokio::spawn(
+            axum::serve(listener, service)
+                .with_graceful_shutdown(async {
+                    let _ = stopped.await;
+                })
+                .into_future(),
+        );
 
         Self {
             origin,

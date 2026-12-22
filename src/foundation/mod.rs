@@ -33,7 +33,6 @@ pub(crate) use crate::console::signals::shutdown_signal;
 pub(crate) use laravel_core::foundation::{cloud, shutdown, telemetry};
 
 pub(crate) use self::boot::Boot;
-pub(crate) use self::connections::serve_for_testing;
 pub use self::inspiring::Inspiring;
 use self::kernel::Kernel;
 pub(crate) use self::kernel::RecordRoot;
