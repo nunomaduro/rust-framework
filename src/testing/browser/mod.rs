@@ -622,7 +622,7 @@ impl Page {
 
 /// Steps that check the page's URL. Each retries until it passes or 5 seconds pass.
 ///
-/// In the URL, scheme, host, port, path, or fragment that an `_is` assertion expects, `*` matches
+/// In the URL, scheme, host, path, or fragment that an `_is` assertion expects, `*` matches
 /// anything, as in `assert_path_is("/users/*/edit")`. The `_is_not` assertions compare exactly.
 impl Page {
     checks! {
@@ -637,11 +637,28 @@ impl Page {
         assert_host_is(host) => "hostIs";
         /// Assert that the page's host isn't `host`.
         assert_host_is_not(host) => "hostIsNot";
-        /// Assert that the page's port is `port`. A URL without a port has its scheme's default
-        /// port.
-        assert_port_is(port) => "portIs";
-        /// Assert that the page's port isn't `port`.
-        assert_port_is_not(port) => "portIsNot";
+    }
+
+    /// Assert that the page's port is `port`. A URL without a port has its scheme's default
+    /// port.
+    #[track_caller]
+    #[must_use = "a page step does nothing unless the page is awaited"]
+    pub fn assert_port_is(&self, port: u16) -> &Self {
+        self.expect(format!("assert_port_is({port})"), "portIs", json!([port.to_string()]))
+    }
+
+    /// Assert that the page's port isn't `port`.
+    #[track_caller]
+    #[must_use = "a page step does nothing unless the page is awaited"]
+    pub fn assert_port_is_not(&self, port: u16) -> &Self {
+        self.expect(
+            format!("assert_port_is_not({port})"),
+            "portIsNot",
+            json!([port.to_string()]),
+        )
+    }
+
+    checks! {
         /// Assert that the page's path is `path`, such as `/dashboard`.
         assert_path_is(path) => "pathIs";
         /// Assert that the page's path isn't `path`.
@@ -900,8 +917,8 @@ impl Page {
     /// server, as with [`Application::visit`].
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn navigate(&self, url: &str) -> &Self {
-        let url = self.browser.resolve(url);
+    pub fn navigate(&self, url: impl AsRef<str>) -> &Self {
+        let url = self.browser.resolve(url.as_ref());
 
         self.then(call("navigate", &[&url]), Kind::Navigate(url))
     }

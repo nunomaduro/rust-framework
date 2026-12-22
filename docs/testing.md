@@ -1332,7 +1332,7 @@ page.assert_script("window.cart.items.length", 2).await;
 <a name="url-assertions"></a>
 #### URL assertions
 
-`assert_url_is`, `assert_path_is`, `assert_path_is_not`, `assert_path_begins_with`, `assert_path_ends_with`, and `assert_path_contains` check the page's URL and path. `assert_scheme_is`, `assert_host_is`, and `assert_port_is` check its parts, each with an `_is_not` form, and `assert_fragment_is`, `assert_fragment_begins_with`, and `assert_fragment_is_not` its fragment. `assert_query_string_has(name, value)`, `assert_query_string_present`, and `assert_query_string_missing` check its query string. In the URL, path, scheme, host, port, or fragment that an `_is` assertion expects, `*` matches anything, while the `_is_not` assertions compare exactly:
+`assert_url_is`, `assert_path_is`, `assert_path_is_not`, `assert_path_begins_with`, `assert_path_ends_with`, and `assert_path_contains` check the page's URL and path. `assert_scheme_is`, `assert_host_is`, and `assert_port_is` check its parts, each with an `_is_not` form, and `assert_fragment_is`, `assert_fragment_begins_with`, and `assert_fragment_is_not` its fragment. `assert_query_string_has(name, value)`, `assert_query_string_present`, and `assert_query_string_missing` check its query string. In the URL, path, scheme, host, or fragment that an `_is` assertion expects, `*` matches anything, while the `_is_not` assertions compare exactly:
 
 ```rust
 page.assert_path_is("/users/*/edit").await;

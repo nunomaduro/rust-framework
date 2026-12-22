@@ -103,14 +103,14 @@ fn may_assert_the_scheme_host_and_port() {
     browse(pages(), async |app: Application| {
         let page = app.visit("/test-url").await;
         let origin = origin(&page).await;
-        let port = origin.rsplit(':').next().unwrap().to_owned();
-        assert_ne!(port, "9999");
+        let port: u16 = origin.rsplit(':').next().unwrap().parse().unwrap();
+        assert_ne!(port, 9999);
         page.assert_scheme_is("http")
             .assert_scheme_is_not("https")
             .assert_host_is("127.0.0.1")
             .assert_host_is_not("wrong-host.com")
-            .assert_port_is(&port)
-            .assert_port_is_not("9999")
+            .assert_port_is(port)
+            .assert_port_is_not(9999)
             .await;
     });
 }
@@ -151,7 +151,7 @@ fn may_fail_when_asserting_the_host_is_not_but_it_is() {
 #[should_panic(expected = "expected the port to be `9999`, but it's `")]
 fn may_fail_when_asserting_the_port_but_it_differs() {
     browse(pages(), async |app: Application| {
-        app.visit("/test-url").await.assert_port_is("9999").await;
+        app.visit("/test-url").await.assert_port_is(9999).await;
     });
 }
 
@@ -159,10 +159,10 @@ fn may_fail_when_asserting_the_port_but_it_differs() {
 fn may_fail_when_asserting_the_port_is_not_but_it_is() {
     browse(pages(), async |app: Application| {
         let page = app.visit("/test-url").await;
-        let port = origin(&page).await.rsplit(':').next().unwrap().to_owned();
+        let port: u16 = origin(&page).await.rsplit(':').next().unwrap().parse().unwrap();
         let expected = format!("expected the port not to be `{port}`, but it is");
         let (message, _) = failure(async move {
-            page.assert_port_is_not(&port).await;
+            page.assert_port_is_not(port).await;
         })
         .await;
         assert!(message.contains(&expected), "{message}");
@@ -180,7 +180,7 @@ fn may_assert_the_path() {
             .assert_path_begins_with("/test")
             .assert_path_ends_with("/path")
             .assert_path_contains("nested")
-            .navigate("/users/42/edit")
+            .navigate(format!("/users/{}/edit", 42))
             .assert_path_is("/users/*/edit")
             .await;
     });
