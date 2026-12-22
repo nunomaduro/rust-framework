@@ -21,9 +21,9 @@ use jiff::ZonedDateTimeArithmetic;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-#[doc(hidden)]
-pub use self::guard::{__login_session, AuthCache, RequestUser};
 pub use self::guard::{Auth, Authenticated, PendingAttempt, PendingLogin};
+#[doc(hidden)]
+pub use self::guard::{AuthCache, RequestUser, login_session};
 use self::guard::{ErasedGuestUser, ErasedRequestUser};
 #[doc(hidden)]
 pub use self::middleware::unauthenticated;

@@ -285,7 +285,6 @@ jobs:
         with:
           node-version: 24
 
-      # `agent-browser install --with-deps` installs the system libraries that Chrome headless shell needs too.
       - name: Install agent-browser and Chrome headless shell
         run: |
           npm i -g agent-browser@0.45.1
@@ -306,7 +305,6 @@ jobs:
         with:
           name: browser-screenshots
           path: ~/.agent-browser/laravel-rust-browsers/screenshots
-          # The screenshots are below a directory whose name starts with a dot.
           include-hidden-files: true
           if-no-files-found: ignore
 

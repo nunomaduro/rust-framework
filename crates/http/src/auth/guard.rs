@@ -350,7 +350,7 @@ impl<Id> Stored<Id> {
 ///
 /// Panics when the user's ID can't be serialized.
 #[doc(hidden)]
-pub fn __login_session<U: Authenticatable>(
+pub fn login_session<U: Authenticatable>(
     user: &U,
     encrypter: &Encrypter,
 ) -> serde_json::Map<String, serde_json::Value> {

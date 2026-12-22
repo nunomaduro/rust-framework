@@ -122,7 +122,7 @@ impl PendingPage {
             .application
             .encrypter()
             .unwrap_or_else(|error| panic!("`acting_as` signs the user's session with `APP_KEY`: {error}"));
-        self.login = Some(crate::auth::__login_session(user, encrypter));
+        self.login = Some(crate::auth::login_session(user, encrypter));
         self
     }
 
