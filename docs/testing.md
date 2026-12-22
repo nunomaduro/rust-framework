@@ -1299,10 +1299,14 @@ let quantity = page.value("quantity").await;
 let href = page.attribute("a.checkout", "href").await; // Option<String>
 let url = page.url().await;
 let html = page.content().await;
-let theme = page.script("localStorage.getItem('theme')").await; // serde_json::Value
+let theme: String = page.script("localStorage.getItem('theme')").await;
 ```
 
-`text`, `value`, and `attribute` wait for their element as assertions do. `script` runs once, and accepts an expression, a function, or a body that starts with `return`.
+`text`, `value`, and `attribute` wait for their element as assertions do. `script` runs once, and accepts an expression, a function, or a body that starts with `return`. It reads the script's value, as JSON, into the type you ask for, such as a `String`, a `bool`, a `Vec<String>`, or a struct that derives `Deserialize`, and fails the test when the value doesn't fit. To run a script only for what it does, ask for a `serde_json::Value`, which takes any value:
+
+```rust
+page.script::<serde_json::Value>("window.scrollTo(0, 0)").await;
+```
 
 <a name="browser-assertions"></a>
 ### Browser assertions

@@ -4,7 +4,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use laravel::Application;
 use laravel::axum::response::Html;
 use laravel::routing::Params;
-use serde_json::json;
 
 use crate::browser_support::{browse, failure, routes};
 
@@ -33,9 +32,7 @@ fn pages() -> Application {
 
 /// The origin of the test's server, such as `http://127.0.0.1:41723`.
 async fn origin(page: &laravel::testing::Page) -> String {
-    let origin = page.script("location.origin").await;
-
-    origin.as_str().expect("the origin is a string").to_owned()
+    page.script("location.origin").await
 }
 
 #[test]
@@ -543,6 +540,6 @@ fn goes_back_and_forward_only_once_when_the_page_is_slow() {
         assert_eq!(page.text("#page").await, "/page-b 3");
         let loads: Vec<usize> = counted.iter().map(|load| load.load(Ordering::SeqCst)).collect();
         assert_eq!(loads, [2, 3, 1]);
-        assert_eq!(page.script("location.pathname").await, json!("/page-b"));
+        assert_eq!(page.script::<String>("location.pathname").await, "/page-b");
     });
 }

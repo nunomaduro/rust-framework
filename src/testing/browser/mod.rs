@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 use tokio::time::Instant;
 
@@ -971,21 +972,40 @@ impl Page {
         self.read_string("content()".to_owned(), "content", json!([]))
     }
 
-    /// Run JavaScript in the page once and return its value as JSON, such as
-    /// `page.script("localStorage.getItem('theme')")`. The script may be an expression, a
-    /// function, or a body that starts with `return`. A promise is awaited.
+    /// Run JavaScript in the page once and return its value as a `T`, which is read from the
+    /// value's JSON. The script may be an expression, a function, or a body that starts with
+    /// `return`. A promise is awaited.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::prelude::*;
+    /// # async fn test(page: laravel::testing::Page) {
+    /// let theme: String = page.script("localStorage.getItem('theme')").await;
+    /// let items: Vec<String> = page.script("window.cart.items.map((item) => item.name)").await;
+    /// # }
+    /// ```
+    ///
+    /// To run a script only for what it does, read its value as a [`serde_json::Value`], as in
+    /// `page.script::<Value>("window.scrollTo(0, 0)")`.
     #[track_caller]
-    pub fn script(&self, script: &str) -> impl Future<Output = Value> + Send + '_ {
+    pub fn script<T: DeserializeOwned>(&self, script: &str) -> impl Future<Output = T> + Send + '_ {
         let location = Location::caller();
         let title = format!("script({script:?})");
         let source = javascript(script);
 
         async move {
             self.run_queued().await;
-            match self.browser.driver.eval(&source).await {
-                Ok(value) => value,
-                Err(failure) => self.fail(&title, location, failure).await,
-            }
+            let failure = match self.browser.driver.eval(&source).await {
+                Ok(value) => match T::deserialize(&value) {
+                    Ok(value) => return value,
+                    Err(error) => format!(
+                        "expected the script to return a `{}`, but it returned `{value}`: {error}",
+                        std::any::type_name::<T>()
+                    ),
+                },
+                Err(failure) => failure,
+            };
+
+            self.fail(&title, location, failure).await
         }
     }
 

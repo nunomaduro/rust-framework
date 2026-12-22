@@ -146,7 +146,7 @@ fn a_click_on_a_slow_form_posts_once_to_a_swapped_service() {
         let saves = app.swap(Saves::default());
         let page = app.visit("/").await;
         page.click("Save").await;
-        assert_eq!(page.script("location.pathname").await, serde_json::json!("/saved"));
+        assert_eq!(page.script::<String>("location.pathname").await, "/saved");
         page.assert_see("Saved 1 times").await;
         assert_eq!(saves.0.load(Ordering::SeqCst), 1);
     });

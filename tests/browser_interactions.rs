@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use laravel::Application;
 use laravel::axum::response::Html;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::browser_support::{browse, html, routes};
 use crate::support::TempDir;
@@ -217,7 +217,8 @@ fn a_click_reaches_a_link_that_wraps_across_lines() {
 fn a_click_leaves_the_scroll_alone_when_its_element_is_reachable() {
     browse(html(SCROLL_BOX), async |app: Application| {
         let page = app.visit("/").await;
-        page.script("document.getElementById('box').scrollTop = 30").await;
+        page.script::<Value>("document.getElementById('box').scrollTop = 30")
+            .await;
 
         page.click("Button 3")
             .assert_see_in("#clicked", "clicked 3")
@@ -348,7 +349,7 @@ fn may_type_in_slowly_after_what_the_field_holds() {
             let elapsed = started.elapsed();
 
             assert_eq!(page.value("#name").await, "Hi John Doe");
-            assert_eq!(page.script("window.keys").await, json!(8));
+            assert_eq!(page.script::<u32>("window.keys").await, 8);
             assert!(
                 elapsed >= Duration::from_millis(700),
                 "8 keys 100 ms apart took only {elapsed:?}"
@@ -368,7 +369,7 @@ fn type_in_slowly_types_non_ascii_characters_and_a_newline_into_a_textarea() {
             let page = app.visit("/").await;
             page.type_in_slowly("#message", "héllo\nwörld ✓").await;
             assert_eq!(page.value("#message").await, "Hi héllo\nwörld ✓");
-            assert_eq!(page.script("window.enters").await, json!(1));
+            assert_eq!(page.script::<u32>("window.enters").await, 1);
         },
     );
 }
@@ -779,14 +780,14 @@ fn may_check_a_checkbox_whether_or_not_it_is_checked() {
             let page = app.visit("/").await;
             page.check("terms").check("news").await;
             assert_eq!(
-                page.script("() => document.querySelector('input[name=terms]').checked")
+                page.script::<bool>("() => document.querySelector('input[name=terms]').checked")
                     .await,
-                json!(true)
+                true
             );
             assert_eq!(
-                page.script("() => document.querySelector('input[name=news]').checked")
+                page.script::<bool>("() => document.querySelector('input[name=news]').checked")
                     .await,
-                json!(true)
+                true
             );
         },
     );
@@ -803,12 +804,12 @@ fn may_check_a_checkbox_with_a_specific_value() {
             let page = app.visit("/").await;
             page.check(r#"input[name="options[]"][value="2"]"#).await;
             assert_eq!(
-                page.script("document.querySelector('#option2').checked").await,
-                json!(true)
+                page.script::<bool>("document.querySelector('#option2').checked").await,
+                true
             );
             assert_eq!(
-                page.script("document.querySelector('#option1').checked").await,
-                json!(false)
+                page.script::<bool>("document.querySelector('#option1').checked").await,
+                false
             );
         },
     );
@@ -822,12 +823,12 @@ fn may_uncheck_a_checkbox_whether_or_not_it_is_checked() {
             let page = app.visit("/").await;
             page.uncheck("terms").uncheck("news").await;
             assert_eq!(
-                page.script("document.querySelector('#terms').checked").await,
-                json!(false)
+                page.script::<bool>("document.querySelector('#terms').checked").await,
+                false
             );
             assert_eq!(
-                page.script("document.querySelector('#news').checked").await,
-                json!(false)
+                page.script::<bool>("document.querySelector('#news').checked").await,
+                false
             );
         },
     );
@@ -844,12 +845,12 @@ fn may_uncheck_a_checkbox_with_a_specific_value() {
             let page = app.visit("/").await;
             page.uncheck("input[name=options][value='2']").await;
             assert_eq!(
-                page.script("document.querySelector('#option1').checked").await,
-                json!(true)
+                page.script::<bool>("document.querySelector('#option1').checked").await,
+                true
             );
             assert_eq!(
-                page.script("document.querySelector('#option2').checked").await,
-                json!(false)
+                page.script::<bool>("document.querySelector('#option2').checked").await,
+                false
             );
         },
     );
@@ -867,20 +868,20 @@ fn may_select_a_radio_button_by_name_and_by_id() {
             let page = app.visit("/").await;
             page.radio("gender", "female").radio("#option2", "2").await;
             assert_eq!(
-                page.script("document.querySelector('#female').checked").await,
-                json!(true)
+                page.script::<bool>("document.querySelector('#female').checked").await,
+                true
             );
             assert_eq!(
-                page.script("document.querySelector('#male').checked").await,
-                json!(false)
+                page.script::<bool>("document.querySelector('#male').checked").await,
+                false
             );
             assert_eq!(
-                page.script("document.querySelector('#option2').checked").await,
-                json!(true)
+                page.script::<bool>("document.querySelector('#option2').checked").await,
+                true
             );
             assert_eq!(
-                page.script("document.querySelector('#option1').checked").await,
-                json!(false)
+                page.script::<bool>("document.querySelector('#option1').checked").await,
+                false
             );
         },
     );
@@ -922,12 +923,12 @@ fn may_select_multiple_options() {
         async |app: Application| {
             let page = app.visit("/").await;
             page.select("countries", ["us", "Mexico"]).await;
-            let selected = page
+            let selected: Vec<String> = page
                 .script(
                     "() => Array.from(document.querySelector('#countries').options).filter(option => option.selected).map(option => option.value)",
                 )
                 .await;
-            assert_eq!(selected, json!(["us", "mx"]));
+            assert_eq!(selected, ["us", "mx"]);
         },
     );
 }
@@ -945,12 +946,12 @@ fn may_select_options_that_look_like_options() {
         async |app: Application| {
             let page = app.visit("/").await;
             page.select("sizes", ["-v", "--headed", "-- Large --"]).await;
-            let selected = page
+            let selected: Vec<String> = page
                 .script(
                     "() => Array.from(document.querySelector('#sizes').options).filter(option => option.selected).map(option => option.value)",
                 )
                 .await;
-            assert_eq!(selected, json!(["-v", "--headed", "large"]));
+            assert_eq!(selected, ["-v", "--headed", "large"]);
         },
     );
 }
@@ -1011,8 +1012,8 @@ fn keys_wait_for_the_navigation_they_start() {
         async |app: Application| {
             let page = app.visit("/").await;
             page.fill("q", "rust").keys("q", "Enter").await;
-            let url = page.script("location.pathname + location.search").await;
-            assert_eq!(url, json!("/search?q=rust"));
+            let url: String = page.script("location.pathname + location.search").await;
+            assert_eq!(url, "/search?q=rust");
         },
     );
 }
@@ -1176,7 +1177,7 @@ fn a_window_that_closes_while_a_script_runs_returns_the_test_to_the_opener() {
         let page = app.visit("/").await;
         page.click("Open the helper").click("Close soon").await;
         let started = Instant::now();
-        page.script("() => new Promise((resolve) => setTimeout(resolve, 500))")
+        page.script::<Value>("() => new Promise((resolve) => setTimeout(resolve, 500))")
             .await;
         page.assert_path_is("/").assert_see_in("#said", "Later 1").await;
 
@@ -1201,10 +1202,10 @@ fn may_attach_a_file_by_name_and_by_id() {
             page.attach("avatar", files.join("avatar.txt"))
                 .attach("#cv", files.join("cv.txt"))
                 .await;
-            let names = page
+            let names: (String, u64) = page
                 .script("() => [document.querySelector('[name=avatar]').files[0].name, document.querySelector('#cv').files[0].size]")
                 .await;
-            assert_eq!(names, json!(["avatar.txt", 13]));
+            assert_eq!(names, ("avatar.txt".to_owned(), 13));
         },
     );
 }
@@ -1216,10 +1217,10 @@ fn attach_resolves_a_relative_path_against_the_base_path() {
         async |app: Application| {
             let page = app.visit("/").await;
             page.attach("manifest", "Cargo.toml").await;
-            let name = page
+            let name: String = page
                 .script("document.querySelector('[name=manifest]').files[0].name")
                 .await;
-            assert_eq!(name, json!("Cargo.toml"));
+            assert_eq!(name, "Cargo.toml");
         },
     );
 }
@@ -1233,10 +1234,10 @@ fn may_attach_several_files_to_a_multiple_file_input() {
             let page = app.visit("/").await;
             page.attach_files("photos[]", [files.join("one.txt"), files.join("two.txt")])
                 .await;
-            let names = page
+            let names: Vec<String> = page
                 .script("[...document.querySelector('input').files].map((file) => file.name)")
                 .await;
-            assert_eq!(names, json!(["one.txt", "two.txt"]));
+            assert_eq!(names, ["one.txt", "two.txt"]);
         },
     );
 }
@@ -1310,12 +1311,30 @@ fn may_run_a_script_on_the_page() {
     browse(html(r#"<span id="value">Hello</span>"#), async |app: Application| {
         let page = app.visit("/").await;
         assert_eq!(
-            page.script(r#"() => document.getElementById("value").textContent"#)
+            page.script::<String>(r#"() => document.getElementById("value").textContent"#)
                 .await,
-            json!("Hello")
+            "Hello"
         );
-        assert_eq!(page.script("return 40 + 2").await, json!(42));
-        assert_eq!(page.script("Promise.resolve('awaited')").await, json!("awaited"));
+        assert_eq!(page.script::<u32>("return 40 + 2").await, 42);
+        assert_eq!(page.script::<String>("Promise.resolve('awaited')").await, "awaited");
+    });
+}
+
+#[test]
+fn may_fail_when_a_script_returns_another_type() {
+    browse(html("<p>Hello</p>"), async |app: Application| {
+        let page = app.visit("/").await;
+        let (message, _) = crate::browser_support::failure(async move {
+            page.script::<u32>("document.title").await;
+        })
+        .await;
+
+        assert!(
+            message.contains(
+                "`script(\"document.title\")` failed: expected the script to return a `u32`, but it returned `\"\"`"
+            ),
+            "{message}"
+        );
     });
 }
 
@@ -1323,7 +1342,7 @@ fn may_run_a_script_on_the_page() {
 fn runs_a_script_only_once_when_it_takes_longer_than_a_second() {
     browse(html("<script>window.runs = 0;</script>"), async |app: Application| {
         let page = app.visit("/").await;
-        page.script(
+        page.script::<Value>(
             "() => {
                 window.runs += 1;
                 const until = performance.now() + 1500;
@@ -1331,7 +1350,7 @@ fn runs_a_script_only_once_when_it_takes_longer_than_a_second() {
             }",
         )
         .await;
-        assert_eq!(page.script("() => window.runs").await, json!(1));
+        assert_eq!(page.script::<u32>("() => window.runs").await, 1);
     });
 }
 
@@ -1370,7 +1389,7 @@ fn may_set_the_viewport_size() {
                 .assert_see("Only visible on mobile")
                 .resize(800, 1200)
                 .await;
-            let size = page
+            let size: Value = page
                 .script("() => ({ width: window.innerWidth, height: window.innerHeight })")
                 .await;
             assert_eq!(size, json!({ "width": 800, "height": 1200 }));
