@@ -155,7 +155,13 @@ impl PendingPage {
             .application
             .encrypter()
             .unwrap_or_else(|error| panic!("`acting_as` signs the user's session with `APP_KEY`: {error}"));
-        self.login = Some(crate::auth::login_session(user, encrypter));
+        // The guard's own session format, which `Auth::login` stores...
+        let password = user.auth_password().map_or("", |hash| hash.as_str());
+        let stored = serde_json::json!({
+            "id": user.auth_id(),
+            "fingerprint": crate::crypt::hmac::sign(encrypter.key(), [password]),
+        });
+        self.login = Some(Map::from_iter([("_auth.web".to_owned(), stored)]));
         self
     }
 

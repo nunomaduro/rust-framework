@@ -23,7 +23,7 @@ use serde::de::DeserializeOwned;
 
 pub use self::guard::{Auth, Authenticated, PendingAttempt, PendingLogin};
 #[doc(hidden)]
-pub use self::guard::{AuthCache, RequestUser, login_session};
+pub use self::guard::{AuthCache, RequestUser};
 use self::guard::{ErasedGuestUser, ErasedRequestUser};
 #[doc(hidden)]
 pub use self::middleware::unauthenticated;
