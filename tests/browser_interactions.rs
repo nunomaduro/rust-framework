@@ -44,6 +44,33 @@ fn may_append_text_to_a_textarea() {
 }
 
 #[test]
+fn typed_values_may_be_owned_strings() {
+    browse(
+        html(
+            r#"<input id="name" name="name" type="text">
+            <textarea id="message" name="message"></textarea>
+            <button onclick="document.title = prompt('Title?')">Rename</button>"#,
+        ),
+        async |app: Application| {
+            let name = String::from("John");
+            let page = app.visit("/").await;
+
+            page.fill("#name", &name)
+                .append("#name", format!(" {}", "Doe"))
+                .type_in("#message", name.clone())
+                .type_in_slowly("#message", String::from("!"))
+                .press("Rename")
+                .accept_prompt(format!("Hello {name}"))
+                .assert_title("Hello John")
+                .await;
+
+            assert_eq!(page.value("#name").await, "John Doe");
+            assert_eq!(page.value("#message").await, "John!");
+        },
+    );
+}
+
+#[test]
 fn may_clear_an_input_field() {
     browse(
         html(r#"<input id="name" name="name" type="text" value="John Doe">"#),

@@ -588,7 +588,9 @@ impl Page {
     /// `text`. Fails when the open dialog is a `confirm`, which has nowhere to type.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn accept_prompt(&self, text: &str) -> &Self {
+    pub fn accept_prompt(&self, text: impl AsRef<str>) -> &Self {
+        let text = text.as_ref();
+
         self.then(
             call("accept_prompt", &[text]),
             Kind::AnswerDialog(Answer::AcceptPrompt(text.to_owned())),
@@ -810,14 +812,18 @@ impl Page {
     /// inputs, which can't be typed into, get the value as a person picking it would give it.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn fill(&self, field: &str, value: &str) -> &Self {
+    pub fn fill(&self, field: &str, value: impl AsRef<str>) -> &Self {
+        let value = value.as_ref();
+
         self.act(call("fill", &[field, value]), field, Action::Fill(value.to_owned()))
     }
 
     /// Replace the value of the field matching `field` with `value`, as [`fill`](Self::fill) does.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn type_in(&self, field: &str, value: &str) -> &Self {
+    pub fn type_in(&self, field: &str, value: impl AsRef<str>) -> &Self {
+        let value = value.as_ref();
+
         self.act(call("type_in", &[field, value]), field, Action::Fill(value.to_owned()))
     }
 
@@ -826,7 +832,9 @@ impl Page {
     /// moves the focus to the next field.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn type_in_slowly(&self, field: &str, value: &str) -> &Self {
+    pub fn type_in_slowly(&self, field: &str, value: impl AsRef<str>) -> &Self {
+        let value = value.as_ref();
+
         self.act(
             call("type_in_slowly", &[field, value]),
             field,
@@ -837,7 +845,9 @@ impl Page {
     /// Add `value` to the end of the value of the field matching `field`.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn append(&self, field: &str, value: &str) -> &Self {
+    pub fn append(&self, field: &str, value: impl AsRef<str>) -> &Self {
+        let value = value.as_ref();
+
         self.act(call("append", &[field, value]), field, Action::Append(value.to_owned()))
     }
 
