@@ -139,7 +139,6 @@ const RE_RENDERS: &str = r#"<button onclick="window.presses = (window.presses ??
 fn a_click_finds_its_element_again_when_the_page_re_renders_it() {
     browse(html(RE_RENDERS), async |app: Application| {
         app.visit("/")
-            .await
             .click("Go")
             .assert_see_in("#clicks", "clicked 1")
             .assert_script("window.presses", 1)
@@ -162,7 +161,6 @@ const SCROLL_BOX: &str = r#"<div id="box" style="height: 200px; overflow: auto">
 fn a_click_scrolls_its_element_into_view_inside_a_scrolled_container() {
     browse(html(SCROLL_BOX), async |app: Application| {
         app.visit("/")
-            .await
             .click("Button 12")
             .assert_see_in("#clicked", "clicked 12")
             .assert_script("document.getElementById('box').scrollTop > 0", true)
@@ -182,7 +180,6 @@ fn a_click_scrolls_its_element_out_from_under_a_fixed_bar() {
         ),
         async |app: Application| {
             app.visit("/")
-                .await
                 .click("Under the bar")
                 .assert_see_in("#clicked", "clicked")
                 .await;
@@ -237,7 +234,6 @@ fn fill_sets_inputs_that_typing_cannot_fill() {
         ),
         async |app: Application| {
             app.visit("/")
-                .await
                 .fill("birthday", "1990-05-17")
                 .fill("alarm", "07:30")
                 .fill("meeting", "2026-12-19T09:15")
@@ -260,7 +256,7 @@ fn filling_a_date_input_with_an_invalid_date_fails() {
     browse(
         html(r#"<input name="birthday" type="date">"#),
         async |app: Application| {
-            app.visit("/").await.fill("birthday", "1990-13-45").await;
+            app.visit("/").fill("birthday", "1990-13-45").await;
         },
     );
 }
@@ -288,7 +284,6 @@ const CONTROLLED: &str = r#"<input id="search" value="plants"><textarea id="note
 fn clear_empties_a_controlled_field_so_its_page_sees_it() {
     browse(html(CONTROLLED), async |app: Application| {
         app.visit("/")
-            .await
             .clear("search")
             .fill("notes", "")
             .assert_value("search", "")
@@ -443,7 +438,6 @@ fn may_click_a_link() {
         }),
         async |app: Application| {
             app.visit("/")
-                .await
                 .assert_path_is("/")
                 .click("About Us")
                 .assert_path_is("/about")
@@ -472,7 +466,6 @@ fn may_click_a_javascript_link_that_takes_a_few_milliseconds_to_redirect() {
         }),
         async |app: Application| {
             app.visit("/")
-                .await
                 .click("Click About")
                 .assert_path_is("/about")
                 .assert_see("About Page")
@@ -491,7 +484,7 @@ fn may_click_a_link_with_an_id_selector() {
             route.get("/about", || async { Html("About Page") });
         }),
         async |app: Application| {
-            app.visit("/").await.click("#about-link").assert_see("About Page").await;
+            app.visit("/").click("#about-link").assert_see("About Page").await;
         },
     );
 }
@@ -656,7 +649,6 @@ fn can_assert_a_context_menu_opens_on_right_click() {
         ),
         async |app: Application| {
             app.visit("/")
-                .await
                 .assert_missing("#context-menu")
                 .assert_dont_see("Copy")
                 .assert_dont_see("Properties")
@@ -865,7 +857,6 @@ fn may_select_an_option_by_value_or_label() {
         ),
         async |app: Application| {
             app.visit("/")
-                .await
                 .assert_value("@my-country-field", "us")
                 .select("country", "ca")
                 .assert_value("country", "ca")
@@ -933,7 +924,7 @@ fn may_not_select_an_option_that_does_not_exist() {
             </select>"#,
         ),
         async |app: Application| {
-            app.visit("/").await.select("country", "fr").await;
+            app.visit("/").select("country", "fr").await;
         },
     );
 }
@@ -997,7 +988,6 @@ fn may_hover_an_element() {
         ),
         async |app: Application| {
             app.visit("/")
-                .await
                 .assert_see("before")
                 .assert_dont_see("after")
                 .hover("#switch-text")
@@ -1216,7 +1206,6 @@ fn attaching_files_fails_when_one_is_missing() {
         async |app: Application| {
             let files = TempDir::with_files("browser-attach-missing", &[("one.txt", "1")]);
             app.visit("/")
-                .await
                 .attach("photos", [files.join("one.txt"), files.join("two.txt")])
                 .await;
         },
@@ -1382,7 +1371,6 @@ fn dialogs() -> Application {
 fn may_accept_or_dismiss_a_confirm_dialog() {
     browse(dialogs(), async |app: Application| {
         app.visit("/")
-            .await
             .press("Delete")
             .assert_dialog_opened("Delete it?")
             .accept_dialog()
@@ -1398,7 +1386,6 @@ fn may_accept_or_dismiss_a_confirm_dialog() {
 fn may_type_in_a_prompt_or_keep_its_default() {
     browse(dialogs(), async |app: Application| {
         app.visit("/")
-            .await
             .press("Rename")
             .assert_dialog_opened("Your name?")
             .accept_prompt("Taylor")
@@ -1418,7 +1405,7 @@ fn may_type_in_a_prompt_or_keep_its_default() {
 fn accepting_a_prompt_fails_when_the_dialog_is_a_confirm() {
     browse(dialogs(), async |app: Application| {
         let (message, _) = crate::browser_support::failure(async move {
-            app.visit("/").await.press("Delete").accept_prompt("Taylor").await;
+            app.visit("/").press("Delete").accept_prompt("Taylor").await;
         })
         .await;
 
@@ -1433,7 +1420,6 @@ fn accepting_a_prompt_fails_when_the_dialog_is_a_confirm() {
 fn waits_for_a_dialog_that_opens_later() {
     browse(dialogs(), async |app: Application| {
         app.visit("/")
-            .await
             .press("Later")
             .assert_dialog_opened("Still there?")
             .accept_dialog()
@@ -1446,7 +1432,6 @@ fn waits_for_a_dialog_that_opens_later() {
 fn accepting_a_confirm_follows_the_link_it_guards() {
     browse(dialogs(), async |app: Application| {
         app.visit("/")
-            .await
             .click("Leave")
             .dismiss_dialog()
             .assert_path_is("/")
@@ -1462,7 +1447,6 @@ fn accepting_a_confirm_follows_the_link_it_guards() {
 fn an_alert_closes_by_itself() {
     browse(dialogs(), async |app: Application| {
         app.visit("/")
-            .await
             .press("Save")
             .assert_see_in("#out", "after the alert")
             .await;
@@ -1540,7 +1524,6 @@ fn tabs() -> Application {
 fn may_switch_between_the_tabs_a_test_opened() {
     browse(tabs(), async |app: Application| {
         app.visit("/")
-            .await
             .click("Read more")
             .assert_path_is("/other")
             .assert_tab_count(2)
@@ -1557,7 +1540,6 @@ fn may_switch_between_the_tabs_a_test_opened() {
 fn the_opener_may_close_a_window_the_test_left() {
     browse(tabs(), async |app: Application| {
         app.visit("/")
-            .await
             .press("Open the helper")
             .assert_see("Another page")
             .switch_to_tab(0)
@@ -1620,7 +1602,6 @@ fn frames() -> Application {
 fn steps_within_a_frame_act_in_its_page() {
     browse(frames(), async |app: Application| {
         app.visit("/")
-            .await
             .assert_dont_see("Inside the frame")
             .within_frame("#widget", |frame| {
                 frame

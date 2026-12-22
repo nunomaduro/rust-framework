@@ -53,7 +53,7 @@ fn may_assert_the_current_url_in_full_by_path_and_with_wildcards() {
 #[should_panic(expected = "expected the path to be `/wrong-path`, but it's `/login`")]
 fn may_fail_when_asserting_a_url_path_that_does_not_match() {
     browse(pages(), async |app: Application| {
-        app.visit("/login").await.assert_url_is("/wrong-path").await;
+        app.visit("/login").assert_url_is("/wrong-path").await;
     });
 }
 
@@ -61,7 +61,7 @@ fn may_fail_when_asserting_a_url_path_that_does_not_match() {
 #[should_panic(expected = "expected the URL to be `*://*/wrong-path`, but it's `http://127.0.0.1:")]
 fn may_fail_when_asserting_a_wildcard_url_that_does_not_match() {
     browse(pages(), async |app: Application| {
-        app.visit("/login").await.assert_url_is("*://*/wrong-path").await;
+        app.visit("/login").assert_url_is("*://*/wrong-path").await;
     });
 }
 
@@ -119,7 +119,7 @@ fn may_assert_the_scheme_host_and_port() {
 #[should_panic(expected = "expected the scheme to be `https`, but it's `http`")]
 fn may_fail_when_asserting_the_scheme_but_it_differs() {
     browse(pages(), async |app: Application| {
-        app.visit("/test-url").await.assert_scheme_is("https").await;
+        app.visit("/test-url").assert_scheme_is("https").await;
     });
 }
 
@@ -127,7 +127,7 @@ fn may_fail_when_asserting_the_scheme_but_it_differs() {
 #[should_panic(expected = "expected the scheme not to be `http`, but it is")]
 fn may_fail_when_asserting_the_scheme_is_not_but_it_is() {
     browse(pages(), async |app: Application| {
-        app.visit("/test-url").await.assert_scheme_is_not("http").await;
+        app.visit("/test-url").assert_scheme_is_not("http").await;
     });
 }
 
@@ -135,7 +135,7 @@ fn may_fail_when_asserting_the_scheme_is_not_but_it_is() {
 #[should_panic(expected = "expected the host to be `wrong-host.com`, but it's `127.0.0.1`")]
 fn may_fail_when_asserting_the_host_but_it_differs() {
     browse(pages(), async |app: Application| {
-        app.visit("/test-url").await.assert_host_is("wrong-host.com").await;
+        app.visit("/test-url").assert_host_is("wrong-host.com").await;
     });
 }
 
@@ -143,7 +143,7 @@ fn may_fail_when_asserting_the_host_but_it_differs() {
 #[should_panic(expected = "expected the host not to be `127.0.0.1`, but it is")]
 fn may_fail_when_asserting_the_host_is_not_but_it_is() {
     browse(pages(), async |app: Application| {
-        app.visit("/test-url").await.assert_host_is_not("127.0.0.1").await;
+        app.visit("/test-url").assert_host_is_not("127.0.0.1").await;
     });
 }
 
@@ -151,7 +151,7 @@ fn may_fail_when_asserting_the_host_is_not_but_it_is() {
 #[should_panic(expected = "expected the port to be `9999`, but it's `")]
 fn may_fail_when_asserting_the_port_but_it_differs() {
     browse(pages(), async |app: Application| {
-        app.visit("/test-url").await.assert_port_is(9999).await;
+        app.visit("/test-url").assert_port_is(9999).await;
     });
 }
 
@@ -173,7 +173,6 @@ fn may_fail_when_asserting_the_port_is_not_but_it_is() {
 fn may_assert_the_path() {
     browse(pages(), async |app: Application| {
         app.visit("/test/nested/path")
-            .await
             .assert_path_is("/test/nested/path")
             .assert_path_is("/test/*/path")
             .assert_path_is_not("/wrong-path")
@@ -190,7 +189,7 @@ fn may_assert_the_path() {
 #[should_panic(expected = "expected the path to be `/wrong-path`, but it's `/test-path`")]
 fn may_fail_when_asserting_the_path_but_it_differs() {
     browse(pages(), async |app: Application| {
-        app.visit("/test-path").await.assert_path_is("/wrong-path").await;
+        app.visit("/test-path").assert_path_is("/wrong-path").await;
     });
 }
 
@@ -198,7 +197,7 @@ fn may_fail_when_asserting_the_path_but_it_differs() {
 #[should_panic(expected = "expected the path not to be `/test-path`, but it is")]
 fn may_fail_when_asserting_the_path_is_not_but_it_is() {
     browse(pages(), async |app: Application| {
-        app.visit("/test-path").await.assert_path_is_not("/test-path").await;
+        app.visit("/test-path").assert_path_is_not("/test-path").await;
     });
 }
 
@@ -206,10 +205,7 @@ fn may_fail_when_asserting_the_path_is_not_but_it_is() {
 #[should_panic(expected = "expected the path to begin with `/wrong`, but it's `/test/nested/path`")]
 fn may_fail_when_asserting_the_path_begins_with_but_it_does_not() {
     browse(pages(), async |app: Application| {
-        app.visit("/test/nested/path")
-            .await
-            .assert_path_begins_with("/wrong")
-            .await;
+        app.visit("/test/nested/path").assert_path_begins_with("/wrong").await;
     });
 }
 
@@ -217,10 +213,7 @@ fn may_fail_when_asserting_the_path_begins_with_but_it_does_not() {
 #[should_panic(expected = "expected the path to end with `/wrong`, but it's `/test/nested/path`")]
 fn may_fail_when_asserting_the_path_ends_with_but_it_does_not() {
     browse(pages(), async |app: Application| {
-        app.visit("/test/nested/path")
-            .await
-            .assert_path_ends_with("/wrong")
-            .await;
+        app.visit("/test/nested/path").assert_path_ends_with("/wrong").await;
     });
 }
 
@@ -228,7 +221,7 @@ fn may_fail_when_asserting_the_path_ends_with_but_it_does_not() {
 #[should_panic(expected = "expected the path to contain `wrong`, but it's `/test/nested/path`")]
 fn may_fail_when_asserting_the_path_contains_but_it_does_not() {
     browse(pages(), async |app: Application| {
-        app.visit("/test/nested/path").await.assert_path_contains("wrong").await;
+        app.visit("/test/nested/path").assert_path_contains("wrong").await;
     });
 }
 
@@ -236,7 +229,6 @@ fn may_fail_when_asserting_the_path_contains_but_it_does_not() {
 fn may_assert_the_path_matches_a_route_with_or_without_parameters() {
     browse(pages(), async |app: Application| {
         app.visit("/test-path")
-            .await
             .assert_route(test_path, ())
             .navigate("/test-path/example")
             .assert_route(test_slug, "example")
@@ -250,7 +242,7 @@ fn may_assert_the_path_matches_a_route_with_or_without_parameters() {
 )]
 fn may_fail_when_asserting_a_route_but_the_path_differs() {
     browse(pages(), async |app: Application| {
-        app.visit("/login").await.assert_route(test_path, ()).await;
+        app.visit("/login").assert_route(test_path, ()).await;
     });
 }
 
@@ -259,7 +251,6 @@ fn may_fail_when_asserting_a_route_but_the_path_differs() {
 fn may_fail_when_asserting_a_route_with_the_wrong_parameters() {
     browse(pages(), async |app: Application| {
         app.visit("/test-path/wrong-slug")
-            .await
             .assert_route(test_slug, "example")
             .await;
     });
@@ -269,7 +260,6 @@ fn may_fail_when_asserting_a_route_with_the_wrong_parameters() {
 fn may_assert_the_query_string() {
     browse(pages(), async |app: Application| {
         app.visit("/test-query?param=value&empty=")
-            .await
             .assert_query_string_present("param")
             .assert_query_string_has("param", "value")
             .assert_query_string_has("empty", "")
@@ -283,7 +273,6 @@ fn may_assert_the_query_string() {
 fn may_fail_when_asserting_a_query_string_parameter_is_present_but_it_is_not() {
     browse(pages(), async |app: Application| {
         app.visit("/test-query?param=value")
-            .await
             .assert_query_string_present("missing")
             .await;
     });
@@ -294,7 +283,6 @@ fn may_fail_when_asserting_a_query_string_parameter_is_present_but_it_is_not() {
 fn may_fail_when_asserting_a_query_string_value_but_it_differs() {
     browse(pages(), async |app: Application| {
         app.visit("/test-query?param=value")
-            .await
             .assert_query_string_has("param", "wrong")
             .await;
     });
@@ -305,7 +293,6 @@ fn may_fail_when_asserting_a_query_string_value_but_it_differs() {
 fn may_fail_when_asserting_a_query_string_parameter_is_missing_but_it_is_not() {
     browse(pages(), async |app: Application| {
         app.visit("/test-query?param=value")
-            .await
             .assert_query_string_missing("param")
             .await;
     });
@@ -315,7 +302,6 @@ fn may_fail_when_asserting_a_query_string_parameter_is_missing_but_it_is_not() {
 fn may_assert_the_fragment() {
     browse(pages(), async |app: Application| {
         app.visit("/test-fragment")
-            .await
             .assert_fragment_is("section1-subsection")
             .assert_fragment_is("section1-*")
             .assert_fragment_begins_with("section1")
@@ -328,10 +314,7 @@ fn may_assert_the_fragment() {
 #[should_panic(expected = "expected the fragment to be `wrong-section`, but it's `section1-subsection`")]
 fn may_fail_when_asserting_the_fragment_but_it_differs() {
     browse(pages(), async |app: Application| {
-        app.visit("/test-fragment")
-            .await
-            .assert_fragment_is("wrong-section")
-            .await;
+        app.visit("/test-fragment").assert_fragment_is("wrong-section").await;
     });
 }
 
@@ -339,10 +322,7 @@ fn may_fail_when_asserting_the_fragment_but_it_differs() {
 #[should_panic(expected = "expected the fragment to begin with `wrong`, but it's `section1-subsection`")]
 fn may_fail_when_asserting_the_fragment_begins_with_but_it_does_not() {
     browse(pages(), async |app: Application| {
-        app.visit("/test-fragment")
-            .await
-            .assert_fragment_begins_with("wrong")
-            .await;
+        app.visit("/test-fragment").assert_fragment_begins_with("wrong").await;
     });
 }
 
@@ -351,7 +331,6 @@ fn may_fail_when_asserting_the_fragment_begins_with_but_it_does_not() {
 fn may_fail_when_asserting_the_fragment_is_not_but_it_is() {
     browse(pages(), async |app: Application| {
         app.visit("/test-fragment")
-            .await
             .assert_fragment_is_not("section1-subsection")
             .await;
     });
@@ -366,7 +345,6 @@ fn may_navigate_back_and_forward() {
         }),
         async |app: Application| {
             app.visit("/page-a")
-                .await
                 .assert_see("page 1")
                 .navigate("/page-b")
                 .assert_see("page 2")
@@ -389,7 +367,6 @@ fn may_navigate_back_and_forward_across_origins() {
         }),
         async |app: Application| {
             app.visit("/page-a")
-                .await
                 .navigate("data:text/html,<title>Away</title><h1>Elsewhere</h1>")
                 .assert_title("Away")
                 .back()
@@ -477,7 +454,6 @@ fn may_refresh_the_page() {
         }),
         async |app: Application| {
             app.visit("/page")
-                .await
                 .assert_see("Page 1")
                 .refresh()
                 .assert_see("Page 2")

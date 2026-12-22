@@ -7,10 +7,11 @@ use std::ffi::OsStr;
 use std::fmt;
 use std::future::{Future, IntoFuture};
 use std::io::Write as _;
+use std::ops::Deref;
 use std::panic::Location;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -52,7 +53,6 @@ macro_rules! checks {
 ///
 /// # async fn test(app: Application) {
 /// app.visit("/login")
-///     .await
 ///     .fill("email", "taylor@example.com")
 ///     .fill("password", "password")
 ///     .press("Sign in")
@@ -64,8 +64,9 @@ macro_rules! checks {
 impl Application {
     /// Visit a page of the application in a browser.
     ///
-    /// Awaiting the visit serves the application on a free port of `127.0.0.1`, starts a
-    /// browser, and opens the page. A path, and a URL on `APP_URL`'s origin, go to that server.
+    /// The visit is the first step of the page's chain. Awaiting the chain serves the application
+    /// on a free port of `127.0.0.1`, starts a browser, opens the page, and runs the steps that
+    /// follow. A path, and a URL on `APP_URL`'s origin, go to that server.
     /// Other URLs open as they are. The pages a test visits share one browser and its cookies.
     ///
     /// The browser's requests reach the test's application, so they see the rows the test
@@ -79,27 +80,47 @@ impl Application {
     ///
     /// # Panics
     ///
-    /// Awaiting the visit panics when the application fails to boot, or when the browser can't
-    /// start or open the page.
+    /// Awaiting the visit, or the steps that follow it, panics when the application fails to
+    /// boot, or when the browser can't start or open the page.
     #[track_caller]
     pub fn visit(&self, url: impl AsRef<str>) -> PendingPage {
         PendingPage {
-            application: self.clone(),
-            url: url.as_ref().to_owned(),
-            login: None,
-            cookies: Vec::new(),
-            location: Location::caller(),
+            page: Page {
+                application: self.clone(),
+                browser: OnceLock::new(),
+                visit: Mutex::new(Some(Visit {
+                    url: url.as_ref().to_owned(),
+                    login: None,
+                    cookies: Vec::new(),
+                    location: Location::caller(),
+                })),
+                steps: Mutex::new(Vec::new()),
+            },
         }
     }
 }
 
 /// A page to visit, from [`Application::visit`].
 ///
-/// Its methods sign in a user or add cookies. Awaiting it opens the page and returns a [`Page`].
+/// Its own methods sign in a user or add cookies. It also has every method of [`Page`], so the
+/// page's steps chain straight after the visit, and one `.await` opens the page and runs them:
+///
+/// ```no_run
+/// # use laravel::testing::prelude::*;
+/// # async fn test(app: Application) {
+/// app.visit("/").cookie("theme", "dark").assert_see("Dark mode").await;
+/// # }
+/// ```
+///
+/// Awaiting the visit itself returns the [`Page`], to use it more than once.
 #[derive(Debug)]
 #[must_use = "a visit does nothing unless awaited"]
 pub struct PendingPage {
-    application: Application,
+    page: Page,
+}
+
+/// What opens a page: its URL, and the user and cookies it starts with.
+struct Visit {
     url: String,
     login: Option<Map<String, Value>>,
     cookies: Vec<(String, String)>,
@@ -119,48 +140,34 @@ impl PendingPage {
     #[track_caller]
     pub fn acting_as<U: crate::auth::Authenticatable>(mut self, user: &U) -> Self {
         let encrypter = self
+            .page
             .application
             .encrypter()
             .unwrap_or_else(|error| panic!("`acting_as` signs the user's session with `APP_KEY`: {error}"));
-        self.login = Some(crate::auth::login_session(user, encrypter));
+        self.visit().login = Some(crate::auth::login_session(user, encrypter));
         self
     }
 
     /// Visit the page with a cookie, which the application reads as `value` even when its
     /// middleware decrypts cookies, as [`TestRequest::cookie`](super::TestRequest::cookie) does.
     pub fn cookie(mut self, name: &str, value: impl AsRef<str>) -> Self {
-        self.cookies.push((name.to_owned(), value.as_ref().to_owned()));
+        self.visit().cookies.push((name.to_owned(), value.as_ref().to_owned()));
         self
     }
 
-    async fn open(self) -> Page {
-        if let Err(error) = self.application.boot().await {
-            panic!("{error}\n\nat {}", self.location);
-        }
-        if let Err(problems) = self.application.check_auth_pages() {
-            panic!("{problems}");
-        }
+    fn visit(&mut self) -> &mut Visit {
+        let visit = self.page.visit.get_mut().unwrap_or_else(PoisonError::into_inner);
 
-        let page = Page {
-            browser: Browser::of(&self.application).await,
-            application: self.application,
-            steps: Mutex::new(Vec::new()),
-        };
-        let title = call("visit", &[&self.url]);
+        visit.as_mut().expect("a pending page hasn't been visited")
+    }
+}
 
-        if let Some(login) = self.login {
-            page.browser.login(login);
-        }
-        for (name, value) in &self.cookies {
-            if let Err(failure) = page.browser.cookie(name, value).await {
-                page.fail(&title, self.location, failure).await;
-            }
-        }
-        if let Err(failure) = page.browser.driver.open(&page.browser.resolve(&self.url)).await {
-            page.fail(&title, self.location, failure).await;
-        }
+/// The page's steps, which queue after the visit.
+impl Deref for PendingPage {
+    type Target = Page;
 
-        page
+    fn deref(&self) -> &Page {
+        &self.page
     }
 }
 
@@ -169,11 +176,14 @@ impl IntoFuture for PendingPage {
     type IntoFuture = Pin<Box<dyn Future<Output = Page> + Send>>;
 
     fn into_future(self) -> Self::IntoFuture {
-        Box::pin(self.open())
+        Box::pin(async move {
+            self.page.run_queued().await;
+            self.page
+        })
     }
 }
 
-/// A page open in the test's browser, from awaiting [`Application::visit`].
+/// A page in the test's browser, from [`Application::visit`].
 ///
 /// Its methods queue steps, such as clicking a button or asserting a text, and return the page,
 /// so steps chain. Awaiting the chain runs its steps in order, and the page is ready for more:
@@ -217,10 +227,14 @@ impl IntoFuture for PendingPage {
 /// failed, the page's URL, its console and JavaScript errors, errors the application reported
 /// while serving the browser, a screenshot's path, and the page's accessibility tree.
 ///
-/// Dropping a page whose steps never ran panics too, so a forgotten `.await` fails the test.
+/// Dropping a page whose visit or steps never ran panics too, so a forgotten `.await` fails the
+/// test.
 pub struct Page {
     application: Application,
-    browser: Arc<Browser>,
+    /// The test's browser, from the first `.await` on.
+    browser: OnceLock<Arc<Browser>>,
+    /// The visit that opens the page, until it runs.
+    visit: Mutex<Option<Visit>>,
     steps: Mutex<Vec<Step>>,
 }
 
@@ -228,7 +242,7 @@ impl fmt::Debug for Page {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("Page")
-            .field("origin", &self.browser.origin.as_str())
+            .field("origin", &self.browser.get().map(|browser| browser.origin.as_str()))
             .finish_non_exhaustive()
     }
 }
@@ -708,7 +722,8 @@ impl Page {
             .destination(
                 HandlerId::of(handler),
                 parameters.into_params(),
-                self.browser.origin.as_str(),
+                // Only the path is compared, so any origin does.
+                "http://127.0.0.1",
             )
             .unwrap_or_else(|error| panic!("{error}"));
         let path = destination.path.split(['?', '#']).next().unwrap_or("/").to_owned();
@@ -931,9 +946,9 @@ impl Page {
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
     pub fn navigate(&self, url: impl AsRef<str>) -> &Self {
-        let url = self.browser.resolve(url.as_ref());
+        let url = url.as_ref();
 
-        self.then(call("navigate", &[&url]), Kind::Navigate(url))
+        self.then(call("navigate", &[url]), Kind::Navigate(url.to_owned()))
     }
 
     /// Go back to the previous page in the browser's history. Waits for the page it goes to.
@@ -1023,7 +1038,7 @@ impl Page {
 
         async move {
             self.run_queued().await;
-            let failure = match self.browser.driver.eval(&source).await {
+            let failure = match self.browser().driver.eval(&source).await {
                 Ok(value) => match T::deserialize(&value) {
                     Ok(value) => return value,
                     Err(error) => format!(
@@ -1059,7 +1074,7 @@ impl Page {
     ) -> Value {
         self.run_queued().await;
         let deadline = Instant::now() + TIMEOUT;
-        let driver = &self.browser.driver;
+        let driver = &self.browser().driver;
         match retry(deadline, || driver.page(operation, &args)).await {
             Ok(value) => value,
             Err(failure) => self.fail(&title, location, failure).await,
@@ -1069,14 +1084,19 @@ impl Page {
 
 impl Drop for Page {
     fn drop(&mut self) {
+        let visit = self.visit.get_mut().unwrap_or_else(PoisonError::into_inner);
         let steps = self.steps.get_mut().unwrap_or_else(PoisonError::into_inner);
+        let pending = match (visit, steps.first()) {
+            (Some(visit), _) => Some((call("visit", &[&visit.url]), visit.location)),
+            (None, Some(step)) => Some((step.title.clone(), step.location)),
+            (None, None) => None,
+        };
 
-        if let Some(step) = steps.first()
+        if let Some((title, location)) = pending
             && !std::thread::panicking()
         {
             panic!(
-                "the browser step `{}` never ran: await the page to run its steps, as in `page.assert_see(\"Saved\").await`\n\nat {}",
-                step.title, step.location
+                "the browser step `{title}` never ran: await the page to run its steps, as in `page.assert_see(\"Saved\").await`\n\nat {location}"
             );
         }
     }
@@ -1109,7 +1129,47 @@ impl Page {
         self.steps.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The test's browser, which the visit starts before any step runs.
+    fn browser(&self) -> &Browser {
+        self.browser
+            .get()
+            .expect("the visit should open the browser before a step uses it")
+    }
+
+    /// Run the visit, when it hasn't run yet: start the browser and open the page.
+    async fn open(&self) {
+        let visit = self.visit.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let Some(visit) = visit else {
+            return;
+        };
+
+        if let Err(error) = self.application.boot().await {
+            panic!("{error}\n\nat {}", visit.location);
+        }
+        if let Err(problems) = self.application.check_auth_pages() {
+            panic!("{problems}");
+        }
+
+        let browser = Browser::of(&self.application).await;
+        let browser = self.browser.get_or_init(|| browser);
+        let title = call("visit", &[&visit.url]);
+
+        if let Some(login) = visit.login {
+            browser.login(login);
+        }
+        for (name, value) in &visit.cookies {
+            if let Err(failure) = browser.cookie(name, value).await {
+                self.fail(&title, visit.location, failure).await;
+            }
+        }
+        if let Err(failure) = browser.driver.open(&browser.resolve(&visit.url)).await {
+            self.fail(&title, visit.location, failure).await;
+        }
+    }
+
     async fn run_queued(&self) {
+        self.open().await;
+
         let steps = std::mem::take(&mut *self.steps());
         for step in steps {
             if let Err(failure) = self.run(&step).await {
@@ -1120,7 +1180,7 @@ impl Page {
 
     async fn run(&self, step: &Step) -> Result<(), Failure> {
         let deadline = Instant::now() + TIMEOUT;
-        let driver = &self.browser.driver;
+        let driver = &self.browser().driver;
 
         match &step.kind {
             Kind::Check { operation, args } => retry(deadline, || driver.page(operation, args)).await.map(drop),
@@ -1169,7 +1229,7 @@ impl Page {
 
                 Ok(())
             }
-            Kind::Navigate(url) => driver.open(url).await,
+            Kind::Navigate(url) => driver.open(&self.browser().resolve(url)).await,
             Kind::Back => self.traverse(-1, deadline).await,
             Kind::Forward => self.traverse(1, deadline).await,
             Kind::Refresh => driver.reload().await,
@@ -1267,13 +1327,13 @@ impl Page {
 
     /// Run `page.js`'s `locate` with `args`.
     async fn mark(&self, args: Value) -> Result<String, Failure> {
-        let css = self.browser.driver.page("locate", &args).await?;
+        let css = self.browser().driver.page("locate", &args).await?;
 
         Ok(css.as_str().unwrap_or_default().to_owned())
     }
 
     async fn perform(&self, action: &Action, element: &str, deadline: Instant) -> Result<(), Failure> {
-        let driver = &self.browser.driver;
+        let driver = &self.browser().driver;
 
         match action {
             Action::Click | Action::Press | Action::Radio(_) => driver.click(element).await,
@@ -1327,7 +1387,7 @@ impl Page {
         // Going back across origins from the first page reaches the tab's blank start page, so go forward again...
         if self.go(delta, deadline).await?
             && delta < 0
-            && self.browser.driver.eval("location.href").await? == "about:blank"
+            && self.browser().driver.eval("location.href").await? == "about:blank"
         {
             self.go(1, deadline).await?;
         }
@@ -1338,7 +1398,7 @@ impl Page {
     /// Run `page.js`'s `traverse`, wait for the page it goes to, and return whether it went past the Navigation API,
     /// to or from a page of another origin.
     async fn go(&self, delta: i32, deadline: Instant) -> Result<bool, Failure> {
-        let driver = &self.browser.driver;
+        let driver = &self.browser().driver;
         let going = driver.page("traverse", &json!([delta])).await?;
         if going.is_null() {
             return Ok(false);
@@ -1351,7 +1411,7 @@ impl Page {
 
     /// Fill the field, which `page.js` does itself when typing can't, as for a date input.
     async fn fill_field(&self, element: &str, value: &str) -> Result<(), Failure> {
-        let driver = &self.browser.driver;
+        let driver = &self.browser().driver;
 
         if driver.page("setValue", &json!([element, value])).await? == Value::Bool(true) {
             return Ok(());
@@ -1363,7 +1423,7 @@ impl Page {
     /// Wait for the navigation that the last action started, if any. A navigation whose response the browser saves as
     /// a file never finishes, and the page stays.
     async fn settle(&self, deadline: Instant) {
-        let driver = &self.browser.driver;
+        let driver = &self.browser().driver;
         let args = json!([]);
 
         let _ = retry(deadline, || async {
@@ -1386,7 +1446,7 @@ impl Page {
     async fn fail(&self, title: &str, location: &'static Location<'static>, failure: Failure) -> ! {
         let report = self.report(title, &failure).await;
 
-        if self.browser.driver.is_debug() {
+        if self.browser().driver.is_debug() {
             let mut stderr = std::io::stderr();
             let _ = write!(
                 stderr,
@@ -1403,7 +1463,7 @@ impl Page {
     async fn report(&self, title: &str, failure: &str) -> String {
         use std::fmt::Write as _;
 
-        let driver = &self.browser.driver;
+        let driver = &self.browser().driver;
         let mut report = format!("the browser step `{title}` failed: {failure}\n");
 
         if let Ok(page) = driver.eval("({ url: location.href, title: document.title })").await {
@@ -1423,7 +1483,7 @@ impl Page {
             let _ = write!(report, "\nJavaScript errors:{}", bullets(&errors));
         }
         let reported: Vec<String> = self
-            .browser
+            .browser()
             .reports()
             .iter()
             .map(|error| format!("{error:#}"))

@@ -69,7 +69,6 @@ fn the_browser_sees_a_row_the_test_created_in_its_transaction() {
         .unwrap();
 
         app.visit("/members")
-            .await
             .assert_count("#members li", 2)
             .assert_see_in("#members", "taylor@laravel.com")
             .assert_see_in("#members", "abigail@laravel.com")
@@ -98,7 +97,6 @@ fn an_event_fake_records_what_a_browser_request_dispatched() {
     browse(app, async |app: Application| {
         let events = event::fake();
         app.visit("/")
-            .await
             .press("Place order")
             .assert_path_is("/placed")
             .assert_see("Order placed")
@@ -232,7 +230,6 @@ fn acting_as_reaches_a_protected_route_and_logging_out_signs_the_user_out() {
     browse(app, async |app: Application| {
         app.visit("/dashboard")
             .acting_as(&taylor())
-            .await
             .assert_path_is("/dashboard")
             .assert_see("Hello, taylor@laravel.com")
             .refresh()
@@ -264,7 +261,7 @@ fn a_guest_is_sent_to_the_login_page() {
         })
         .create();
     browse(app, async |app: Application| {
-        app.visit("/dashboard").await.assert_path_is("/login").await;
+        app.visit("/dashboard").assert_path_is("/login").await;
     });
 }
 
@@ -276,11 +273,7 @@ fn the_application_reads_a_cookie_the_test_set() {
         });
     });
     browse(app, async |app: Application| {
-        app.visit("/")
-            .cookie("theme", "dark")
-            .await
-            .assert_see("Theme: dark")
-            .await;
+        app.visit("/").cookie("theme", "dark").assert_see("Theme: dark").await;
     });
 }
 
@@ -294,7 +287,6 @@ fn the_application_reads_a_cookie_whose_value_looks_like_an_option() {
     browse(app, async |app: Application| {
         app.visit("/")
             .cookie("theme", "--headed")
-            .await
             .assert_see("Theme: --headed")
             .await;
     });
@@ -326,7 +318,6 @@ fn a_redirect_after_a_form_post_lands_on_the_named_route() {
     });
     browse(app, async |app: Application| {
         app.visit("/posts/create")
-            .await
             .fill("title", "Hello, browser")
             .press("Create")
             .assert_path_is("/posts/14")
@@ -371,7 +362,6 @@ fn an_attached_file_reaches_the_handler() {
     browse(app, async |app: Application| {
         let files = TempDir::with_files("browser-upload", &[("avatar.txt", "test content")]);
         app.visit("/")
-            .await
             .attach("avatar", files.join("avatar.txt"))
             .click("Upload")
             .assert_path_is("/upload")

@@ -1104,7 +1104,6 @@ async fn users_can_sign_in(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
 
     app.visit("/login")
-        .await
         .fill("email", &user.email)
         .fill("password", "password")
         .press("Sign in")
@@ -1136,7 +1135,13 @@ To watch a test in a window, as [`BROWSER_HEADED` and `BROWSER_DEBUG`](#failures
 <a name="visiting-pages"></a>
 ### Visiting pages
 
-`app.visit(url)` returns a page to visit. Awaiting it serves your test's application on a free port of `127.0.0.1`, starts a browser, and opens the page:
+`app.visit(url)` returns a page to visit, and the page's steps chain after it. Awaiting the chain serves your test's application on a free port of `127.0.0.1`, starts a browser, opens the page, and runs the steps:
+
+```rust
+app.visit("/").assert_see("Welcome").await;
+```
+
+To use the page more than once, await the visit itself, which returns the page:
 
 ```rust
 let page = app.visit("/").await;
@@ -1151,10 +1156,10 @@ Routes and URLs that a request generates, such as a redirect to a named route, u
 <a name="browser-acting-as-a-user"></a>
 #### Acting as a user
 
-To start signed in, call `acting_as` before you await the visit:
+To start signed in, call `acting_as` right after `visit`, before the page's steps:
 
 ```rust
-app.visit("/dashboard").acting_as(&user).await.assert_see("Welcome back").await;
+app.visit("/dashboard").acting_as(&user).assert_see("Welcome back").await;
 ```
 
 The browser's first request that starts a session gets one with the user logged in, as `Auth::login` stores it. From then on, the user stays signed in through that session, so signing out in the browser signs the user out.
@@ -1165,7 +1170,7 @@ The browser's first request that starts a session gets one with the user logged 
 `cookie` sets a cookie in the browser before the visit. The application reads its plain value, even through the `web` group's cookie encryption:
 
 ```rust
-app.visit("/").cookie("theme", "dark").await.assert_see("Dark mode").await;
+app.visit("/").cookie("theme", "dark").assert_see("Dark mode").await;
 ```
 
 <a name="finding-elements"></a>
@@ -1242,7 +1247,6 @@ A JavaScript `confirm` or `prompt` blocks the page until someone answers it. `as
 
 ```rust
 app.visit("/posts")
-    .await
     .press("Delete")
     .assert_dialog_opened("Delete this post?")
     .accept_dialog()
@@ -1261,7 +1265,6 @@ A click that opens a tab or window, such as a link with `target="_blank"` or a s
 
 ```rust
 app.visit("/")
-    .await
     .press("Open the helper")
     .assert_path_is("/helper")
     .switch_to_tab(0)
@@ -1274,7 +1277,6 @@ Steps and assertions see only the top page, not the pages inside its iframes. `w
 
 ```rust
 app.visit("/checkout")
-    .await
     .within_frame("#payment", |frame| {
         frame.fill("card", "4242 4242 4242 4242").press("Pay").assert_see("Paid")
     })
@@ -1378,7 +1380,7 @@ BROWSER_DEBUG=true cargo test users_can_sign_in -- --nocapture
 
 `BROWSER_HEADED=true` shows the browser window, so it needs a display. `BROWSER_DEBUG=true` also shows it, and keeps it open on a failure until you press Enter.
 
-A page whose steps never ran, because the test didn't await it, fails the test as soon as the page is dropped, so a forgotten `.await` can't pass silently.
+A visit or a step that never ran, because the test didn't await it, fails the test as soon as the page is dropped, so a forgotten `.await` can't pass silently.
 
 <a name="running-browser-tests"></a>
 ### Running browser tests
