@@ -35,7 +35,9 @@ jobs:
           cache-on-failure: true
 
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+        run: |
+          cargo clippy --workspace --all-targets --all-features -- -D warnings
+          cargo clippy --all-features --test browser -- -D warnings
 
   minimal-features:
     name: Minimal features

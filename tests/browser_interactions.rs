@@ -217,10 +217,8 @@ fn a_click_reaches_a_link_that_wraps_across_lines() {
 fn a_click_leaves_the_scroll_alone_when_its_element_is_reachable() {
     browse(html(SCROLL_BOX), async |app: Application| {
         let page = app.visit("/").await;
-        page.script::<Value>("document.getElementById('box').scrollTop = 30")
-            .await;
-
-        page.click("Button 3")
+        page.execute("document.getElementById('box').scrollTop = 30")
+            .click("Button 3")
             .assert_see_in("#clicked", "clicked 3")
             .assert_script("document.getElementById('box').scrollTop", 30)
             .await;
@@ -779,15 +777,13 @@ fn may_check_a_checkbox_whether_or_not_it_is_checked() {
         async |app: Application| {
             let page = app.visit("/").await;
             page.check("terms").check("news").await;
-            assert_eq!(
+            assert!(
                 page.script::<bool>("() => document.querySelector('input[name=terms]').checked")
-                    .await,
-                true
+                    .await
             );
-            assert_eq!(
+            assert!(
                 page.script::<bool>("() => document.querySelector('input[name=news]').checked")
-                    .await,
-                true
+                    .await
             );
         },
     );
@@ -803,14 +799,8 @@ fn may_check_a_checkbox_with_a_specific_value() {
         async |app: Application| {
             let page = app.visit("/").await;
             page.check(r#"input[name="options[]"][value="2"]"#).await;
-            assert_eq!(
-                page.script::<bool>("document.querySelector('#option2').checked").await,
-                true
-            );
-            assert_eq!(
-                page.script::<bool>("document.querySelector('#option1').checked").await,
-                false
-            );
+            assert!(page.script::<bool>("document.querySelector('#option2').checked").await);
+            assert!(!page.script::<bool>("document.querySelector('#option1').checked").await);
         },
     );
 }
@@ -822,14 +812,8 @@ fn may_uncheck_a_checkbox_whether_or_not_it_is_checked() {
         async |app: Application| {
             let page = app.visit("/").await;
             page.uncheck("terms").uncheck("news").await;
-            assert_eq!(
-                page.script::<bool>("document.querySelector('#terms').checked").await,
-                false
-            );
-            assert_eq!(
-                page.script::<bool>("document.querySelector('#news').checked").await,
-                false
-            );
+            assert!(!page.script::<bool>("document.querySelector('#terms').checked").await);
+            assert!(!page.script::<bool>("document.querySelector('#news').checked").await);
         },
     );
 }
@@ -844,14 +828,8 @@ fn may_uncheck_a_checkbox_with_a_specific_value() {
         async |app: Application| {
             let page = app.visit("/").await;
             page.uncheck("input[name=options][value='2']").await;
-            assert_eq!(
-                page.script::<bool>("document.querySelector('#option1').checked").await,
-                true
-            );
-            assert_eq!(
-                page.script::<bool>("document.querySelector('#option2').checked").await,
-                false
-            );
+            assert!(page.script::<bool>("document.querySelector('#option1').checked").await);
+            assert!(!page.script::<bool>("document.querySelector('#option2').checked").await);
         },
     );
 }
@@ -867,22 +845,10 @@ fn may_select_a_radio_button_by_name_and_by_id() {
         async |app: Application| {
             let page = app.visit("/").await;
             page.radio("gender", "female").radio("#option2", "2").await;
-            assert_eq!(
-                page.script::<bool>("document.querySelector('#female').checked").await,
-                true
-            );
-            assert_eq!(
-                page.script::<bool>("document.querySelector('#male').checked").await,
-                false
-            );
-            assert_eq!(
-                page.script::<bool>("document.querySelector('#option2').checked").await,
-                true
-            );
-            assert_eq!(
-                page.script::<bool>("document.querySelector('#option1').checked").await,
-                false
-            );
+            assert!(page.script::<bool>("document.querySelector('#female').checked").await);
+            assert!(!page.script::<bool>("document.querySelector('#male').checked").await);
+            assert!(page.script::<bool>("document.querySelector('#option2').checked").await);
+            assert!(!page.script::<bool>("document.querySelector('#option1').checked").await);
         },
     );
 }
@@ -1177,7 +1143,7 @@ fn a_window_that_closes_while_a_script_runs_returns_the_test_to_the_opener() {
         let page = app.visit("/").await;
         page.click("Open the helper").click("Close soon").await;
         let started = Instant::now();
-        page.script::<Value>("() => new Promise((resolve) => setTimeout(resolve, 500))")
+        page.execute("() => new Promise((resolve) => setTimeout(resolve, 500))")
             .await;
         page.assert_path_is("/").assert_see_in("#said", "Later 1").await;
 
@@ -1342,7 +1308,7 @@ fn may_fail_when_a_script_returns_another_type() {
 fn runs_a_script_only_once_when_it_takes_longer_than_a_second() {
     browse(html("<script>window.runs = 0;</script>"), async |app: Application| {
         let page = app.visit("/").await;
-        page.script::<Value>(
+        page.execute(
             "() => {
                 window.runs += 1;
                 const until = performance.now() + 1500;
@@ -1435,22 +1401,31 @@ fn may_type_in_a_prompt_or_keep_its_default() {
             .await
             .press("Rename")
             .assert_dialog_opened("Your name?")
-            .type_in_dialog("Taylor")
-            .accept_dialog()
+            .accept_prompt("Taylor")
             .assert_see_in("#out", "Taylor")
             // OK without typing returns the text the prompt started with, as for a person...
             .press("Rename")
             .accept_dialog()
             .assert_see_in("#out", "Guest")
             .press("Rename")
-            .type_in_dialog("Abigail")
             .dismiss_dialog()
             .assert_see_in("#out", "null")
-            // A dismissed prompt's text doesn't carry over to the next one...
-            .press("Rename")
-            .accept_dialog()
-            .assert_see_in("#out", "Guest")
             .await;
+    });
+}
+
+#[test]
+fn accepting_a_prompt_fails_when_the_dialog_is_a_confirm() {
+    browse(dialogs(), async |app: Application| {
+        let (message, _) = crate::browser_support::failure(async move {
+            app.visit("/").await.press("Delete").accept_prompt("Taylor").await;
+        })
+        .await;
+
+        assert!(
+            message.contains("expected a prompt to type in, but the open dialog is a confirm"),
+            "{message}"
+        );
     });
 }
 

@@ -51,13 +51,21 @@ pub(super) struct Dialog {
     pub(super) default: String,
 }
 
+impl Dialog {
+    pub(super) fn is_prompt(&self) -> bool {
+        self.kind == "prompt"
+    }
+}
+
 /// The failure in the test's terms when `failure` is `agent-browser` refusing a command because a
 /// dialog blocks the page, which no retry gets past.
 pub(super) fn blocked_by_dialog(failure: &str) -> Option<Failure> {
     let (refusal, _) = failure.split_once(". Resolve it with")?;
 
     refusal.contains("dialog is blocking the page").then(|| {
-        format!("{refusal}. Answer it with `accept_dialog()` or `dismiss_dialog()`, after `type_in_dialog(text)` for a prompt")
+        format!(
+            "{refusal}. Answer it with `accept_dialog()` or `dismiss_dialog()`, or `accept_prompt(text)` for a prompt"
+        )
     })
 }
 

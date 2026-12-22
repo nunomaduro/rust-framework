@@ -1231,6 +1231,7 @@ After a click, a key press, or a drag, the page waits for any navigation it star
 | `keys(selector, keys)` | Focuses the element and presses keys, such as `"Enter"` or `["ArrowDown", "Enter"]`. |
 | `hover(selector)` | Moves the mouse over the element. |
 | `drag(from, to)` | Drags one element onto another. |
+| `execute(script)` | Runs JavaScript once and ignores its value. |
 | `navigate(url)` | Opens another URL. |
 | `back()`, `forward()`, `refresh()` | Moves through the browser's history, also to a page on another site, or reloads. |
 | `resize(width, height)` | Resizes the viewport. |
@@ -1238,7 +1239,7 @@ After a click, a key press, or a drag, the page waits for any navigation it star
 <a name="dialogs"></a>
 #### Dialogs
 
-A JavaScript `confirm` or `prompt` blocks the page until someone answers it. `assert_dialog_opened` checks its message, `accept_dialog` presses OK, and `dismiss_dialog` presses Cancel. For a prompt, `type_in_dialog` types the answer first; OK without it returns the text the prompt started with. Each step waits for a dialog to open:
+A JavaScript `confirm` or `prompt` blocks the page until someone answers it. `assert_dialog_opened` checks its message, `accept_dialog` presses OK, and `dismiss_dialog` presses Cancel. For a prompt, `accept_prompt` types an answer and presses OK, while `accept_dialog` returns the text the prompt started with. Each step waits for a dialog to open:
 
 ```rust
 app.visit("/posts")
@@ -1248,8 +1249,7 @@ app.visit("/posts")
     .accept_dialog()
     .assert_see("Post deleted.")
     .press("Rename")
-    .type_in_dialog("New title")
-    .accept_dialog()
+    .accept_prompt("New title")
     .await;
 ```
 
@@ -1302,10 +1302,10 @@ let html = page.content().await;
 let theme: String = page.script("localStorage.getItem('theme')").await;
 ```
 
-`text`, `value`, and `attribute` wait for their element as assertions do. `script` runs once, and accepts an expression, a function, or a body that starts with `return`. It reads the script's value, as JSON, into the type you ask for, such as a `String`, a `bool`, a `Vec<String>`, or a struct that derives `Deserialize`, and fails the test when the value doesn't fit. To run a script only for what it does, ask for a `serde_json::Value`, which takes any value:
+`text`, `value`, and `attribute` wait for their element as assertions do. `script` runs once, and accepts an expression, a function, or a body that starts with `return`. It reads the script's value, as JSON, into the type you ask for, such as a `String`, a `bool`, a `Vec<String>`, or a struct that derives `Deserialize`, and fails the test when the value doesn't fit. To run a script only for what it does, use `execute`, a step that ignores the script's value:
 
 ```rust
-page.script::<serde_json::Value>("window.scrollTo(0, 0)").await;
+page.execute("window.scrollTo(0, 0)").click("Load more").await;
 ```
 
 <a name="browser-assertions"></a>

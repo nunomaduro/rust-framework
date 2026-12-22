@@ -144,7 +144,6 @@ impl PendingPage {
             browser: Browser::of(&self.application).await,
             application: self.application,
             steps: Mutex::new(Vec::new()),
-            typed: Mutex::new(None),
         };
         let title = call("visit", &[&self.url]);
 
@@ -222,8 +221,6 @@ pub struct Page {
     application: Application,
     browser: Arc<Browser>,
     steps: Mutex<Vec<Step>>,
-    /// The text `type_in_dialog` typed, which `accept_dialog` enters into the prompt.
-    typed: Mutex<Option<String>>,
 }
 
 impl fmt::Debug for Page {
@@ -244,6 +241,7 @@ struct Step {
 enum Kind {
     Check { operation: &'static str, args: Value },
     Script { script: String, expected: Value },
+    Execute(String),
     JavascriptErrors,
     ConsoleLogs,
     Act { selector: String, action: Action },
@@ -253,12 +251,21 @@ enum Kind {
     Refresh,
     Resize(u32, u32),
     DialogOpened(String),
-    TypeInDialog(String),
-    AnswerDialog { accept: bool },
+    AnswerDialog(Answer),
     EnterFrame(String),
     LeaveFrame,
     SwitchTab(usize),
     TabCount(usize),
+}
+
+/// How a step answers the open dialog.
+enum Answer {
+    /// OK, which a prompt takes with the text it started with.
+    Accept,
+    /// OK on a prompt, with this text.
+    AcceptPrompt(String),
+    /// Cancel.
+    Dismiss,
 }
 
 enum Action {
@@ -555,26 +562,29 @@ impl Page {
 /// Steps that answer a JavaScript `confirm` or `prompt` dialog, which blocks the page until it's
 /// answered. Each waits for a dialog to open. `alert` dialogs close by themselves.
 impl Page {
-    /// Type `text` into the open prompt, which `accept_dialog` then enters.
-    #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn type_in_dialog(&self, text: &str) -> &Self {
-        self.then(call("type_in_dialog", &[text]), Kind::TypeInDialog(text.to_owned()))
-    }
-
-    /// Close the open dialog with its OK button. A prompt returns the text `type_in_dialog`
-    /// typed, or else the text it started with.
+    /// Close the open dialog with its OK button. A prompt returns the text it started with.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
     pub fn accept_dialog(&self) -> &Self {
-        self.then("accept_dialog()".to_owned(), Kind::AnswerDialog { accept: true })
+        self.then("accept_dialog()".to_owned(), Kind::AnswerDialog(Answer::Accept))
+    }
+
+    /// Type `text` into the open prompt and close it with its OK button, so the prompt returns
+    /// `text`. Fails when the open dialog is a `confirm`, which has nowhere to type.
+    #[track_caller]
+    #[must_use = "a page step does nothing unless the page is awaited"]
+    pub fn accept_prompt(&self, text: &str) -> &Self {
+        self.then(
+            call("accept_prompt", &[text]),
+            Kind::AnswerDialog(Answer::AcceptPrompt(text.to_owned())),
+        )
     }
 
     /// Close the open dialog with its Cancel button.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
     pub fn dismiss_dialog(&self) -> &Self {
-        self.then("dismiss_dialog()".to_owned(), Kind::AnswerDialog { accept: false })
+        self.then("dismiss_dialog()".to_owned(), Kind::AnswerDialog(Answer::Dismiss))
     }
 }
 
@@ -862,7 +872,7 @@ impl Page {
     /// application's base path. The input may be hidden, as styled file inputs often are.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn attach(&self, field: &str, path: impl Into<PathBuf>) -> &Self {
+    pub fn attach(&self, field: &str, path: impl AsRef<Path>) -> &Self {
         let path = self.resolve_file(path);
 
         self.act(call("attach", &[field, &path]), field, Action::Attach(vec![path]))
@@ -872,7 +882,7 @@ impl Page {
     /// `<input type="file" multiple>` does. Relative paths resolve as with [`attach`](Self::attach).
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn attach_files<P: Into<PathBuf>>(&self, field: &str, paths: impl IntoIterator<Item = P>) -> &Self {
+    pub fn attach_files<P: AsRef<Path>>(&self, field: &str, paths: impl IntoIterator<Item = P>) -> &Self {
         let paths: Vec<String> = paths.into_iter().map(|path| self.resolve_file(path)).collect();
 
         self.act(
@@ -883,8 +893,8 @@ impl Page {
     }
 
     /// The path of a file to attach, with a relative `path` resolved against the application's base path.
-    fn resolve_file(&self, path: impl Into<PathBuf>) -> String {
-        let path = self.application.config().app.base_path.join(path.into());
+    fn resolve_file(&self, path: impl AsRef<Path>) -> String {
+        let path = self.application.config().app.base_path.join(path);
 
         path.display().to_string()
     }
@@ -911,6 +921,22 @@ impl Page {
     #[must_use = "a page step does nothing unless the page is awaited"]
     pub fn drag(&self, from: &str, to: &str) -> &Self {
         self.act(call("drag", &[from, to]), from, Action::Drag(to.to_owned()))
+    }
+
+    /// Run JavaScript in the page once, for what it does, and ignore its value. The script may be
+    /// an expression, a function, or a body that starts with `return`. A promise is awaited. To
+    /// read the script's value, use [`script`](Self::script).
+    ///
+    /// ```no_run
+    /// # use laravel::testing::prelude::*;
+    /// # async fn test(page: laravel::testing::Page) {
+    /// page.execute("window.scrollTo(0, 0)").click("Load more").await;
+    /// # }
+    /// ```
+    #[track_caller]
+    #[must_use = "a page step does nothing unless the page is awaited"]
+    pub fn execute(&self, script: &str) -> &Self {
+        self.then(call("execute", &[script]), Kind::Execute(javascript(script)))
     }
 
     /// Open another URL in the page. A path, and a URL on `APP_URL`'s origin, go to the test's
@@ -1001,8 +1027,7 @@ impl Page {
     /// # }
     /// ```
     ///
-    /// To run a script only for what it does, read its value as a [`serde_json::Value`], as in
-    /// `page.script::<Value>("window.scrollTo(0, 0)")`.
+    /// To run a script only for what it does, use [`execute`](Self::execute).
     #[track_caller]
     pub fn script<T: DeserializeOwned>(&self, script: &str) -> impl Future<Output = T> + Send + '_ {
         let location = Location::caller();
@@ -1125,6 +1150,7 @@ impl Page {
                 })
                 .await
             }
+            Kind::Execute(script) => driver.eval(script).await.map(drop),
             Kind::JavascriptErrors => expect_none("JavaScript errors", &driver.javascript_errors().await?),
             Kind::ConsoleLogs => expect_none("console messages", &driver.console_messages().await?),
             Kind::Act { selector, action } => {
@@ -1174,34 +1200,30 @@ impl Page {
                 })
                 .await
             }
-            Kind::TypeInDialog(text) => {
-                retry(deadline, || async {
-                    match driver.dialog().await? {
-                        Some(dialog) if dialog.kind == "prompt" => Ok(()),
-                        Some(dialog) => Err(format!(
+            Kind::AnswerDialog(answer) => {
+                let dialog = retry(deadline, || async {
+                    match (driver.dialog().await?, answer) {
+                        (Some(dialog), Answer::AcceptPrompt(_)) if !dialog.is_prompt() => Err(format!(
                             "expected a prompt to type in, but the open dialog is a {}",
                             dialog.kind
                         )),
-                        None => Err("expected a prompt to type in, but no dialog is open".to_owned()),
+                        (Some(dialog), _) => Ok(dialog),
+                        (None, Answer::AcceptPrompt(_)) => {
+                            Err("expected a prompt to type in, but no dialog is open".to_owned())
+                        }
+                        (None, _) => Err("expected a dialog to answer, but none is open".to_owned()),
                     }
                 })
                 .await?;
-                *self.typed.lock().unwrap_or_else(PoisonError::into_inner) = Some(text.clone());
-
-                Ok(())
-            }
-            Kind::AnswerDialog { accept } => {
-                let dialog = retry(deadline, || async {
-                    driver
-                        .dialog()
-                        .await?
-                        .ok_or_else(|| "expected a dialog to answer, but none is open".to_owned())
-                })
-                .await?;
-                let typed = self.typed.lock().unwrap_or_else(PoisonError::into_inner).take();
-                // OK on a prompt returns what's in its box, which starts with its default text...
-                let text = (*accept && dialog.kind == "prompt").then(|| typed.unwrap_or(dialog.default));
-                driver.answer_dialog(*accept, text.as_deref()).await?;
+                let text = match answer {
+                    Answer::AcceptPrompt(text) => Some(text.clone()),
+                    // OK on a prompt returns what's in its box, which starts with its default text...
+                    Answer::Accept if dialog.is_prompt() => Some(dialog.default),
+                    Answer::Accept | Answer::Dismiss => None,
+                };
+                driver
+                    .answer_dialog(!matches!(answer, Answer::Dismiss), text.as_deref())
+                    .await?;
                 // Answering a confirm may submit a form or follow a link...
                 self.settle(deadline).await;
 
