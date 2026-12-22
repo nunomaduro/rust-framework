@@ -1180,3 +1180,87 @@ fn checked_assertions_read_custom_checkboxes_switches_and_radios() {
         },
     );
 }
+
+#[test]
+fn focus_assertions_check_the_field_a_label_names() {
+    browse(
+        html(
+            r#"<label for="nick">Nick</label><input id="nick"><label for="email">Email</label><input id="email">
+            <label>Terms <span id="help" tabindex="0">Help</span><input type="checkbox"></label>"#,
+        ),
+        async |app: Application| {
+            let page = app
+                .visit("/")
+                .execute("nick.focus()")
+                .assert_focused("Nick")
+                .assert_not_focused("Email")
+                .await;
+            let (message, _) = failure(page.assert_not_focused("Nick")).await;
+            assert!(
+                message.contains("expected `Nick` not to be focused, but it is"),
+                "{message}"
+            );
+
+            page.execute("help.focus()").assert_focused("#help").await;
+        },
+    );
+}
+
+#[test]
+fn may_fail_when_asserting_a_radio_found_by_its_label_is_not_selected_but_it_is() {
+    browse(
+        html(
+            r#"<label><input type="radio" name="color" value="red" checked> Red</label>
+            <label><input type="radio" name="color" value="blue"> Blue</label>"#,
+        ),
+        async |app: Application| {
+            let page = app.visit("/").assert_radio_not_selected("Blue").await;
+            let (message, _) = failure(page.assert_radio_not_selected("Red")).await;
+
+            assert!(
+                message.contains("expected no radio button in `Red` to be selected, but one is"),
+                "{message}"
+            );
+        },
+    );
+}
+
+#[test]
+fn selected_assertions_check_every_option_of_a_multiple_select_box() {
+    browse(
+        html(
+            r#"<select id="roles" multiple>
+                <option value="admin">Admin</option><option value="editor" selected>Editor</option><option value="author" selected>Author</option>
+            </select>
+            <select id="tags" multiple><option value="new">New</option></select>"#,
+        ),
+        async |app: Application| {
+            let page = app
+                .visit("/")
+                .assert_selected("roles", "editor")
+                .assert_selected("roles", "author")
+                .assert_not_selected("roles", "admin")
+                .assert_not_selected("tags", "new")
+                .await;
+
+            for (steps, expected) in [
+                (
+                    page.assert_not_selected("roles", "author"),
+                    "expected `author` not to be selected in `roles`, but it is",
+                ),
+                (
+                    page.assert_selected("roles", "admin"),
+                    "expected `admin` to be selected in `roles`, but `editor`, `author` are",
+                ),
+                (
+                    page.assert_selected("tags", "new"),
+                    "expected `new` to be selected in `tags`, but nothing is",
+                ),
+            ] {
+                let (message, _) = failure(steps).await;
+
+                assert!(message.contains(expected), "{message}");
+            }
+        },
+    );
+}

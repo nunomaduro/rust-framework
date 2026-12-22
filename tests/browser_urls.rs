@@ -561,3 +561,28 @@ fn goes_back_and_forward_only_once_when_the_page_is_slow() {
         assert_eq!(page.script::<String>("location.pathname").await, "/page-b");
     });
 }
+
+#[test]
+fn may_assert_a_full_url_that_ends_in_a_slash() {
+    browse(
+        routes(|route| {
+            route.get("/", || async { Html("Home") });
+            route.get("/about", || async { Html("About") });
+        }),
+        async |app: Application| {
+            let page = app.visit("/").await;
+            let home = page.url().await;
+            page.assert_url_is(&home)
+                .assert_url_is(home.trim_end_matches('/'))
+                .assert_url_is("http://127.0.0.1:*/")
+                .navigate("/about")
+                .await;
+
+            let (message, _) = failure(page.assert_url_is("http://127.0.0.1:*/")).await;
+            assert!(
+                message.contains("expected the URL to be `http://127.0.0.1:*/`"),
+                "{message}"
+            );
+        },
+    );
+}

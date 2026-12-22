@@ -5,7 +5,7 @@ use laravel::axum::response::Html;
 use laravel::testing::InteractsWithBrowser;
 use serde_json::{Value, json};
 
-use crate::browser_support::{browse, html, routes};
+use crate::browser_support::{browse, failure, html, routes};
 use crate::support::TempDir;
 
 #[test]
@@ -1959,6 +1959,115 @@ fn may_select_a_visually_hidden_radio_button_that_its_label_shows() {
                 .assert_radio_selected("size", "s")
                 .radio("size", "m")
                 .assert_radio_selected("size", "m")
+                .await;
+        },
+    );
+}
+
+#[test]
+fn type_in_slowly_types_at_the_end_of_every_kind_of_field() {
+    browse(
+        html(
+            r#"<label for="name">Name</label><input id="name" value="ab"><input id="email" type="email" value="ab">
+            <input id="count" type="number" value="12"><textarea id="notes">one
+two</textarea>
+            <div id="editor" contenteditable><p>one</p><p>two</p></div><p>After the editor</p>"#,
+        ),
+        async |app: Application| {
+            let page = app
+                .visit("/")
+                .type_in_slowly("Name", "cd")
+                .type_in_slowly("email", "cd")
+                .type_in_slowly("count", "34")
+                .type_in_slowly("notes", "!")
+                .type_in_slowly("editor", "!")
+                .await;
+
+            assert_eq!(page.value("name").await, "abcd");
+            assert_eq!(page.value("email").await, "abcd");
+            assert_eq!(page.value("count").await, "1234");
+            assert_eq!(page.value("notes").await, "one\ntwo!");
+            page.assert_source_in_has("editor", "<p>one</p><p>two!</p>").await;
+        },
+    );
+}
+
+#[test]
+fn filling_an_input_with_a_value_it_cannot_hold_fails_and_keeps_its_value() {
+    browse(
+        html(
+            r##"<input id="count" type="number" value="7"><input id="volume" type="range" min="0" max="10" step="5" value="5">
+            <input id="shade" type="color" value="#ff0000">"##,
+        ),
+        async |app: Application| {
+            let page = app
+                .visit("/")
+                .fill("count", "-1.5")
+                .fill("volume", "10")
+                .fill("shade", "#000000")
+                .await;
+
+            for (field, value, kind) in [
+                ("count", "abc", "number"),
+                ("count", "12abc", "number"),
+                ("count", "1,234", "number"),
+                ("volume", "500", "range"),
+                ("volume", "7", "range"),
+                ("volume", "abc", "range"),
+                ("shade", "nonsense", "color"),
+            ] {
+                let (message, _) = failure(page.fill(field, value)).await;
+
+                assert!(
+                    message.contains(&format!(
+                        "`{value}` isn't a valid value for an input of the type `{kind}`"
+                    )),
+                    "{message}"
+                );
+            }
+
+            page.assert_value("count", "-1.5")
+                .assert_value("volume", "10")
+                .assert_value("shade", "#000000")
+                .await;
+        },
+    );
+}
+
+#[test]
+fn submit_clicks_the_first_button_that_submits_a_form() {
+    const LISTENER: &str = "<script>addEventListener('submit', (event) => { event.preventDefault(); document.title = event.submitter.id; })</script>";
+
+    browse(
+        routes(|route| {
+            route.get("/untyped", || async {
+                Html(format!(
+                    r#"<button id="menu">Menu</button>
+                    <form><button type="button" id="add">Add</button><button type="reset" id="reset">Reset</button>
+                    <button id="save">Save</button><button type="submit" id="delete">Delete</button></form>{LISTENER}"#
+                ))
+            });
+            route.get("/outside", || async {
+                Html(format!(
+                    r#"<button form="post" id="publish">Publish</button><form id="post"></form>{LISTENER}"#
+                ))
+            });
+            route.get("/image", || async {
+                Html(format!(
+                    r#"<form><input type="image" alt="Go" width="20" height="20" id="go"></form>{LISTENER}"#
+                ))
+            });
+        }),
+        async |app: Application| {
+            app.visit("/untyped")
+                .submit()
+                .assert_title("save")
+                .navigate("/outside")
+                .submit()
+                .assert_title("publish")
+                .navigate("/image")
+                .submit()
+                .assert_title("go")
                 .await;
         },
     );

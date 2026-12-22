@@ -31,6 +31,8 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 const TYPING_DELAY: Duration = Duration::from_millis(100);
 const SNAPSHOT_LINES: usize = 120;
+/// A form's button submits it unless its `type` says otherwise.
+const SUBMIT_BUTTONS: &str = "[type=submit], input[type=image], form button:not([type=button], [type=reset]), button[form]:not([type=button], [type=reset])";
 const DIRECTORY: &str = ".agent-browser/laravel-rust-browsers";
 
 /// Define steps that each run one of `page.js`'s checks with the method's arguments.
@@ -433,8 +435,6 @@ impl Part {
                 let host = url.host_str().unwrap_or_default();
 
                 format!("{}://{host}{port}{}", url.scheme(), url.path())
-                    .trim_end_matches('/')
-                    .to_owned()
             }
             Self::Scheme => parse_url(read)?.scheme().to_owned(),
             Self::Host => parse_url(read)?.host_str().unwrap_or_default().to_owned(),
@@ -450,6 +450,7 @@ enum Comparison {
     Is,
     IsNot,
     Resembles,
+    ResemblesUrl,
     BeginsWith,
     EndsWith,
     Contains,
@@ -461,6 +462,11 @@ impl Comparison {
             Self::Is => (actual == expected, "to be"),
             Self::IsNot => (actual != expected, "not to be"),
             Self::Resembles => (actual.resembles(expected), "to be"),
+            // The slash that ends a URL may be left out of `expected`, but not added to it...
+            Self::ResemblesUrl => (
+                actual.resembles(expected) || actual.trim_end_matches('/').resembles(expected),
+                "to be",
+            ),
             Self::BeginsWith => (actual.starts_with(expected), "to begin with"),
             Self::EndsWith => (actual.ends_with(expected), "to end with"),
             Self::Contains => (actual.contains(expected), "to contain"),
@@ -693,7 +699,9 @@ fn act<P: StepsInternals>(page: P, title: String, selector: &str, action: Action
 /// - A string that looks like CSS, such as `#total`, `.alert`, or `input[type=email]`, is CSS.
 /// - `@name` finds elements whose `data-test` or `data-testid` attribute is `name`.
 /// - Otherwise, the elements whose `id` is the string, then the ones whose `name` is, then the
-///   ones whose visible text is exactly the string, such as a button's label.
+///   ones whose visible text is exactly the string, such as a button's label. For steps and
+///   assertions that use a field, the text of a `<label>` stands for its field, except for a radio
+///   button found by its value. Attribute assertions check the `<label>` itself.
 ///
 /// When several elements match, a step uses the first one it can, such as the first visible and
 /// enabled one for a click. [`press`](Self::press) prefers buttons and links.
@@ -982,9 +990,13 @@ pub trait InteractsWithBrowser: StepsInternals {
     /// that starts with `/` compares only the path.
     #[track_caller]
     fn assert_url_is(self, url: &str) -> Steps<Self::On> {
-        let part = if url.starts_with('/') { Part::Path } else { Part::Url };
+        let (part, comparison) = if url.starts_with('/') {
+            (Part::Path, Comparison::Resembles)
+        } else {
+            (Part::Url, Comparison::ResemblesUrl)
+        };
 
-        compare(self, call("assert_url_is", &[url]), part, Comparison::Resembles, url)
+        compare(self, call("assert_url_is", &[url]), part, comparison, url)
     }
 
     comparisons! {
@@ -1139,11 +1151,12 @@ pub trait InteractsWithBrowser: StepsInternals {
     /// Submit the page's form by clicking its first submit button.
     #[track_caller]
     fn submit(self) -> Steps<Self::On> {
-        act(self, "submit()".to_owned(), "[type=\"submit\"]", Action::Click)
+        act(self, "submit()".to_owned(), SUBMIT_BUTTONS, Action::Click)
     }
 
     /// Replace the value of the field matching `field` with `value`. Date, time, color, and range
-    /// inputs, which can't be typed into, get the value as a person picking it would give it.
+    /// inputs, which can't be typed into, get the value as a person picking it would give it. Fails
+    /// when one of them, or a number input, can't hold `value`.
     #[track_caller]
     fn fill(self, field: &str, value: impl AsRef<str>) -> Steps<Self::On> {
         let value = value.as_ref();

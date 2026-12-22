@@ -36,6 +36,7 @@ const MOUSE_SETTINGS: &str =
     "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4";
 const PAGE_SCRIPT: &str = include_str!("page.js");
 const MAX_EARLIER_ERRORS: usize = 500;
+const VIEWPORT: (u32, u32) = (1280, 720);
 
 pub(super) type Failure = String;
 
@@ -128,6 +129,8 @@ impl Driver {
             }
         }
 
+        // A new window keeps the size that the last visit gave its own...
+        self.resize(VIEWPORT.0, VIEWPORT.1).await?;
         self.run(&["console", "--clear"]).await?;
         self.skip_earlier_errors().await
     }

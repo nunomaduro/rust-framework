@@ -254,3 +254,17 @@ fn a_test_with_two_visits_takes_one_slot() {
     );
     assert!(stdout.contains("1 passed"), "{stdout}");
 }
+
+#[test]
+fn a_new_visit_forgets_the_size_of_a_page_the_test_dropped() {
+    browse(html("<p>Hello</p>"), async |app: Application| {
+        app.visit("/")
+            .resize(400, 700)
+            .assert_script("[innerWidth, innerHeight]", [400, 700])
+            .await;
+
+        app.visit("/")
+            .assert_script("[innerWidth, innerHeight]", [1280, 720])
+            .await;
+    });
+}

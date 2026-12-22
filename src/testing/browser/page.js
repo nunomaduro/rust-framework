@@ -151,11 +151,16 @@ async (name, args) => {
     const fieldset = element.closest('fieldset[disabled]');
     return fieldset !== null && !fieldset.querySelector(':scope > legend')?.contains(element);
   };
-  const isFocused = (element) => element.getRootNode().activeElement === element;
+  // A label stands for its field, but an element inside a label can have the focus itself...
+  const isFocused = (element) => [element, controlOf(element)].some((target) => target.getRootNode().activeElement === target);
   const inputValue = (element) =>
     element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement
       ? element.value
       : fail(`the element isn't an input, select, or text area, so it has no value`);
+  const selectedValues = (element) =>
+    element instanceof HTMLSelectElement && element.multiple
+      ? [...element.selectedOptions].map((option) => option.value)
+      : [inputValue(element)];
   const buttons = 'button, input[type=submit], input[type=button], input[type=reset], [role=button], a[href]';
   const links = (link) => {
     if (isCss(link) || link.startsWith('@')) return find(link);
@@ -163,6 +168,13 @@ async (name, args) => {
     return all('a, [role=link]').filter((element) => normalize(textOf(element, cache)) === normalize(link));
   };
   const untypeable = ['date', 'datetime-local', 'month', 'week', 'time', 'color', 'range'];
+  // The browser empties, clamps, or replaces a value that an input can't hold, so try it on a copy...
+  const canHold = (element, value) => {
+    if (element.type === 'color') return CSS.supports('color', value);
+    const copy = element.cloneNode();
+    copy.value = value;
+    return copy.value !== '' && (element.type !== 'range' || Number(copy.value) === Number(value));
+  };
 
   const actionable = {
     attached: [() => true, 'attached'],
@@ -312,10 +324,12 @@ async (name, args) => {
       const element = first(selector);
       const type = element instanceof HTMLInputElement ? HTMLInputElement : element instanceof HTMLTextAreaElement ? HTMLTextAreaElement : null;
       if (type === null) return false;
+      if (value !== '' && ['number', ...untypeable].includes(element.type) && !canHold(element, value)) {
+        fail(`\`${value}\` isn't a valid value for an input of the type \`${element.type}\``);
+      }
       if (value !== '' && !untypeable.includes(element.type) && element.getRootNode() === document) return false;
       element.focus();
       Object.getOwnPropertyDescriptor(type.prototype, 'value').set.call(element, value);
-      if (value !== '' && element.value === '') fail(`\`${value}\` isn't a valid value for an input of the type \`${element.type}\``);
       element.dispatchEvent(new Event('input', { bubbles: true }));
       element.dispatchEvent(new Event('change', { bubbles: true }));
       return true;
@@ -349,11 +363,9 @@ async (name, args) => {
     content: () =>
       withoutMarks((document.doctype ? new XMLSerializer().serializeToString(document.doctype) : '') + document.documentElement.outerHTML),
     caretToEnd: (selector) => {
-      const element = first(selector);
-      element.focus();
-      try {
-        element.setSelectionRange(element.value.length, element.value.length);
-      } catch {}
+      first(selector).focus();
+      // Email and number inputs refuse `setSelectionRange`...
+      getSelection().modify('move', 'forward', 'documentboundary');
       return null;
     },
     // Null when `agent-browser click` hits the element. It misses inside a frame or a shadow root, and in the middle
@@ -413,16 +425,17 @@ async (name, args) => {
     radioSelected: (field, value) =>
       check(isChecked(first(field, value)), `expected the radio button ${describe(field, value)} to be selected, but it isn't`),
     radioNotSelected: (field) => {
-      const radios = find(field);
+      const radios = find(field).map(controlOf);
       if (radios.length === 0) noMatch(field);
       return check(!radios.some(isChecked), `expected no radio button in ${describe(field)} to be selected, but one is`);
     },
     selected: (selector, value) => {
-      const actual = inputValue(field(selector));
-      return check(actual === value, `expected \`${value}\` to be selected in ${describe(selector)}, but \`${actual}\` is`);
+      const actual = selectedValues(field(selector));
+      const found = actual.map((value) => `\`${value}\``).join(', ') || 'nothing';
+      return check(actual.includes(value), `expected \`${value}\` to be selected in ${describe(selector)}, but ${found} ${actual.length > 1 ? 'are' : 'is'}`);
     },
     notSelected: (selector, value) =>
-      check(inputValue(field(selector)) !== value, `expected \`${value}\` not to be selected in ${describe(selector)}, but it is`),
+      check(!selectedValues(field(selector)).includes(value), `expected \`${value}\` not to be selected in ${describe(selector)}, but it is`),
     hasValue: (selector, value) => {
       const actual = inputValue(field(selector));
       return check(actual === value, `expected ${describe(selector)} to have the value \`${value}\`, but it has \`${actual}\``);
