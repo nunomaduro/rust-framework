@@ -45,7 +45,7 @@ mod request;
 mod response;
 mod workflow;
 
-pub use self::browser::{Download, IntoValues, Page, PendingPage};
+pub use self::browser::{IntoValues, Page, PendingPage};
 pub use self::console::{MakesConsoleRequests, TestCommand, TestCommandResult};
 #[cfg(feature = "database")]
 pub use self::database::{DatabaseAssertion, InteractsWithDatabase};

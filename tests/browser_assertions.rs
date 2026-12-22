@@ -193,7 +193,10 @@ fn the_hinted_css_selector_finds_the_tag() {
 fn a_bare_word_that_is_no_tag_gets_no_hint() {
     browse(html("<h1>Dashboard</h1>"), async |app: Application| {
         let page = app.visit("/").await;
-        let (message, _) = failure(async move { drop(page.assert_see_in("sidebar", "Dashboard").await) }).await;
+        let (message, _) = failure(async move {
+            page.assert_see_in("sidebar", "Dashboard").await;
+        })
+        .await;
         assert!(message.contains("no element matches `sidebar`"), "{message}");
         assert!(!message.contains(":is("), "{message}");
     });
@@ -816,10 +819,8 @@ fn the_page_source_doesnt_show_the_mark_a_step_leaves_on_its_element() {
     browse(
         html(r#"<button type="button" id="toggle">Toggle</button>"#),
         async |app: Application| {
-            let page = app
-                .visit("/")
-                .await
-                .click("#toggle")
+            let page = app.visit("/").await;
+            page.click("#toggle")
                 .assert_source_has(r#"<button type="button" id="toggle">Toggle</button>"#)
                 .assert_source_in_has(":is(body)", r#"<button type="button" id="toggle">Toggle</button>"#)
                 .assert_source_in_missing(":is(body)", "data-laravel-browser")
@@ -834,7 +835,8 @@ fn a_button_assertion_leaves_the_page_unchanged() {
     browse(
         html(r#"<button type="button" id="toggle">Toggle</button>"#),
         async |app: Application| {
-            let page = app.visit("/").await.assert_button_enabled("Toggle").await;
+            let page = app.visit("/").await;
+            page.assert_button_enabled("Toggle").await;
             assert_eq!(page.attribute("#toggle", "data-laravel-browser").await, None);
         },
     );
@@ -973,8 +975,12 @@ fn assert_no_console_logs_fails_on_a_page_that_logs() {
     browse(
         html(r#"<script>console.log("Hello, World!");</script><div>Logged</div>"#),
         async |app: Application| {
-            let page = app.visit("/").await.assert_see("Logged").await;
-            let (message, elapsed) = failure(async move { drop(page.assert_no_console_logs().await) }).await;
+            let page = app.visit("/").await;
+            page.assert_see("Logged").await;
+            let (message, elapsed) = failure(async move {
+                page.assert_no_console_logs().await;
+            })
+            .await;
             assert!(
                 message.contains(
                     "the browser step `assert_no_console_logs()` failed: expected no console messages, but found 1:"
@@ -997,8 +1003,12 @@ fn assert_no_console_logs_keeps_logs_across_navigation() {
             route.get("/second", || async { Html("<div>second</div>") });
         }),
         async |app: Application| {
-            let page = app.visit("/first").await.navigate("/second").assert_see("second").await;
-            let (message, _) = failure(async move { drop(page.assert_no_console_logs().await) }).await;
+            let page = app.visit("/first").await;
+            page.navigate("/second").assert_see("second").await;
+            let (message, _) = failure(async move {
+                page.assert_no_console_logs().await;
+            })
+            .await;
             assert!(message.contains("but found 1:"), "{message}");
             assert!(message.contains("Hello from first page"), "{message}");
         },
@@ -1010,8 +1020,12 @@ fn assert_no_javascript_errors_fails_on_a_page_that_throws() {
     browse(
         html("<script>wqd,s;</script><div>Thrown</div>"),
         async |app: Application| {
-            let page = app.visit("/").await.assert_see("Thrown").await;
-            let (message, elapsed) = failure(async move { drop(page.assert_no_javascript_errors().await) }).await;
+            let page = app.visit("/").await;
+            page.assert_see("Thrown").await;
+            let (message, elapsed) = failure(async move {
+                page.assert_no_javascript_errors().await;
+            })
+            .await;
             assert!(
                 message.contains(
                     "the browser step `assert_no_javascript_errors()` failed: expected no JavaScript errors, but found 1:"
@@ -1029,8 +1043,12 @@ fn assert_no_javascript_errors_fails_on_an_unhandled_promise_rejection() {
     browse(
         html(r#"<script>Promise.reject(new Error("Unhandled promise rejection"));</script><div>Rejected</div>"#),
         async |app: Application| {
-            let page = app.visit("/").await.assert_see("Rejected").await;
-            let (message, _) = failure(async move { drop(page.assert_no_javascript_errors().await) }).await;
+            let page = app.visit("/").await;
+            page.assert_see("Rejected").await;
+            let (message, _) = failure(async move {
+                page.assert_no_javascript_errors().await;
+            })
+            .await;
             assert!(message.contains("but found 1:"), "{message}");
             assert!(message.contains("Unhandled promise rejection"), "{message}");
         },
@@ -1045,8 +1063,12 @@ fn assert_no_javascript_errors_keeps_errors_across_navigation() {
             route.get("/second", || async { Html("<div>second</div>") });
         }),
         async |app: Application| {
-            let page = app.visit("/first").await.navigate("/second").assert_see("second").await;
-            let (message, _) = failure(async move { drop(page.assert_no_javascript_errors().await) }).await;
+            let page = app.visit("/first").await;
+            page.navigate("/second").assert_see("second").await;
+            let (message, _) = failure(async move {
+                page.assert_no_javascript_errors().await;
+            })
+            .await;
             assert!(message.contains("but found 1:"), "{message}");
             assert!(message.contains("wqd is not defined"), "{message}");
         },

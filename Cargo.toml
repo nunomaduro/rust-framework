@@ -166,7 +166,7 @@ comfy-table.workspace = true
 console.workspace = true
 cookie.workspace = true
 fake = { workspace = true, optional = true }
-futures-util = { workspace = true, features = ["sink"] }
+futures-util.workspace = true
 getrandom.workspace = true
 hex.workspace = true
 hmac.workspace = true
@@ -196,7 +196,6 @@ shlex.workspace = true
 subtle.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
-tokio-tungstenite.workspace = true
 tower.workspace = true
 tracing.workspace = true
 tracing-appender.workspace = true

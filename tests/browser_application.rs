@@ -144,7 +144,8 @@ fn a_click_on_a_slow_form_posts_once_to_a_swapped_service() {
         .create();
     browse(app, async |app: Application| {
         let saves = app.swap(Saves::default());
-        let page = app.visit("/").await.click("Save").await;
+        let page = app.visit("/").await;
+        page.click("Save").await;
         assert_eq!(page.script("location.pathname").await, serde_json::json!("/saved"));
         page.assert_see("Saved 1 times").await;
         assert_eq!(saves.0.load(Ordering::SeqCst), 1);
@@ -386,8 +387,12 @@ fn a_failed_step_reports_the_step_the_page_and_its_accessibility_tree_after_five
             r#"<html><head><title>Sign in</title></head><body><h1>Sign in</h1><script>console.error("Boom from the page")</script></body></html>"#,
         ),
         async |app: Application| {
-            let page = app.visit("/").await.assert_see("Sign in").await;
-            let (message, elapsed) = failure(async move { drop(page.assert_see("Welcome back").await) }).await;
+            let page = app.visit("/").await;
+            page.assert_see("Sign in").await;
+            let (message, elapsed) = failure(async move {
+                page.assert_see("Welcome back").await;
+            })
+            .await;
 
             assert!(
                 message.starts_with(
@@ -416,8 +421,12 @@ fn the_snapshot_in_a_failure_report_shows_a_paragraphs_text() {
     browse(
         html("<h1>Sign in</h1><p>These credentials do not match our records.</p>"),
         async |app: Application| {
-            let page = app.visit("/").await.assert_see("Sign in").await;
-            let (message, _) = failure(async move { drop(page.assert_see("Welcome back").await) }).await;
+            let page = app.visit("/").await;
+            page.assert_see("Sign in").await;
+            let (message, _) = failure(async move {
+                page.assert_see("Welcome back").await;
+            })
+            .await;
             let (_, snapshot) = message
                 .split_once("\n\nAccessibility snapshot:\n")
                 .unwrap_or_else(|| panic!("no snapshot in {message}"));
@@ -438,9 +447,13 @@ fn a_failed_step_reports_errors_the_application_reported() {
         });
     });
     browse(app, async |app: Application| {
-        let page = app.visit("/").await.click("Broken").await;
+        let page = app.visit("/").await;
+        page.click("Broken").await;
         // The debug page shows this file's source, so the missing text is built at runtime...
-        let (message, _) = failure(async move { drop(page.assert_see(&["Account", "settled"].join(" ")).await) }).await;
+        let (message, _) = failure(async move {
+            page.assert_see(&["Account", "settled"].join(" ")).await;
+        })
+        .await;
         assert!(message.contains("Errors the application reported:"), "{message}");
         assert!(message.contains("the ledger is unbalanced"), "{message}");
     });

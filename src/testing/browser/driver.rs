@@ -7,14 +7,10 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use base64::Engine as _;
-use futures_util::{SinkExt as _, StreamExt as _};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt as _;
 use tokio::process::Command;
 use tokio::sync::OnceCell;
-use tokio::time::Instant;
-use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 const BINARY: &str = "agent-browser";
 // The install command installs these versions, which `docs/testing.md` and the CI workflow name too...
@@ -68,106 +64,6 @@ pub(super) fn blocked_by_dialog(failure: &str) -> Option<Failure> {
 /// A script that tells the page whether the test is in its tab, for `page.js`.
 fn active(active: bool) -> String {
     format!("{{ if (window.__laravelBrowser) window.__laravelBrowser.active = {active}; }}")
-}
-
-/// A file the browser saved, with the name it gave it.
-pub(super) struct Saved {
-    pub(super) name: String,
-    pub(super) contents: Vec<u8>,
-}
-
-/// The browser's downloads in the test's tab, through the Chrome DevTools Protocol. `agent-browser`
-/// only allows downloads in the browser's first context, and each test has a context of its own.
-pub(super) struct Downloads {
-    socket: WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
-    calls: u64,
-    context: String,
-    directory: PathBuf,
-}
-
-impl Downloads {
-    /// Call a DevTools method and return its result.
-    async fn call(&mut self, method: &str, params: Value) -> Result<Value, Failure> {
-        self.calls += 1;
-        let id = self.calls;
-        let request = json!({ "id": id, "method": method, "params": params }).to_string();
-        self.socket
-            .send(Message::Text(request.into()))
-            .await
-            .map_err(|error| format!("the browser's DevTools connection failed: {error}"))?;
-
-        loop {
-            let reply = self.receive().await?;
-            if reply["id"] == id {
-                return match reply.get("error") {
-                    Some(error) => Err(format!("the browser refused `{method}`: {error}")),
-                    None => Ok(reply["result"].clone()),
-                };
-            }
-        }
-    }
-
-    async fn receive(&mut self) -> Result<Value, Failure> {
-        loop {
-            match self.socket.next().await {
-                Some(Ok(Message::Text(text))) => return Ok(serde_json::from_str(&text).unwrap_or_default()),
-                Some(Ok(_)) => {}
-                Some(Err(error)) => return Err(format!("the browser's DevTools connection failed: {error}")),
-                None => return Err("the browser closed its DevTools connection".to_owned()),
-            }
-        }
-    }
-
-    /// Wait for the download that starts before `deadline`, and for the browser to finish saving it.
-    pub(super) async fn saved(mut self, deadline: Instant) -> Result<Saved, Failure> {
-        let saved = self.wait(deadline).await;
-        // Later downloads in the test's tab go back to being refused...
-        let behavior = json!({ "behavior": "default", "browserContextId": self.context });
-        let _ = self.call("Browser.setDownloadBehavior", behavior).await;
-
-        saved
-    }
-
-    async fn wait(&mut self, deadline: Instant) -> Result<Saved, Failure> {
-        let mut started: Option<(String, String)> = None;
-        let mut deadline = deadline;
-        loop {
-            let Ok(event) = tokio::time::timeout_at(deadline, self.receive()).await else {
-                return Err(match started {
-                    Some((_, name)) => format!("the download of `{name}` didn't finish"),
-                    None => "expected a download to start, but none did".to_owned(),
-                });
-            };
-            let event = event?;
-            let params = &event["params"];
-            match (event["method"].as_str(), &started) {
-                (Some("Browser.downloadWillBegin"), None) => {
-                    let text = |key: &str| params[key].as_str().unwrap_or_default().to_owned();
-                    started = Some((text("guid"), text("suggestedFilename")));
-                    // A large file takes longer to save than a step waits for its element...
-                    deadline = Instant::now() + super::DOWNLOAD_TIMEOUT;
-                }
-                (Some("Browser.downloadProgress"), Some((guid, name))) if params["guid"] == guid.as_str() => {
-                    match params["state"].as_str() {
-                        Some("completed") => {
-                            let path = self.directory.join(guid);
-                            let contents = std::fs::read(&path)
-                                .map_err(|error| format!("the downloaded `{name}` couldn't be read: {error}"))?;
-                            let _ = std::fs::remove_file(&path);
-
-                            return Ok(Saved {
-                                name: name.clone(),
-                                contents,
-                            });
-                        }
-                        Some("canceled") => return Err(format!("the download of `{name}` was canceled")),
-                        _ => {}
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
 }
 
 /// The sessions whose browser this test process started, which later tests on the slot reuse.
@@ -329,54 +225,6 @@ impl Driver {
         self.run(&["tab", id]).await?;
 
         self.eval(&active(true)).await.map(drop)
-    }
-
-    /// Save the downloads that the test's tab starts from now on, and report them.
-    pub(super) async fn watch_downloads(&self) -> Result<Downloads, Failure> {
-        let url = self.run(&["get", "cdp-url"]).await?["cdpUrl"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
-        let tabs = self.run(&["tab", "list"]).await?;
-        let tab = tabs["tabs"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|tab| tab["active"] == Value::Bool(true))
-            .map(|tab| tab["targetId"].clone())
-            .ok_or("the browser has no tab open")?;
-
-        let (socket, _) = tokio_tungstenite::connect_async(url.as_str())
-            .await
-            .map_err(|error| format!("the browser's DevTools connection failed: {error}"))?;
-        let directory = super::directory().join("downloads").join(&self.session);
-        std::fs::create_dir_all(&directory)
-            .map_err(|error| format!("the downloads directory couldn't be created: {error}"))?;
-        let mut downloads = Downloads {
-            socket,
-            calls: 0,
-            context: String::new(),
-            directory,
-        };
-
-        let targets = downloads.call("Target.getTargets", json!({})).await?;
-        downloads.context = targets["targetInfos"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|target| target["targetId"] == tab)
-            .and_then(|target| target["browserContextId"].as_str())
-            .unwrap_or_default()
-            .to_owned();
-        let behavior = json!({
-            "behavior": "allowAndName",
-            "browserContextId": downloads.context,
-            "downloadPath": downloads.directory,
-            "eventsEnabled": true,
-        });
-        downloads.call("Browser.setDownloadBehavior", behavior).await?;
-
-        Ok(downloads)
     }
 
     pub(super) async fn resize(&self, width: u32, height: u32) -> Result<(), Failure> {

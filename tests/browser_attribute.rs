@@ -11,12 +11,13 @@ fn application() -> Application {
 async fn a_page_dropped_with_steps_that_never_ran_fails_the_test(app: Application) {
     let page = app.visit("/").await;
 
-    drop(page.assert_see("Hello"));
+    let _ = page.assert_see("Hello");
 }
 
 #[laravel::test(app = crate::browser_attribute::application)]
 async fn a_test_whose_steps_all_ran_passes(app: Application) -> laravel::Result<()> {
-    let page = app.visit("/").await.assert_see("Hello").await;
+    let page = app.visit("/").await;
+    page.assert_see("Hello").await;
     assert_eq!(page.text(":is(p)").await, "Hello");
 
     Ok(())

@@ -1192,7 +1192,14 @@ A bare tag name, such as `h1` or `form`, has no CSS punctuation, so it matches a
 <a name="waiting"></a>
 ### Waiting
 
-Page methods queue steps and return the page, so they chain. Awaiting the page runs the steps in order and returns the page, ready for more steps.
+Page methods queue steps and return the page, so they chain. Awaiting the chain runs the steps in order. To use a page after its first steps, bind it to a variable when you visit it:
+
+```rust
+let page = app.visit("/cart").await;
+
+page.click("Add to cart").assert_see_in("#cart", "1 item").await;
+page.click("Checkout").assert_path_is("/checkout").await;
+```
 
 Assertions retry for up to 5 seconds, and so does each step's search for its element. A step therefore waits for content that a script or a slow request adds, without a sleep.
 
@@ -1284,7 +1291,8 @@ A frame's page must have the test's own origin: a test can't reach inside a page
 Getters run the queued steps, then return a value:
 
 ```rust
-let page = app.visit("/cart").await.click("Add to cart").await;
+let page = app.visit("/cart").await;
+page.click("Add to cart").await;
 
 let total = page.text("#total").await;
 let quantity = page.value("quantity").await;
@@ -1295,21 +1303,6 @@ let theme = page.script("localStorage.getItem('theme')").await; // serde_json::V
 ```
 
 `text`, `value`, and `attribute` wait for their element as assertions do. `script` runs once, and accepts an expression, a function, or a body that starts with `return`.
-
-<a name="downloads"></a>
-#### Downloads
-
-`download` clicks an element, waits for the file the click downloads, and returns it. The file's `name` is the one the browser saves it under: from the response's `Content-Disposition`, the link's `download` attribute, or its URL. Its `contents` are bytes, and `text()` reads them as text:
-
-```rust
-let page = app.visit("/orders").await;
-let file = page.download("Export").await;
-
-assert_eq!(file.name, "orders.csv");
-assert!(file.text().starts_with("Order,Customer"));
-```
-
-It works for a link, a form whose response is an attachment, and a file a script makes, such as from a `Blob`. It waits 5 seconds for the download to start and 30 for it to finish. A plain `click` on a download link doesn't save the file.
 
 <a name="browser-assertions"></a>
 ### Browser assertions

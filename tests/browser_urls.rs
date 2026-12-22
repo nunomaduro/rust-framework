@@ -73,7 +73,10 @@ fn may_fail_when_asserting_a_full_url_that_does_not_match() {
     browse(pages(), async |app: Application| {
         let page = app.visit("/test-url").await;
         let expected = format!("{}/wrong-url", origin(&page).await);
-        let (message, _) = failure(async move { drop(page.assert_url_is(&expected).await) }).await;
+        let (message, _) = failure(async move {
+            page.assert_url_is(&expected).await;
+        })
+        .await;
         assert!(
             message.contains("/wrong-url`, but it's `http://127.0.0.1:"),
             "{message}"
@@ -90,12 +93,8 @@ fn url_returns_the_current_url_after_a_click() {
             route.get("/test-url", || async { Html("Test URL Page") });
         }),
         async |app: Application| {
-            let page = app
-                .visit("/link")
-                .await
-                .click("Test URL")
-                .assert_path_is("/test-url")
-                .await;
+            let page = app.visit("/link").await;
+            page.click("Test URL").assert_path_is("/test-url").await;
             let origin = origin(&page).await;
             assert_eq!(page.url().await, format!("{origin}/test-url"));
         },
@@ -165,7 +164,10 @@ fn may_fail_when_asserting_the_port_is_not_but_it_is() {
         let page = app.visit("/test-url").await;
         let port = origin(&page).await.rsplit(':').next().unwrap().to_owned();
         let expected = format!("expected the port not to be `{port}`, but it is");
-        let (message, _) = failure(async move { drop(page.assert_port_is_not(&port).await) }).await;
+        let (message, _) = failure(async move {
+            page.assert_port_is_not(&port).await;
+        })
+        .await;
         assert!(message.contains(&expected), "{message}");
     });
 }
@@ -413,10 +415,8 @@ fn back_and_forward_stay_on_the_first_and_last_pages() {
         }),
         async |app: Application| {
             let started = std::time::Instant::now();
-            let page = app
-                .visit("/page-a")
-                .await
-                .back()
+            let page = app.visit("/page-a").await;
+            page.back()
                 .assert_path_is("/page-a")
                 .forward()
                 .assert_path_is("/page-a")
@@ -447,7 +447,8 @@ fn goes_back_and_forward_as_soon_as_the_page_is_ready() {
             route.get("/page-b", || async { Html("page 2") });
         }),
         async |app: Application| {
-            let page = app.visit("/page-a").await.click("Next").assert_see("page 2").await;
+            let page = app.visit("/page-a").await;
+            page.click("Next").assert_see("page 2").await;
 
             // The page that `back` restores from the back-forward cache isn't still navigating...
             let started = std::time::Instant::now();
@@ -517,11 +518,12 @@ fn navigates_and_refreshes_only_once_when_the_page_is_slow() {
     let loads = Arc::new([AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0)]);
     let counted = Arc::clone(&loads);
     browse(slow_pages(&loads), async move |app: Application| {
-        let page = app.visit("/page-a").await.navigate("/page-b").await;
+        let page = app.visit("/page-a").await;
+        page.navigate("/page-b").await;
         assert_eq!(page.text("#page").await, "/page-b 1");
         assert_eq!(counted[1].load(Ordering::SeqCst), 1);
 
-        let page = page.refresh().await;
+        page.refresh().await;
         assert_eq!(page.text("#page").await, "/page-b 2");
         assert_eq!(counted[1].load(Ordering::SeqCst), 2);
     });
@@ -532,17 +534,12 @@ fn goes_back_and_forward_only_once_when_the_page_is_slow() {
     let loads = Arc::new([AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0)]);
     let counted = Arc::clone(&loads);
     browse(slow_pages(&loads), async move |app: Application| {
-        let page = app
-            .visit("/page-a")
-            .await
-            .navigate("/page-b")
-            .navigate("/page-c")
-            .back()
-            .await;
+        let page = app.visit("/page-a").await;
+        page.navigate("/page-b").navigate("/page-c").back().await;
         assert_eq!(page.text("#page").await, "/page-b 2");
-        let page = page.back().await;
+        page.back().await;
         assert_eq!(page.text("#page").await, "/page-a 2");
-        let page = page.forward().await;
+        page.forward().await;
         assert_eq!(page.text("#page").await, "/page-b 3");
         let loads: Vec<usize> = counted.iter().map(|load| load.load(Ordering::SeqCst)).collect();
         assert_eq!(loads, [2, 3, 1]);

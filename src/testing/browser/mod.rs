@@ -25,8 +25,6 @@ use crate::url::RouteParams;
 const TIMEOUT: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 const TYPING_DELAY: Duration = Duration::from_millis(100);
-/// How long a download that started may take to finish.
-const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30);
 const SNAPSHOT_LINES: usize = 120;
 /// Where browser tests keep their files, below the home directory.
 const DIRECTORY: &str = ".agent-browser/laravel-rust-browsers";
@@ -38,7 +36,7 @@ macro_rules! checks {
             $(#[$doc])*
             #[track_caller]
             #[must_use = "a page step does nothing unless the page is awaited"]
-            pub fn $name(self, $($argument: &str),*) -> Self {
+            pub fn $name(&self, $($argument: &str),*) -> &Self {
                 self.expect(call(stringify!($name), &[$($argument),*]), $operation, json!([$($argument),*]))
             }
         )*
@@ -177,14 +175,14 @@ impl IntoFuture for PendingPage {
 /// A page open in the test's browser, from awaiting [`Application::visit`].
 ///
 /// Its methods queue steps, such as clicking a button or asserting a text, and return the page,
-/// so steps chain. Awaiting the page runs its steps in order and returns it, ready for more:
+/// so steps chain. Awaiting the chain runs its steps in order, and the page is ready for more:
 ///
 /// ```no_run
 /// # use laravel::testing::prelude::*;
 /// # async fn test(app: Application) {
 /// let page = app.visit("/cart").await;
 ///
-/// let page = page.click("Add to cart").assert_see_in("#cart", "1 item").await;
+/// page.click("Add to cart").assert_see_in("#cart", "1 item").await;
 ///
 /// let total = page.text("#total").await;
 /// # }
@@ -362,7 +360,7 @@ fn call(name: &str, arguments: &[&str]) -> String {
 /// Steps that check what the page shows. Each retries until it passes or 5 seconds pass.
 impl Page {
     #[track_caller]
-    fn expect(self, title: String, operation: &'static str, args: Value) -> Self {
+    fn expect(&self, title: String, operation: &'static str, args: Value) -> &Self {
         self.then(title, Kind::Check { operation, args })
     }
 
@@ -389,7 +387,7 @@ impl Page {
     /// Assert that exactly `count` elements match `selector`.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn assert_count(self, selector: &str, count: usize) -> Self {
+    pub fn assert_count(&self, selector: &str, count: usize) -> &Self {
         self.expect(
             format!("assert_count({selector:?}, {count})"),
             "count",
@@ -416,7 +414,7 @@ impl Page {
     /// Panics when `expected` can't be serialized as JSON.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn assert_script(self, expression: &str, expected: impl Serialize) -> Self {
+    pub fn assert_script(&self, expression: &str, expected: impl Serialize) -> &Self {
         let expected = serde_json::to_value(expected).expect("the expected value should serialize");
         self.then(
             format!("assert_script({expression:?}, {expected})"),
@@ -480,7 +478,7 @@ impl Page {
     /// Assert that the element matching `selector` has `aria-{attribute}` set to `value`.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn assert_aria_attribute(self, selector: &str, attribute: &str, value: &str) -> Self {
+    pub fn assert_aria_attribute(&self, selector: &str, attribute: &str, value: &str) -> &Self {
         self.expect(
             format!("assert_aria_attribute({selector:?}, {attribute:?}, {value:?})"),
             "hasAttribute",
@@ -491,7 +489,7 @@ impl Page {
     /// Assert that the element matching `selector` has `data-{attribute}` set to `value`.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn assert_data_attribute(self, selector: &str, attribute: &str, value: &str) -> Self {
+    pub fn assert_data_attribute(&self, selector: &str, attribute: &str, value: &str) -> &Self {
         self.expect(
             format!("assert_data_attribute({selector:?}, {attribute:?}, {value:?})"),
             "hasAttribute",
@@ -528,7 +526,7 @@ impl Page {
     /// Errors only accumulate, so this assertion doesn't retry.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn assert_no_javascript_errors(self) -> Self {
+    pub fn assert_no_javascript_errors(&self) -> &Self {
         self.then("assert_no_javascript_errors()".to_owned(), Kind::JavascriptErrors)
     }
 
@@ -537,7 +535,7 @@ impl Page {
     /// Messages only accumulate, so this assertion doesn't retry.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn assert_no_console_logs(self) -> Self {
+    pub fn assert_no_console_logs(&self) -> &Self {
         self.then("assert_no_console_logs()".to_owned(), Kind::ConsoleLogs)
     }
 
@@ -545,7 +543,7 @@ impl Page {
     /// for it, as the other assertions do.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn assert_dialog_opened(self, message: &str) -> Self {
+    pub fn assert_dialog_opened(&self, message: &str) -> &Self {
         self.then(
             call("assert_dialog_opened", &[message]),
             Kind::DialogOpened(message.to_owned()),
@@ -559,7 +557,7 @@ impl Page {
     /// Type `text` into the open prompt, which `accept_dialog` then enters.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn type_in_dialog(self, text: &str) -> Self {
+    pub fn type_in_dialog(&self, text: &str) -> &Self {
         self.then(call("type_in_dialog", &[text]), Kind::TypeInDialog(text.to_owned()))
     }
 
@@ -567,14 +565,14 @@ impl Page {
     /// typed, or else the text it started with.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn accept_dialog(self) -> Self {
+    pub fn accept_dialog(&self) -> &Self {
         self.then("accept_dialog()".to_owned(), Kind::AnswerDialog { accept: true })
     }
 
     /// Close the open dialog with its Cancel button.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn dismiss_dialog(self) -> Self {
+    pub fn dismiss_dialog(&self) -> &Self {
         self.then("dismiss_dialog()".to_owned(), Kind::AnswerDialog { accept: false })
     }
 }
@@ -586,14 +584,14 @@ impl Page {
     /// for a tab that opens later.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn switch_to_tab(self, index: usize) -> Self {
+    pub fn switch_to_tab(&self, index: usize) -> &Self {
         self.then(format!("switch_to_tab({index})"), Kind::SwitchTab(index))
     }
 
     /// Assert that the test has `count` tabs and windows open.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn assert_tab_count(self, count: usize) -> Self {
+    pub fn assert_tab_count(&self, count: usize) -> &Self {
         self.then(format!("assert_tab_count({count})"), Kind::TabCount(count))
     }
 
@@ -613,7 +611,7 @@ impl Page {
     /// ```
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn within_frame(self, selector: &str, steps: impl FnOnce(Self) -> Self) -> Self {
+    pub fn within_frame(&self, selector: &str, steps: impl FnOnce(&Self) -> &Self) -> &Self {
         let title = call("within_frame", &[selector]);
         let inside = steps(self.then(title.clone(), Kind::EnterFrame(selector.to_owned())));
 
@@ -672,7 +670,7 @@ impl Page {
     /// exactly one route.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn assert_route<H, T>(self, handler: H, parameters: impl RouteParams) -> Self
+    pub fn assert_route<H, T>(&self, handler: H, parameters: impl RouteParams) -> &Self
     where
         H: RouteHandler<T>,
     {
@@ -697,7 +695,7 @@ impl Page {
     /// Assert that the page's query string has `name`, with any value.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn assert_query_string_present(self, name: &str) -> Self {
+    pub fn assert_query_string_present(&self, name: &str) -> &Self {
         self.expect(
             format!("assert_query_string_present({name:?})"),
             "queryStringHas",
@@ -724,7 +722,7 @@ impl Page {
 /// is harmless. Clicks, key presses, drags, `append`, and `type_in_slowly` run once.
 impl Page {
     #[track_caller]
-    fn act(self, title: String, selector: &str, action: Action) -> Self {
+    fn act(&self, title: String, selector: &str, action: Action) -> &Self {
         self.then(
             title,
             Kind::Act {
@@ -738,14 +736,14 @@ impl Page {
     /// view inside any container that scrolls it. Waits for any navigation the click starts.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn click(self, selector: &str) -> Self {
+    pub fn click(&self, selector: &str) -> &Self {
         self.act(call("click", &[selector]), selector, Action::Click)
     }
 
     /// Click the element matching `selector` with the right mouse button.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn right_click(self, selector: &str) -> Self {
+    pub fn right_click(&self, selector: &str) -> &Self {
         self.act(call("right_click", &[selector]), selector, Action::RightClick)
     }
 
@@ -753,14 +751,14 @@ impl Page {
     /// button or link wins, so a heading with the same text doesn't get the click.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn press(self, button: &str) -> Self {
+    pub fn press(&self, button: &str) -> &Self {
         self.act(call("press", &[button]), button, Action::Press)
     }
 
     /// Submit the page's form by clicking its first submit button.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn submit(self) -> Self {
+    pub fn submit(&self) -> &Self {
         self.act("submit()".to_owned(), "[type=\"submit\"]", Action::Click)
     }
 
@@ -768,14 +766,14 @@ impl Page {
     /// inputs, which can't be typed into, get the value as a person picking it would give it.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn fill(self, field: &str, value: &str) -> Self {
+    pub fn fill(&self, field: &str, value: &str) -> &Self {
         self.act(call("fill", &[field, value]), field, Action::Fill(value.to_owned()))
     }
 
     /// Replace the value of the field matching `field` with `value`, as [`fill`](Self::fill) does.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn type_in(self, field: &str, value: &str) -> Self {
+    pub fn type_in(&self, field: &str, value: &str) -> &Self {
         self.act(call("type_in", &[field, value]), field, Action::Fill(value.to_owned()))
     }
 
@@ -784,7 +782,7 @@ impl Page {
     /// moves the focus to the next field.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn type_in_slowly(self, field: &str, value: &str) -> Self {
+    pub fn type_in_slowly(&self, field: &str, value: &str) -> &Self {
         self.act(
             call("type_in_slowly", &[field, value]),
             field,
@@ -795,14 +793,14 @@ impl Page {
     /// Add `value` to the end of the value of the field matching `field`.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn append(self, field: &str, value: &str) -> Self {
+    pub fn append(&self, field: &str, value: &str) -> &Self {
         self.act(call("append", &[field, value]), field, Action::Append(value.to_owned()))
     }
 
     /// Empty the field matching `field`.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn clear(self, field: &str) -> Self {
+    pub fn clear(&self, field: &str) -> &Self {
         self.act(call("clear", &[field]), field, Action::Fill(String::new()))
     }
 
@@ -810,7 +808,7 @@ impl Page {
     /// `"admin"` or, for a multiple select box, `["admin", "editor"]`.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn select(self, field: &str, options: impl IntoValues) -> Self {
+    pub fn select(&self, field: &str, options: impl IntoValues) -> &Self {
         let options = options.into_values();
 
         self.act(
@@ -824,21 +822,21 @@ impl Page {
     /// `input[name="roles[]"][value=admin]`.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn check(self, field: &str) -> Self {
+    pub fn check(&self, field: &str) -> &Self {
         self.act(call("check", &[field]), field, Action::Check)
     }
 
     /// Uncheck the checkbox matching `field`.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn uncheck(self, field: &str) -> Self {
+    pub fn uncheck(&self, field: &str) -> &Self {
         self.act(call("uncheck", &[field]), field, Action::Uncheck)
     }
 
     /// Select the radio button matching `field` whose value is `value`.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn radio(self, field: &str, value: &str) -> Self {
+    pub fn radio(&self, field: &str, value: &str) -> &Self {
         self.act(call("radio", &[field, value]), field, Action::Radio(value.to_owned()))
     }
 
@@ -846,7 +844,7 @@ impl Page {
     /// application's base path. The input may be hidden, as styled file inputs often are.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn attach(self, field: &str, path: impl Into<PathBuf>) -> Self {
+    pub fn attach(&self, field: &str, path: impl Into<PathBuf>) -> &Self {
         let path = self.resolve_file(path);
 
         self.act(call("attach", &[field, &path]), field, Action::Attach(vec![path]))
@@ -856,7 +854,7 @@ impl Page {
     /// `<input type="file" multiple>` does. Relative paths resolve as with [`attach`](Self::attach).
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn attach_files<P: Into<PathBuf>>(self, field: &str, paths: impl IntoIterator<Item = P>) -> Self {
+    pub fn attach_files<P: Into<PathBuf>>(&self, field: &str, paths: impl IntoIterator<Item = P>) -> &Self {
         let paths: Vec<String> = paths.into_iter().map(|path| self.resolve_file(path)).collect();
 
         self.act(
@@ -877,7 +875,7 @@ impl Page {
     /// `"Control+a"`. Waits for any navigation the keys start.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn keys(self, selector: &str, keys: impl IntoValues) -> Self {
+    pub fn keys(&self, selector: &str, keys: impl IntoValues) -> &Self {
         let keys = keys.into_values();
 
         self.act(format!("keys({selector:?}, {keys:?})"), selector, Action::Keys(keys))
@@ -886,14 +884,14 @@ impl Page {
     /// Move the mouse over the element matching `selector`.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn hover(self, selector: &str) -> Self {
+    pub fn hover(&self, selector: &str) -> &Self {
         self.act(call("hover", &[selector]), selector, Action::Hover)
     }
 
     /// Drag the element matching `from` onto the element matching `to`.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn drag(self, from: &str, to: &str) -> Self {
+    pub fn drag(&self, from: &str, to: &str) -> &Self {
         self.act(call("drag", &[from, to]), from, Action::Drag(to.to_owned()))
     }
 
@@ -901,7 +899,7 @@ impl Page {
     /// server, as with [`Application::visit`].
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn navigate(self, url: &str) -> Self {
+    pub fn navigate(&self, url: &str) -> &Self {
         let url = self.browser.resolve(url);
 
         self.then(call("navigate", &[&url]), Kind::Navigate(url))
@@ -910,28 +908,28 @@ impl Page {
     /// Go back to the previous page in the browser's history. Waits for the page it goes to.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn back(self) -> Self {
+    pub fn back(&self) -> &Self {
         self.then("back()".to_owned(), Kind::Back)
     }
 
     /// Go forward to the next page in the browser's history. Waits for the page it goes to.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn forward(self) -> Self {
+    pub fn forward(&self) -> &Self {
         self.then("forward()".to_owned(), Kind::Forward)
     }
 
     /// Reload the page.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn refresh(self) -> Self {
+    pub fn refresh(&self) -> &Self {
         self.then("refresh()".to_owned(), Kind::Refresh)
     }
 
     /// Resize the browser's viewport to `width` by `height` pixels.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn resize(self, width: u32, height: u32) -> Self {
+    pub fn resize(&self, width: u32, height: u32) -> &Self {
         self.then(format!("resize({width}, {height})"), Kind::Resize(width, height))
     }
 }
@@ -971,50 +969,6 @@ impl Page {
     #[track_caller]
     pub fn content(&self) -> impl Future<Output = String> + Send + '_ {
         self.read_string("content()".to_owned(), "content", json!([]))
-    }
-
-    /// Click the element matching `selector`, wait for the download the click starts, and return
-    /// the file. It waits 5 seconds for the download to start, and 30 for it to finish.
-    ///
-    /// ```no_run
-    /// # use laravel::testing::prelude::*;
-    /// # async fn test(app: Application) {
-    /// let page = app.visit("/orders").await;
-    /// let file = page.download("Export").await;
-    ///
-    /// assert_eq!(file.name, "orders.csv");
-    /// assert!(file.text().starts_with("Order,Customer"));
-    /// # }
-    /// ```
-    #[track_caller]
-    pub fn download(&self, selector: &str) -> impl Future<Output = Download> + Send + '_ {
-        let location = Location::caller();
-        let title = call("download", &[selector]);
-        let click = Step {
-            title: title.clone(),
-            location,
-            kind: Kind::Act {
-                selector: selector.to_owned(),
-                action: Action::Click,
-            },
-        };
-
-        async move {
-            self.run_queued().await;
-            let downloading = async {
-                let downloads = self.browser.driver.watch_downloads().await?;
-                self.run(&click).await?;
-
-                downloads.saved(Instant::now() + TIMEOUT).await
-            };
-            match downloading.await {
-                Ok(saved) => Download {
-                    name: saved.name,
-                    contents: saved.contents,
-                },
-                Err(failure) => self.fail(&title, location, failure).await,
-            }
-        }
     }
 
     /// Run JavaScript in the page once and return its value as JSON, such as
@@ -1064,25 +1018,6 @@ impl Page {
     }
 }
 
-/// A file that the browser downloaded, from [`Page::download`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct Download {
-    /// The file's name as the browser saved it, from the response's `Content-Disposition`, the
-    /// link's `download` attribute, or its URL.
-    pub name: String,
-    /// The file's bytes.
-    pub contents: Vec<u8>,
-}
-
-impl Download {
-    /// The file's contents as text, with any invalid UTF-8 replaced.
-    #[must_use]
-    pub fn text(&self) -> String {
-        String::from_utf8_lossy(&self.contents).into_owned()
-    }
-}
-
 impl Drop for Page {
     fn drop(&mut self) {
         let steps = self.steps.get_mut().unwrap_or_else(PoisonError::into_inner);
@@ -1098,9 +1033,9 @@ impl Drop for Page {
     }
 }
 
-impl IntoFuture for Page {
+impl<'a> IntoFuture for &'a Page {
     type Output = Self;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self> + Send>>;
+    type IntoFuture = Pin<Box<dyn Future<Output = Self> + Send + 'a>>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(async move {
@@ -1112,7 +1047,7 @@ impl IntoFuture for Page {
 
 impl Page {
     #[track_caller]
-    fn then(self, title: String, kind: Kind) -> Self {
+    fn then(&self, title: String, kind: Kind) -> &Self {
         self.steps().push(Step {
             title,
             location: Location::caller(),
