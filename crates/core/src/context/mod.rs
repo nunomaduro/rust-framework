@@ -86,6 +86,7 @@ impl State {
 #[derive(Debug)]
 pub struct App {
     pub config: Arc<Config>,
+    pub served_config: OnceLock<Arc<Config>>,
     pub encrypter: Result<Encrypter, KeyError>,
     pub services: Services,
     pub reporter: Arc<Reporter>,
@@ -872,7 +873,7 @@ impl Internals for Context {
     }
 
     fn config(&self) -> &Arc<Config> {
-        &self.state.app.config
+        self.state.app.config()
     }
 
     fn encrypter(&self) -> Result<&Encrypter> {
@@ -945,7 +946,7 @@ impl Internals for Context {
         self.state
             .request
             .as_ref()
-            .map_or(&self.state.app.config.app.url, RequestState::origin)
+            .map_or_else(|| self.state.app.config().app.url.as_str(), RequestState::origin)
     }
 
     fn local<T: Default + Send + Sync + 'static>(&self) -> Arc<T> {
@@ -972,6 +973,19 @@ impl Internals for Context {
 }
 
 impl App {
+    pub fn config(&self) -> &Arc<Config> {
+        self.served_config.get().unwrap_or(&self.config)
+    }
+
+    pub fn serve_at(&self, url: String) {
+        self.served_config.get_or_init(|| {
+            let mut config = Config::clone(&self.config);
+            config.app.url = url;
+
+            Arc::new(config)
+        });
+    }
+
     pub fn part<T: Send + Sync + 'static>(&self) -> &T {
         self.parts.get().unwrap_or_else(|| Self::missing::<T>())
     }
@@ -1005,6 +1019,7 @@ impl App {
             host: OnceLock::new(),
             parts: TypeMap::default(),
             config,
+            served_config: OnceLock::new(),
         })
     }
 }

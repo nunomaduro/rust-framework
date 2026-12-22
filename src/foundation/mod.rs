@@ -287,7 +287,11 @@ impl Application {
     /// The application's configuration.
     #[must_use]
     pub fn config(&self) -> &Config {
-        &self.shared.config
+        self.shared.config()
+    }
+
+    pub(crate) fn serve_at(&self, url: String) {
+        self.shared.serve_at(url);
     }
 
     pub(crate) fn services(&self) -> &Services {
@@ -1301,6 +1305,7 @@ fn assemble(
             reporter,
             encrypter,
             config,
+            served_config: std::sync::OnceLock::new(),
             shutdown: Shutdown::default(),
             clock: Clock::default(),
             lottery_draws: crate::lottery::Draws::default(),

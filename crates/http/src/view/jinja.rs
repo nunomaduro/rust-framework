@@ -45,6 +45,7 @@ pub struct MiniJinja {
 type Cached = (Weak<ViewFinder>, String, Format, Arc<Prepared>);
 
 struct Prepared {
+    app_url: String,
     environment: Environment<'static>,
     shared: Value,
 }
@@ -61,6 +62,7 @@ impl MiniJinja {
     fn prepared(&self, template: &Template<'_>) -> Arc<Prepared> {
         let prepare = || {
             Arc::new(Prepared {
+                app_url: template.config().app.url.clone(),
                 environment: self.environment(template),
                 shared: Value::from_serialize(template.data_layers().shared),
             })
@@ -75,8 +77,11 @@ impl MiniJinja {
         let find = |environments: &[Cached]| {
             environments
                 .iter()
-                .find(|(app, kind, format, _)| {
-                    std::ptr::eq(app.as_ptr(), Arc::as_ptr(finder)) && kind == extension && *format == template.format()
+                .find(|(app, kind, format, prepared)| {
+                    std::ptr::eq(app.as_ptr(), Arc::as_ptr(finder))
+                        && kind == extension
+                        && *format == template.format()
+                        && prepared.app_url == template.config().app.url
                 })
                 .map(|(_, _, _, prepared)| Arc::clone(prepared))
         };

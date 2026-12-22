@@ -111,9 +111,12 @@ impl Host {
                 .into_future(),
         );
 
+        let app_origin = Url::parse(&application.config().app.url).ok().map(|url| url.origin());
+        application.serve_at(format!("http://{address}"));
+
         Self {
             origin,
-            app_origin: Url::parse(&application.config().app.url).ok().map(|url| url.origin()),
+            app_origin,
             visits,
             stop: Some(stop),
             slot,

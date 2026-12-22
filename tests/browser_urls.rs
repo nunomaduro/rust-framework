@@ -5,8 +5,10 @@ use laravel::Application;
 use laravel::axum::response::Html;
 use laravel::routing::Params;
 use laravel::testing::InteractsWithBrowser;
+use laravel::view::view;
 
 use crate::browser_support::{browse, failure, routes};
+use crate::support::TempDir;
 
 async fn test_path() -> Html<&'static str> {
     Html("Test Path Page")
@@ -96,6 +98,48 @@ fn url_returns_the_current_url_after_a_click() {
             assert_eq!(page.url().await, format!("{origin}/test-url"));
         },
     );
+}
+
+#[test]
+fn links_built_from_the_app_url_stay_on_the_tests_server() {
+    let root = TempDir::new("browser-app-url");
+    root.write(
+        "resources/views/links.html",
+        r#"<a href="{{ app_url }}/from-view">View</a>"#,
+    );
+    let app = Application::configure()
+        .for_testing(&*root)
+        .with_envs([("APP_DEBUG", "false"), ("APP_URL", "https://example.com")])
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.get("/links", || async { view("links", ()) });
+                route.get("/from-view", || async {
+                    Html(format!(
+                        r#"<a href="{}/from-config">Config</a>"#,
+                        laravel::config().app.url
+                    ))
+                });
+                route.get("/from-config", || async { Html("From config") });
+            });
+        })
+        .create();
+
+    browse(app, async |app: Application| {
+        let html = view("links", ()).render().unwrap().into_string();
+        assert!(html.contains("https://example.com/from-view"), "{html}");
+
+        let page = app
+            .visit("https://example.com/links")
+            .click("View")
+            .assert_path_is("/from-view")
+            .click("Config")
+            .assert_path_is("/from-config")
+            .assert_see("From config")
+            .await;
+
+        assert_eq!(app.config().app.url, origin(&page).await);
+        page.navigate("https://example.com/links").assert_url_is("/links").await;
+    });
 }
 
 #[test]

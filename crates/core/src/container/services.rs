@@ -271,7 +271,11 @@ impl Services {
 
     pub fn container(&self) -> Container {
         Container {
-            config: Arc::clone(&self.0.config),
+            config: self
+                .0
+                .app
+                .upgrade()
+                .map_or_else(|| Arc::clone(&self.0.config), |app| Arc::clone(app.config())),
             services: Arc::downgrade(&self.0),
             dependent: None,
         }

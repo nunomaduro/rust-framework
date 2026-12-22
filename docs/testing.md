@@ -1170,7 +1170,7 @@ page.navigate("/contact").assert_see("Contact us").await;
 The browser's requests reach the same application your test runs in. You may create models with factories, use [fakes](#fakes), [swap services](#swapping-services), and [travel through time](#time-travel) as you do in your other tests, and the pages you visit will reflect it. This includes the rows your test creates when you use [`refresh_database`](#refreshing-the-database), even though they're never committed.
 
 > [!NOTE]
-> URLs that Laravel generates during a request, such as a redirect to a route, lead back to the test's local server. A URL that your application builds from the `app_url` configuration value still uses `APP_URL`, so following it takes the browser away from your test.
+> When your test visits its first page, Laravel points `config().app.url` and the `app_url` template variable to the test's local server, so links built from them stay in your test. If your application copied the URL before that visit, such as into a service or another configuration value, the copy still has your `APP_URL`.
 
 <a name="browser-acting-as-a-user"></a>
 #### Acting as a user
