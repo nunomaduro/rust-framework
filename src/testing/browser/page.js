@@ -37,13 +37,18 @@ async (name, args) => {
   const normalize = (text) => String(text ?? '').replace(/[\s\u200b]+/g, ' ').trim();
   const skipped = 'head, script, style, noscript, template';
   const isSkipped = (element) => element.matches(skipped);
+  // The elements under a root, with the ones inside its open shadow roots...
+  const descendants = (root) => [
+    ...(root.shadowRoot ? descendants(root.shadowRoot) : []),
+    ...[...root.querySelectorAll('*')].flatMap((element) => [element, ...(element.shadowRoot ? descendants(element.shadowRoot) : [])]),
+  ];
   const textOf = (element, cache) => {
     if (cache.has(element)) return cache.get(element);
     let text = '';
     if (element instanceof HTMLInputElement && ['button', 'submit', 'reset'].includes(element.type)) {
       text = element.value;
     } else {
-      for (const node of element.childNodes) {
+      for (const node of [...element.childNodes, ...(element.shadowRoot?.childNodes ?? [])]) {
         if (node.nodeType === Node.TEXT_NODE) text += node.nodeValue;
         else if (node.nodeType === Node.ELEMENT_NODE && !isSkipped(node)) text += textOf(node, cache);
       }
@@ -60,9 +65,9 @@ async (name, args) => {
     const cache = new Map();
     const found = new Set();
     for (const root of roots) {
-      for (const element of [root, ...root.querySelectorAll('*')]) {
+      for (const element of [root, ...descendants(root)]) {
         if (element.closest(skipped) || !matches(textOf(element, cache))) continue;
-        const child = [...element.children].some((child) => !isSkipped(child) && matches(textOf(child, cache)));
+        const child = [...element.children, ...(element.shadowRoot?.children ?? [])].some((child) => !isSkipped(child) && matches(textOf(child, cache)));
         if (!child) found.add(element);
       }
     }
@@ -78,7 +83,8 @@ async (name, args) => {
   const quote = (value) => `"${String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
   const all = (css) => {
     try {
-      return [...document.querySelectorAll(css)];
+      const roots = descendants(document).flatMap((element) => element.shadowRoot ?? []);
+      return [document, ...roots].flatMap((root) => [...root.querySelectorAll(css)]);
     } catch {
       return fail(`\`${css}\` isn't a valid CSS selector`);
     }
@@ -114,14 +120,34 @@ async (name, args) => {
   const first = (selector, value = null) => find(selector, value)[0] ?? noMatch(selector, value);
 
   // Content of a closed `<details>` keeps its box, but `checkVisibility` sees that it's skipped...
-  const isVisible = (element) => {
+  const hasBox = (element) => {
     const box = element.getBoundingClientRect();
     return box.width > 0 && box.height > 0 && element.checkVisibility({ visibilityProperty: true });
   };
+  const hasShownText = (node) => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const box = range.getBoundingClientRect();
+    return box.width > 0 && box.height > 0 && getComputedStyle(node.parentElement ?? node.getRootNode().host).visibility === 'visible';
+  };
+  const contentsOf = (element) => {
+    const assigned = element instanceof HTMLSlotElement ? element.assignedNodes() : [];
+    return assigned.length > 0 ? assigned : [...(element.shadowRoot ?? element).childNodes];
+  };
+  // An element with `display: contents` has no box, so it's as visible as what it contains...
+  const isVisible = (element) =>
+    getComputedStyle(element).display === 'contents'
+      ? contentsOf(element).some((node) =>
+          node instanceof Element ? isVisible(node) : node instanceof Text && hasShownText(node),
+        )
+      : hasBox(element);
+  const controls = 'a[href], button, input, select, textarea, option, optgroup, [contenteditable], [role]';
   const isDisabled = (element) => {
-    if (element.getAttribute('aria-disabled') === 'true') return true;
+    // A control inherits `aria-disabled` from the closest element that sets it...
+    const aria = element.matches(controls) ? element.closest('[aria-disabled=true], [aria-disabled=false]') : element;
+    if (aria?.getAttribute('aria-disabled') === 'true') return true;
     if (!['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'OPTION', 'OPTGROUP'].includes(element.nodeName)) return false;
-    if (element.disabled) return true;
+    if (element.disabled || (element.nodeName === 'OPTION' && element.closest('optgroup[disabled]') !== null)) return true;
     const fieldset = element.closest('fieldset[disabled]');
     return fieldset !== null && !fieldset.querySelector(':scope > legend')?.contains(element);
   };
@@ -140,17 +166,20 @@ async (name, args) => {
 
   const actionable = {
     attached: [() => true, 'attached'],
-    visible: [isVisible, 'visible'],
-    enabled: [(element) => isVisible(element) && !isDisabled(element), 'visible and enabled'],
+    visible: [hasBox, 'visible'],
+    enabled: [(element) => hasBox(element) && !isDisabled(element), 'visible and enabled'],
     editable: [
-      (element) => isVisible(element) && !isDisabled(element) && !element.readOnly,
+      (element) => hasBox(element) && !isDisabled(element) && !element.readOnly,
       'visible, enabled, and editable',
     ],
   };
 
-  const usable = (selector, value, need, press) => {
+  const controlOf = (element) => (element.matches(controls) ? element : (element.closest('label')?.control ?? element));
+
+  const usable = (selector, value, need, target) => {
     let found = find(selector, value);
-    if (press) {
+    if (target === 'field') found = found.map(controlOf);
+    if (target === 'button') {
       const pressable = found.map((element) => element.closest(buttons)).filter((element) => element !== null);
       if (pressable.length > 0) found = pressable;
     }
@@ -172,37 +201,59 @@ async (name, args) => {
     }
     return [x, y].map(Math.floor);
   };
-  const reaches = (element, [x, y]) => {
-    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
-    if (window.frameElement !== null) {
-      const [left, top] = onScreen([x, y]);
-      if (left < 0 || top < 0 || left >= window.top.innerWidth || top >= window.top.innerHeight) return false;
+  const elementAt = (page, [x, y]) => {
+    let hit = page.elementFromPoint(x, y);
+    for (let inner = hit; inner?.shadowRoot; ) {
+      inner = inner.shadowRoot.elementFromPoint(x, y);
+      if (inner === null || inner === hit) break;
+      hit = inner;
     }
-    const root = element.getRootNode();
-    const top = (root.elementFromPoint ? root : document).elementFromPoint(x, y);
-    return top !== null && (top === element || element.contains(top));
+    return hit;
+  };
+  const parentOf = (element) => element.assignedSlot ?? element.parentElement ?? element.getRootNode().host ?? null;
+  // What a click at a point lands on: the page's element, or what covers its frame in the top page...
+  const landsOn = (point) => {
+    const frame = window.frameElement;
+    if (frame !== null) {
+      const above = elementAt(window.top.document, onScreen(point));
+      if (above !== frame) return above;
+    }
+    return elementAt(document, point);
+  };
+  const reaches = (element, point) => {
+    const [x, y] = point;
+    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
+    // A click anywhere on a button counts as one on the label or icon inside it...
+    const target = element.matches(controls) ? element : (element.closest('a, button, label, [role=button]') ?? element);
+    const hit = landsOn(point);
+    for (let above = hit; above !== null; above = parentOf(above)) if (above === target) return true;
+    return hit !== null && hit.closest('a, button, label')?.control === element;
   };
   // The center of a link that wraps can fall between its lines, so try the center of each line too...
   const hitPoint = (element) => {
-    const lines = [...element.getClientRects()].filter((box) => box.width > 0 && box.height > 0).map(middle);
+    // A styled checkbox or radio button is often hidden, and its label takes the click...
+    const labels = isBox(element) ? [...element.labels] : [];
+    const lines = [element, ...labels].flatMap((target) => [...target.getClientRects()]).filter((box) => box.width > 0 && box.height > 0).map(middle);
     return [middle(element.getBoundingClientRect()), ...lines].find((point) => reaches(element, point)) ?? null;
   };
   // The browser only scrolls the window, so scroll the element's containers too, unless a click already reaches it...
   const reveal = (element) => {
     if (hitPoint(element) === null) element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
   };
-  const field = (selector, value = null) => {
-    const element = first(selector, value);
-    return element instanceof HTMLLabelElement && element.control !== null ? element.control : element;
-  };
+  const tag = (element) => `\`<${element.localName}${element.id ? `#${element.id}` : ''}>\``;
+  const field = (selector) => controlOf(first(selector));
+  const checkedRoles = ['checkbox', 'radio', 'switch', 'menuitemcheckbox', 'menuitemradio'];
+  const isBox = (element) => element instanceof HTMLInputElement && ['checkbox', 'radio'].includes(element.type);
+  const isChecked = (element) =>
+    isBox(element) ? element.checked : checkedRoles.includes(element.getAttribute('role')) && element.getAttribute('aria-checked') === 'true';
   const checkable = (selector) => {
     const element = field(selector);
-    const isBox = element instanceof HTMLInputElement && ['checkbox', 'radio'].includes(element.type);
-    return isBox ? element : fail(`${describe(selector)} isn't a checkbox or radio button`);
+    const isCheckable = isBox(element) || checkedRoles.includes(element.getAttribute('role'));
+    return isCheckable ? element : fail(`${describe(selector)} isn't a checkbox or radio button`);
   };
 
   const mark = (element, keep) => {
-    if (!keep) document.querySelectorAll('[data-laravel-browser]').forEach((marked) => marked.removeAttribute('data-laravel-browser'));
+    if (!keep) all('[data-laravel-browser]').forEach((marked) => marked.removeAttribute('data-laravel-browser'));
     const id = String(++state.marks);
     element.setAttribute('data-laravel-browser', id);
     return `[data-laravel-browser="${id}"]`;
@@ -237,8 +288,8 @@ async (name, args) => {
         (state.left !== left || (key !== null && navigation.currentEntry?.key !== key)) && document.readyState !== 'loading',
         'the page is still going through its history',
       ),
-    locate: (selector, value, need, press, keep) => {
-      const element = usable(selector, value, need, press);
+    locate: (selector, value, need, target, keep) => {
+      const element = usable(selector, value, need, target);
       if (need !== 'attached') reveal(element);
       return mark(element, keep);
     },
@@ -254,11 +305,14 @@ async (name, args) => {
       check(inside.readyState === 'complete' && !blank, `the frame ${describe(selector)} is still loading`);
       return mark(element, true);
     },
-    // Typing nothing sends no events, and React puts its own setter on the field, so use the prototype's...
+    isInShadowRoot: (selector) => first(selector).getRootNode() !== document,
+    // Typing nothing sends no events, `agent-browser` can't type in a shadow root, and React puts its own setter on the
+    // field, so use the prototype's...
     setValue: (selector, value) => {
       const element = first(selector);
       const type = element instanceof HTMLInputElement ? HTMLInputElement : element instanceof HTMLTextAreaElement ? HTMLTextAreaElement : null;
-      if (type === null || (value !== '' && !untypeable.includes(element.type))) return false;
+      if (type === null) return false;
+      if (value !== '' && !untypeable.includes(element.type) && element.getRootNode() === document) return false;
       element.focus();
       Object.getOwnPropertyDescriptor(type.prototype, 'value').set.call(element, value);
       if (value !== '' && element.value === '') fail(`\`${value}\` isn't a valid value for an input of the type \`${element.type}\``);
@@ -266,8 +320,29 @@ async (name, args) => {
       element.dispatchEvent(new Event('change', { bubbles: true }));
       return true;
     },
+    select: (selector, wanted) => {
+      const element = first(selector);
+      if (!(element instanceof HTMLSelectElement)) return false;
+      const options = [...element.options];
+      const chosen = wanted.map((value) => {
+        const option = options.find((option) => option.value === value) ?? options.find((option) => normalize(option.label) === normalize(value));
+        if (option === undefined) fail(`the select has no option with the value or label \`${value}\``);
+        return isDisabled(option) ? fail(`the option \`${value}\` is disabled`) : option;
+      });
+      element.focus();
+      element.selectedIndex = -1;
+      for (const option of chosen) option.selected = true;
+      element.dispatchEvent(new Event('input', { bubbles: true }));
+      element.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    },
+    isChecked: (selector) => isChecked(checkable(selector)),
+    focus: (selector) => {
+      field(selector).focus();
+      return null;
+    },
     text: (selector) => first(selector).textContent ?? '',
-    value: (selector) => inputValue(first(selector)),
+    value: (selector) => inputValue(field(selector)),
     attribute: (selector, attribute) => first(selector).getAttribute(attribute),
     url: () => location.href,
     title: () => document.title,
@@ -281,19 +356,19 @@ async (name, args) => {
       } catch {}
       return null;
     },
-    // Null when `agent-browser click` hits the element. It misses inside a frame, so there the mouse always clicks...
-    aim: (selector) => {
-      const element = first(selector);
-      const box = element.getBoundingClientRect();
-      const inFrame = window.frameElement !== null;
-      if (!inFrame && reaches(element, middle(box))) return null;
-      const point = hitPoint(element) ?? (inFrame ? middle(box) : null);
-      return point === null ? null : onScreen(point);
-    },
-    center: (selector) => {
+    // Null when `agent-browser click` hits the element. It misses inside a frame or a shadow root, and in the middle
+    // of a wrapped link, so there the mouse clicks...
+    aim: (selector, withMouse) => {
       const element = first(selector);
       reveal(element);
-      return onScreen(hitPoint(element) ?? middle(element.getBoundingClientRect()));
+      const center = middle(element.getBoundingClientRect());
+      const point = hitPoint(element);
+      if (point === null) {
+        const hit = landsOn(center);
+        fail(`a click would miss the element, ${hit === null ? "since it's outside the window" : `and land on ${tag(hit)} instead`}`);
+      }
+      const isPlain = window.frameElement === null && element.getRootNode() === document && reaches(element, center);
+      return isPlain && !withMouse ? null : onScreen(point);
     },
 
     see: (text) =>
@@ -328,18 +403,19 @@ async (name, args) => {
       check(!withoutMarks(first(selector).innerHTML).includes(code), `expected the source of ${describe(selector)} not to contain \`${code}\`, but it does`),
     seeLink: (link) => check(links(link).some(isVisible), `expected to see the link ${describe(link)}, but it isn't on the page or isn't visible`),
     dontSeeLink: (link) => check(links(link).length === 0, `expected not to see the link ${describe(link)}, but it's on the page`),
-    checked: (selector) => check(checkable(selector).checked, `expected ${describe(selector)} to be checked, but it isn't`),
-    notChecked: (selector) => check(!checkable(selector).checked, `expected ${describe(selector)} not to be checked, but it is`),
+    checked: (selector) => check(isChecked(checkable(selector)), `expected ${describe(selector)} to be checked, but it isn't`),
+    notChecked: (selector) => check(!isChecked(checkable(selector)), `expected ${describe(selector)} not to be checked, but it is`),
     indeterminate: (selector) => {
       const element = checkable(selector);
-      return check(!element.checked && element.indeterminate, `expected ${describe(selector)} to be indeterminate, but it isn't`);
+      const isIndeterminate = isBox(element) ? !element.checked && element.indeterminate : element.getAttribute('aria-checked') === 'mixed';
+      return check(isIndeterminate, `expected ${describe(selector)} to be indeterminate, but it isn't`);
     },
     radioSelected: (field, value) =>
-      check(first(field, value).checked === true, `expected the radio button ${describe(field, value)} to be selected, but it isn't`),
+      check(isChecked(first(field, value)), `expected the radio button ${describe(field, value)} to be selected, but it isn't`),
     radioNotSelected: (field) => {
       const radios = find(field);
       if (radios.length === 0) noMatch(field);
-      return check(!radios.some((radio) => radio.checked === true), `expected no radio button in ${describe(field)} to be selected, but one is`);
+      return check(!radios.some(isChecked), `expected no radio button in ${describe(field)} to be selected, but one is`);
     },
     selected: (selector, value) => {
       const actual = inputValue(field(selector));
@@ -373,12 +449,12 @@ async (name, args) => {
     missing: (selector) => check(!find(selector).some(isVisible), `expected ${describe(selector)} not to be visible, but it is`),
     present: (selector) => check(find(selector).length > 0, `expected ${describe(selector)} to be on the page, but it isn't`),
     notPresent: (selector) => check(find(selector).length === 0, `expected ${describe(selector)} not to be on the page, but it is`),
-    enabled: (field) => check(!isDisabled(first(field)), `expected ${describe(field)} to be enabled, but it's disabled`),
-    disabled: (field) => check(isDisabled(first(field)), `expected ${describe(field)} to be disabled, but it's enabled`),
+    enabled: (selector) => check(!isDisabled(field(selector)), `expected ${describe(selector)} to be enabled, but it's disabled`),
+    disabled: (selector) => check(isDisabled(field(selector)), `expected ${describe(selector)} to be disabled, but it's enabled`),
     buttonEnabled: (button) =>
-      check(!isDisabled(usable(button, null, 'attached', true)), `expected ${describe(button)} to be enabled, but it's disabled`),
+      check(!isDisabled(usable(button, null, 'attached', 'button')), `expected ${describe(button)} to be enabled, but it's disabled`),
     buttonDisabled: (button) =>
-      check(isDisabled(usable(button, null, 'attached', true)), `expected ${describe(button)} to be disabled, but it's enabled`),
+      check(isDisabled(usable(button, null, 'attached', 'button')), `expected ${describe(button)} to be disabled, but it's enabled`),
     focused: (selector) => check(find(selector).some(isFocused), `expected ${describe(selector)} to be focused, but it isn't`),
     notFocused: (selector) => check(!find(selector).some(isFocused), `expected ${describe(selector)} not to be focused, but it is`),
   };

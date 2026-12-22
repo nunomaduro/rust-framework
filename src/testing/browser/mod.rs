@@ -1,6 +1,7 @@
 //! Browser tests: open the application in a real browser, use it, and check what it shows.
 
 mod driver;
+mod keyboard;
 mod server;
 
 use std::ffi::OsStr;
@@ -518,6 +519,15 @@ impl Action {
         }
     }
 
+    /// What the selector's match stands for: its button or link, the field it labels, or itself.
+    const fn target(&self) -> &'static str {
+        match self {
+            Self::Press => "button",
+            Self::Fill(_) | Self::TypeSlowly(_) | Self::Append(_) | Self::Select(_) | Self::Attach(_) => "field",
+            _ => "element",
+        }
+    }
+
     /// Whether repeating the action is harmless, so it retries together with its element's lookup.
     const fn is_repeatable(&self) -> bool {
         matches!(
@@ -559,16 +569,6 @@ where
                 tokio::time::sleep(POLL_INTERVAL).await;
             }
         }
-    }
-}
-
-fn javascript(source: &str) -> String {
-    let source = source.trim();
-
-    if source == "return" || source.starts_with("return ") {
-        format!("(async () => {{ {source} }})()")
-    } else {
-        format!("(async () => {{ const value = ({source}); return typeof value === 'function' ? value() : value; }})()")
     }
 }
 
@@ -790,7 +790,7 @@ pub trait InteractsWithBrowser: StepsInternals {
             self,
             format!("assert_script({expression:?}, {expected})"),
             Kind::Script {
-                script: javascript(expression),
+                script: expression.to_owned(),
                 expected,
             },
         )
@@ -1300,7 +1300,7 @@ pub trait InteractsWithBrowser: StepsInternals {
     /// ```
     #[track_caller]
     fn execute(self, script: &str) -> Steps<Self::On> {
-        then(self, call("execute", &[script]), Kind::Execute(javascript(script)))
+        then(self, call("execute", &[script]), Kind::Execute(script.to_owned()))
     }
 
     /// Open another URL in the page. A path, and a URL on `APP_URL`'s origin, go to the test's
@@ -1378,8 +1378,8 @@ impl Page {
     }
 
     /// Run JavaScript in the page once and return its value as a `T`, which is read from the
-    /// value's JSON. The script may be an expression, a function, or a body that starts with
-    /// `return`. A promise is awaited.
+    /// value's JSON. The script may be an expression, a function, a body that starts with `return`,
+    /// or several statements, which return the value of the last one. A promise is awaited.
     ///
     /// ```no_run
     /// # use laravel::testing::prelude::*;
@@ -1394,10 +1394,10 @@ impl Page {
     pub fn script<T: DeserializeOwned>(&self, script: &str) -> impl Future<Output = T> + Send + '_ {
         let location = Location::caller();
         let title = format!("script({script:?})");
-        let source = javascript(script);
+        let source = script.to_owned();
 
         async move {
-            let failure = match self.context.driver.eval(&source).await {
+            let failure = match self.context.driver.script(&source).await {
                 Ok(value) => match T::deserialize(&value) {
                     Ok(value) => return value,
                     Err(error) => format!(
@@ -1485,7 +1485,7 @@ impl Page {
             }
             Kind::Script { script, expected } => {
                 retry(deadline, || async {
-                    let actual = driver.eval(script).await?;
+                    let actual = driver.script(script).await?;
                     if actual == *expected {
                         Ok(())
                     } else {
@@ -1496,7 +1496,7 @@ impl Page {
                 })
                 .await
             }
-            Kind::Execute(script) => driver.eval(script).await.map(drop),
+            Kind::Execute(script) => driver.script(script).await.map(drop),
             Kind::JavascriptErrors => expect_none("JavaScript errors", &driver.javascript_errors().await?),
             Kind::ConsoleLogs => expect_none("console messages", &driver.console_messages().await?),
             Kind::Act { selector, action } => {
@@ -1504,6 +1504,10 @@ impl Page {
                     && let Some(path) = paths.iter().find(|path| !Path::new(path).is_file())
                 {
                     return Err(format!("the file `{path}` doesn't exist"));
+                }
+
+                if let Action::Keys(keys) = action {
+                    keys.iter().try_for_each(|key| keyboard::chord(key).map(drop))?;
                 }
 
                 if action.is_repeatable() {
@@ -1517,6 +1521,9 @@ impl Page {
                         let element = retry(deadline, || self.locate(selector, action)).await?;
                         match self.perform(action, &element, deadline).await {
                             Err(failure) if is_gone(&failure, &element) && Instant::now() < deadline => {}
+                            Err(failure) if is_missed(&failure) && Instant::now() < deadline => {
+                                tokio::time::sleep(POLL_INTERVAL).await;
+                            }
                             result => break result?,
                         }
                     }
@@ -1619,9 +1626,9 @@ impl Page {
             Action::Radio(value) => Some(value),
             _ => None,
         };
-        let press = matches!(action, Action::Press);
 
-        self.mark(json!([selector, value, action.needs(), press, false])).await
+        self.mark(json!([selector, value, action.needs(), action.target(), false]))
+            .await
     }
 
     async fn mark(&self, args: Value) -> Result<String, Failure> {
@@ -1665,14 +1672,14 @@ impl Page {
             Action::Hover => driver.hover(element).await,
             Action::Drag(to) => {
                 // The last argument keeps the mark of the element being dragged...
-                let to = retry(deadline, || self.mark(json!([to, null, "visible", false, true]))).await?;
+                let to = retry(deadline, || self.mark(json!([to, null, "visible", "element", true]))).await?;
 
                 driver.drag(element, &to).await
             }
             Action::Keys(keys) => {
-                driver.focus(element).await?;
+                driver.page("focus", &json!([element])).await?;
                 for key in keys {
-                    driver.press(key).await?;
+                    driver.press(&keyboard::chord(key)?).await?;
                 }
 
                 Ok(())
@@ -1906,6 +1913,11 @@ fn query_string_missing(url: &Url, name: &str) -> Result<(), Failure> {
 fn is_gone(failure: &str, element: &str) -> bool {
     failure.starts_with(&format!("Element not found: {element}"))
         || failure.starts_with(&format!("no element matches `{element}`"))
+}
+
+/// Whether a click failed before the mouse was pressed, since another element is in its way.
+fn is_missed(failure: &str) -> bool {
+    failure.starts_with("a click would miss the element") || failure.contains("' is covered by <")
 }
 
 fn tabs(count: usize) -> String {

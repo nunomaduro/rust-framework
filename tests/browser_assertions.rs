@@ -1052,3 +1052,131 @@ fn assert_no_javascript_errors_fails_on_a_thrown_error() {
         },
     );
 }
+
+#[test]
+fn enabled_and_disabled_assertions_check_the_field_a_label_names() {
+    browse(
+        html(r#"<label for="nick">Nick</label><input id="nick" disabled><label>Email <input></label>"#),
+        async |app: Application| {
+            let page = app.visit("/").assert_disabled("Nick").assert_enabled("Email").await;
+            let (message, _) = crate::browser_support::failure(page.assert_enabled("Nick")).await;
+
+            assert!(
+                message.contains("expected `Nick` to be enabled, but it's disabled"),
+                "{message}"
+            );
+        },
+    );
+}
+
+#[test]
+fn a_control_is_disabled_when_an_element_around_it_says_so() {
+    browse(
+        html(
+            r#"<div role="group" aria-disabled="true">
+                <button id="inside">Inside</button>
+                <div aria-disabled="false"><button id="exception">Exception</button></div>
+            </div>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .assert_disabled("inside")
+                .assert_button_disabled("Inside")
+                .assert_enabled("exception")
+                .await;
+        },
+    );
+}
+
+#[test]
+fn text_and_elements_in_an_open_shadow_root_are_seen() {
+    browse(
+        html(
+            r#"<div id="host"><template shadowrootmode="open"><p data-test="words">Shadow words</p><slot></slot></template><b>Slotted words</b></div>"#,
+        ),
+        async |app: Application| {
+            let page = app
+                .visit("/")
+                .assert_see("Shadow words")
+                .assert_see("Slotted words")
+                .assert_see_in("#host", "Shadow words")
+                .assert_visible("@words")
+                .assert_count("@words", 1)
+                .await;
+            let (message, _) = crate::browser_support::failure(page.assert_dont_see("Shadow words")).await;
+
+            assert!(message.contains("expected not to see `Shadow words`"), "{message}");
+        },
+    );
+}
+
+#[test]
+fn an_element_without_a_box_of_its_own_is_as_visible_as_its_content() {
+    browse(
+        html(
+            r#"<style>.contents { display: contents; }</style>
+            <div id="shown" class="contents">Shown words</div>
+            <div id="nested" class="contents"><p>Nested words</p></div>
+            <div id="empty" class="contents"></div>
+            <div style="visibility: hidden"><div id="invisible" class="contents">Invisible words</div></div>
+            <div style="display: none"><div id="hidden" class="contents">Hidden words</div></div>
+            <div id="host" class="contents"><template shadowrootmode="open">Root words<slot></slot></template></div>"#,
+        ),
+        async |app: Application| {
+            let page = app
+                .visit("/")
+                .assert_see("Shown words")
+                .assert_visible("#shown")
+                .assert_visible("#nested")
+                .assert_visible("#host")
+                .assert_missing("#empty")
+                .assert_missing("#invisible")
+                .assert_missing("#hidden")
+                .assert_dont_see("Invisible words")
+                .assert_dont_see("Hidden words")
+                .await;
+            let (message, _) = crate::browser_support::failure(page.assert_dont_see("Shown words")).await;
+
+            assert!(message.contains("expected not to see `Shown words`"), "{message}");
+        },
+    );
+}
+
+#[test]
+fn checked_assertions_read_custom_checkboxes_switches_and_radios() {
+    browse(
+        html(
+            r#"<button role="checkbox" aria-checked="false" id="terms" onclick="this.ariaChecked = this.ariaChecked !== 'true'">Terms</button>
+            <button role="switch" aria-checked="true" id="alerts">Alerts</button>
+            <button role="checkbox" aria-checked="mixed" id="all">All</button>
+            <button role="radio" aria-checked="true" name="size" value="s">S</button>
+            <button role="radio" aria-checked="false" name="size" value="m">M</button>
+            <button role="radio" aria-checked="false" name="color" value="red">Red</button>"#,
+        ),
+        async |app: Application| {
+            let page = app
+                .visit("/")
+                .assert_not_checked("terms")
+                .check("terms")
+                .assert_checked("terms")
+                .uncheck("terms")
+                .assert_not_checked("terms")
+                .assert_checked("alerts")
+                .assert_indeterminate("all")
+                .assert_radio_selected("size", "s")
+                .assert_radio_not_selected("color")
+                .await;
+
+            for steps in [
+                page.assert_checked("terms"),
+                page.assert_not_checked("alerts"),
+                page.assert_radio_selected("size", "m"),
+                page.assert_radio_not_selected("size"),
+            ] {
+                let (message, _) = crate::browser_support::failure(steps).await;
+
+                assert!(message.contains("expected"), "{message}");
+            }
+        },
+    );
+}

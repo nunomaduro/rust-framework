@@ -1669,3 +1669,297 @@ fn a_frame_of_another_origin_is_out_of_reach() {
         );
     });
 }
+
+const COVERED: &str = r#"
+    <style>#cover { position: fixed; inset: 0; }</style>
+    <button id="go" onclick="log.textContent = 'button'" oncontextmenu="log.textContent = 'button'; return false">Go</button>
+    <p id="log">nothing</p>
+    <div id="cover" onclick="log.textContent = 'cover'" oncontextmenu="log.textContent = 'cover'; return false"></div>"#;
+
+#[test]
+fn a_right_click_on_a_covered_element_fails_without_clicking_the_cover() {
+    browse(html(COVERED), async |app: Application| {
+        let page = app.visit("/").await;
+        let (message, _) = crate::browser_support::failure(page.right_click("#go")).await;
+
+        assert!(
+            message
+                .contains("`right_click(\"#go\")` failed: a click would miss the element, and land on `<div#cover>`"),
+            "{message}"
+        );
+        assert_eq!(page.text("#log").await, "nothing");
+    });
+}
+
+#[test]
+fn a_click_on_a_covered_element_in_a_frame_fails_without_clicking_the_cover() {
+    browse(
+        routes(|route| {
+            route.get("/", || async {
+                Html(r#"<iframe id="frame" src="/covered" style="width: 400px; height: 300px"></iframe>"#)
+            });
+            route.get("/covered", || async { Html(COVERED) });
+        }),
+        async |app: Application| {
+            let page = app.visit("/").await;
+            let (message, _) =
+                crate::browser_support::failure(page.within_frame("#frame", |frame| frame.click("#go"))).await;
+
+            assert!(message.contains("and land on `<div#cover>` instead"), "{message}");
+
+            let log: String = page
+                .script("top.frames[0].document.querySelector('#log').textContent")
+                .await;
+            assert_eq!(log, "nothing");
+        },
+    );
+}
+
+#[test]
+fn a_click_on_an_element_that_ignores_the_mouse_fails() {
+    browse(
+        html(
+            r#"<div id="behind" onclick="log.textContent = 'behind'"><button id="go" style="pointer-events: none">Go</button></div>
+            <p id="log">nothing</p>"#,
+        ),
+        async |app: Application| {
+            let page = app.visit("/").await;
+            let (message, _) = crate::browser_support::failure(page.click("#go")).await;
+
+            assert!(message.contains("and land on `<div#behind>` instead"), "{message}");
+            assert_eq!(page.text("#log").await, "nothing");
+        },
+    );
+}
+
+#[test]
+fn a_click_waits_for_what_covers_its_element_to_go_away() {
+    browse(
+        html(
+            r#"<style>#cover { position: fixed; inset: 0; }</style>
+            <button id="go" onclick="log.textContent += 'clicked;'" oncontextmenu="log.textContent += 'right clicked;'; return false">Go</button>
+            <p id="log"></p>
+            <script>
+                const cover = () => {
+                    const element = document.body.appendChild(document.createElement("div"));
+                    element.id = "cover";
+                    setTimeout(() => element.remove(), 1000);
+                };
+                cover();
+            </script>"#,
+        ),
+        async |app: Application| {
+            let page = app.visit("/").await;
+            page.click("#go")
+                .execute("cover()")
+                .press("Go")
+                .execute("cover()")
+                .right_click("#go")
+                .await;
+            assert_eq!(page.text("#log").await, "clicked;clicked;right clicked;");
+        },
+    );
+}
+
+#[test]
+fn an_unknown_key_fails_before_any_key_is_pressed() {
+    browse(html(r#"<input id="input">"#), async |app: Application| {
+        let page = app.visit("/").await;
+        for key in ["{Control}", "secret", "Control+secret", "Hyper+a", "F25", ""] {
+            let (message, _) = crate::browser_support::failure(page.keys("#input", ["a", key])).await;
+
+            assert!(message.contains(&format!("failed: `{key}` isn't a key")), "{message}");
+        }
+        assert_eq!(page.value("#input").await, "");
+    });
+}
+
+#[test]
+fn may_send_named_keys_chords_and_characters_to_an_element() {
+    browse(html(r#"<input id="input" value="old">"#), async |app: Application| {
+        let page = app.visit("/").await;
+        page.keys(
+            "#input",
+            ["ControlOrMeta+a", "x", "Shift+KeyB", "+", "Space", "é", "Digit1"],
+        )
+        .await;
+        assert_eq!(page.value("#input").await, "xB+ é1");
+
+        page.keys("#input", ["Control+a", "Backspace"]).await;
+        assert_eq!(page.value("#input").await, "");
+    });
+}
+
+#[test]
+fn may_not_select_a_disabled_option() {
+    browse(
+        html(
+            r#"<select name="plan">
+                <option value="free">Free</option>
+                <option value="pro" disabled>Pro</option>
+                <optgroup label="Legacy" disabled><option value="gold">Gold</option></optgroup>
+            </select>"#,
+        ),
+        async |app: Application| {
+            let page = app.visit("/").await;
+            for option in ["pro", "Gold"] {
+                let (message, _) = crate::browser_support::failure(page.select("plan", option)).await;
+
+                assert!(
+                    message.contains(&format!("the option `{option}` is disabled")),
+                    "{message}"
+                );
+            }
+            assert_eq!(page.value("plan").await, "free");
+        },
+    );
+}
+
+#[test]
+fn a_script_may_end_in_a_semicolon_or_have_several_statements() {
+    browse(html("<title>Home</title>"), async |app: Application| {
+        let page = app.visit("/").await;
+        page.assert_script("document.title;", "Home")
+            .execute("window.scrollTo(0, 0);")
+            .execute("window.runs = (window.runs ?? 0) + 1; window.last = 'second';")
+            .execute("if (window.runs === 1) { window.branch = true }")
+            .assert_script(
+                "[window.runs, window.last, window.branch]",
+                serde_json::json!([1, "second", true]),
+            )
+            .await;
+
+        assert_eq!(page.script::<u32>("const a = 1; a + 1").await, 2);
+        assert_eq!(page.script::<u32>("const a = 2; a + 1; // again").await, 3);
+    });
+}
+
+#[test]
+fn a_script_that_throws_a_syntax_error_runs_only_once() {
+    browse(html("<script>window.runs = 0;</script>"), async |app: Application| {
+        let page = app.visit("/").await;
+        let (message, _) = crate::browser_support::failure(page.execute("(window.runs += 1, JSON.parse('{'))")).await;
+
+        assert!(message.contains("SyntaxError"), "{message}");
+        assert_eq!(page.script::<u32>("window.runs").await, 1);
+    });
+}
+
+#[test]
+fn scripts_run_on_a_page_whose_policy_forbids_eval() {
+    browse(
+        routes(|route| {
+            route.get("/", || async {
+                (
+                    [("content-security-policy", "script-src 'self'")],
+                    Html("<title>Strict</title>"),
+                )
+            });
+        }),
+        async |app: Application| {
+            app.visit("/")
+                .assert_script("document.title", "Strict")
+                .assert_script("const title = document.title; title + '!'", "Strict!")
+                .await;
+        },
+    );
+}
+
+#[test]
+fn hovering_opens_a_menu_styled_for_devices_with_a_mouse() {
+    browse(
+        html(
+            r#"<style>
+                #menu { display: none; }
+                @media (hover: hover) and (pointer: fine) { #account:hover #menu { display: block; } }
+            </style>
+            <div id="account">Account<p id="menu">Log out</p></div>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .assert_dont_see("Log out")
+                .hover("#account")
+                .assert_see("Log out")
+                .await;
+        },
+    );
+}
+
+#[test]
+fn steps_find_a_field_by_its_labels_text() {
+    browse(
+        html(
+            r#"<label for="email">Email</label><input id="email" value="taylor">
+            <label><span>Country</span> <select id="country"><option value="us">US</option><option value="ca">Canada</option></select></label>
+            <label for="avatar">Avatar</label><input type="file" id="avatar">"#,
+        ),
+        async |app: Application| {
+            let page = app.visit("/").await;
+            page.append("Email", "@laravel.com")
+                .select("Country", "ca")
+                .attach("Avatar", "Cargo.toml")
+                .assert_script("avatar.files[0].name", "Cargo.toml")
+                .await;
+
+            assert_eq!(page.value("Email").await, "taylor@laravel.com");
+            assert_eq!(page.value("country").await, "ca");
+        },
+    );
+}
+
+#[test]
+fn steps_reach_inside_open_shadow_roots() {
+    browse(
+        html(
+            r#"<div><template shadowrootmode="open">
+                <input name="note"><input type="checkbox" name="agree">
+                <select name="size"><option>S</option><option>M</option></select>
+                <span id="tip" onmouseover="this.textContent = 'Tip shown'">Hover me</span>
+                <button data-test="save" onclick="document.getElementById('log').textContent += 'saved;'"
+                    oncontextmenu="document.getElementById('log').textContent += 'menu;'; return false">Save</button>
+            </template></div>
+            <p id="log"></p>"#,
+        ),
+        async |app: Application| {
+            let page = app.visit("/").await;
+            page.fill("note", "hello")
+                .keys("note", "End")
+                .type_in_slowly("note", "!")
+                .check("agree")
+                .assert_checked("agree")
+                .uncheck("agree")
+                .assert_not_checked("agree")
+                .select("size", "M")
+                .assert_selected("size", "M")
+                .hover("#tip")
+                .assert_see("Tip shown")
+                .click("@save")
+                .press("Save")
+                .right_click("@save")
+                .assert_see_in("#log", "saved;saved;menu;")
+                .await;
+            assert_eq!(page.value("note").await, "hello!");
+        },
+    );
+}
+
+#[test]
+fn may_select_a_visually_hidden_radio_button_that_its_label_shows() {
+    browse(
+        html(
+            r#"<style>
+                .hidden { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }
+            </style>
+            <label><input class="hidden" type="radio" name="size" value="s"> Small</label>
+            <input class="hidden" type="radio" name="size" value="m" id="medium"><p>Choose a size</p><label for="medium">Medium</label>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .radio("size", "s")
+                .assert_radio_selected("size", "s")
+                .radio("size", "m")
+                .assert_radio_selected("size", "m")
+                .await;
+        },
+    );
+}

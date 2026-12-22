@@ -31,6 +31,9 @@ const IGNORED_SETTINGS: [&str; 6] = [
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(60);
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+// Headless Chrome reports no mouse, so `@media (hover: hover)` and `(pointer: fine)` wouldn't match...
+const MOUSE_SETTINGS: &str =
+    "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4";
 const PAGE_SCRIPT: &str = include_str!("page.js");
 const MAX_EARLIER_ERRORS: usize = 500;
 
@@ -231,8 +234,7 @@ impl Driver {
     }
 
     pub(super) async fn click(&self, element: &str) -> Result<(), Failure> {
-        // `agent-browser click` aims at the center of the box, which misses a link that wraps across lines...
-        let aim = self.page("aim", &json!([element])).await?;
+        let aim = self.page("aim", &json!([element, false])).await?;
         match aim.as_array() {
             Some(point) => self.click_at(&point[0], &point[1], "left").await,
             None => self.run(&["click", element]).await.map(drop),
@@ -240,9 +242,9 @@ impl Driver {
     }
 
     pub(super) async fn right_click(&self, element: &str) -> Result<(), Failure> {
-        let center = self.page("center", &json!([element])).await?;
+        let aim = self.page("aim", &json!([element, true])).await?;
 
-        self.click_at(&center[0], &center[1], "right").await
+        self.click_at(&aim[0], &aim[1], "right").await
     }
 
     async fn click_at(&self, x: &Value, y: &Value, button: &str) -> Result<(), Failure> {
@@ -258,25 +260,31 @@ impl Driver {
     }
 
     pub(super) async fn press(&self, key: &str) -> Result<(), Failure> {
-        self.run(&["press", key]).await.map(drop)
-    }
-
-    pub(super) async fn type_character(&self, character: char) -> Result<(), Failure> {
-        let character = character.to_string();
-        let command: &[&str] = if character.is_ascii() {
-            &["press", &character]
+        // `agent-browser press` ignores a character outside ASCII...
+        let command: &[&str] = if key.is_ascii() {
+            &["press", key]
         } else {
-            &["keyboard", "type", &character]
+            &["keyboard", "type", key]
         };
 
         self.run(command).await.map(drop)
     }
 
-    pub(super) async fn focus(&self, element: &str) -> Result<(), Failure> {
-        self.run(&["focus", element]).await.map(drop)
+    pub(super) async fn type_character(&self, character: char) -> Result<(), Failure> {
+        self.press(character.encode_utf8(&mut [0; 4])).await
+    }
+
+    /// `agent-browser` finds elements in the document only, never in a shadow root.
+    async fn is_in_shadow_root(&self, element: &str) -> Result<bool, Failure> {
+        Ok(self.page("isInShadowRoot", &json!([element])).await? == Value::Bool(true))
     }
 
     pub(super) async fn select(&self, element: &str, options: &[String]) -> Result<(), Failure> {
+        // `agent-browser select` picks disabled options...
+        if self.page("select", &json!([element, options])).await? == Value::Bool(true) {
+            return Ok(());
+        }
+
         let mut args = vec!["select", element];
         args.extend(options.iter().map(String::as_str));
 
@@ -284,14 +292,31 @@ impl Driver {
     }
 
     pub(super) async fn check(&self, element: &str) -> Result<(), Failure> {
-        self.run(&["check", element]).await.map(drop)
+        self.set_checked(element, true).await
     }
 
     pub(super) async fn uncheck(&self, element: &str) -> Result<(), Failure> {
-        self.run(&["uncheck", element]).await.map(drop)
+        self.set_checked(element, false).await
+    }
+
+    async fn set_checked(&self, element: &str, checked: bool) -> Result<(), Failure> {
+        if !self.is_in_shadow_root(element).await? {
+            let command = if checked { "check" } else { "uncheck" };
+
+            return self.run(&[command, element]).await.map(drop);
+        }
+        if self.page("isChecked", &json!([element])).await? == Value::Bool(checked) {
+            return Ok(());
+        }
+
+        self.click(element).await
     }
 
     pub(super) async fn upload(&self, element: &str, paths: &[String]) -> Result<(), Failure> {
+        if self.is_in_shadow_root(element).await? {
+            return Err("`attach` can't reach a file input inside a shadow root".to_owned());
+        }
+
         let mut args = vec!["upload", element];
         args.extend(paths.iter().map(String::as_str));
 
@@ -299,6 +324,15 @@ impl Driver {
     }
 
     pub(super) async fn hover(&self, element: &str) -> Result<(), Failure> {
+        if self.is_in_shadow_root(element).await? {
+            let aim = self.page("aim", &json!([element, true])).await?;
+
+            return self
+                .run(&["mouse", "move", &aim[0].to_string(), &aim[1].to_string()])
+                .await
+                .map(drop);
+        }
+
         self.run(&["hover", element]).await.map(drop)
     }
 
@@ -308,6 +342,10 @@ impl Driver {
                 "`drag` can't reach inside a frame: `agent-browser drag` misses where the frame's content starts"
                     .to_owned(),
             );
+        }
+
+        if self.is_in_shadow_root(from).await? || self.is_in_shadow_root(to).await? {
+            return Err("`drag` can't reach inside a shadow root".to_owned());
         }
 
         self.run(&["drag", from, to]).await.map(drop)
@@ -379,6 +417,34 @@ impl Driver {
                     .is_some_and(|timestamp| timestamp >= since)
                 && is_attachment(&request["responseHeaders"])
         }))
+    }
+
+    /// Run a test's script, as an expression or, when it isn't one, as statements.
+    pub(super) async fn script(&self, source: &str) -> Result<Value, Failure> {
+        let source = source.trim();
+        if source == "return" || source.starts_with("return ") {
+            return self.eval(&format!("(async () => {{ {source}\n}})()")).await;
+        }
+
+        // A syntax error that the script throws as it runs is renamed, so the other one means that nothing ran...
+        let expression = format!(
+            "(async () => {{
+                try {{
+                    const value = ({}\n);
+                    return await (typeof value === 'function' ? value() : value);
+                }} catch (error) {{
+                    throw error instanceof SyntaxError ? new Error(String(error)) : error;
+                }}
+            }})()",
+            source.trim_end_matches(';')
+        );
+
+        match self.eval(&expression).await {
+            Err(failure) if failure.starts_with("Evaluation error: SyntaxError") => {
+                self.eval(&format!("{{ {source}\n}}")).await
+            }
+            result => result,
+        }
     }
 
     pub(super) async fn eval(&self, script: &str) -> Result<Value, Failure> {
@@ -480,17 +546,23 @@ impl Driver {
         command
     }
 
-    fn options(&self) -> Vec<(&'static str, &'static str)> {
+    fn options(&self) -> Vec<(&'static str, String)> {
         let mut options = vec![
-            ("AGENT_BROWSER_IDLE_TIMEOUT_MS", if self.debug { "0" } else { "120000" }),
+            (
+                "AGENT_BROWSER_IDLE_TIMEOUT_MS",
+                if self.debug { "0" } else { "120000" }.into(),
+            ),
             (
                 "AGENT_BROWSER_HEADED",
-                if self.headless_shell.is_none() { "true" } else { "false" },
+                if self.headless_shell.is_none() { "true" } else { "false" }.into(),
             ),
-            ("AGENT_BROWSER_CONFIG", configuration()),
+            ("AGENT_BROWSER_CONFIG", configuration().into()),
         ];
         if let Some(shell) = self.headless_shell {
-            options.push(("AGENT_BROWSER_EXECUTABLE_PATH", shell));
+            options.push(("AGENT_BROWSER_EXECUTABLE_PATH", shell.into()));
+
+            let args = std::env::var("AGENT_BROWSER_ARGS").unwrap_or_default();
+            options.push(("AGENT_BROWSER_ARGS", format!("{args}\n{MOUSE_SETTINGS}")));
         }
 
         options
