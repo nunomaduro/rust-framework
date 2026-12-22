@@ -251,8 +251,8 @@ impl fmt::Debug for Page {
 /// # Panics
 ///
 /// Awaiting the steps panics on the first one that fails. The message shows the step, why it
-/// failed, the page's URL, its console and JavaScript errors, errors the application reported
-/// while serving the browser, a screenshot's path, and the page's accessibility tree.
+/// failed, the page's URL, its console messages and JavaScript errors, errors the application
+/// reported while serving the browser, a screenshot's path, and the page's accessibility tree.
 ///
 /// Dropping a visit or steps that never ran panics too, so a forgotten `.await` fails the test.
 #[derive(Debug)]
@@ -1565,10 +1565,10 @@ impl Page {
                 let _ = write!(report, " ({title})");
             }
         }
-        if let Ok(messages) = driver.console_errors().await
+        if let Ok(messages) = driver.console_messages().await
             && !messages.is_empty()
         {
-            let _ = write!(report, "\nConsole errors:{}", bullets(&messages));
+            let _ = write!(report, "\nConsole messages:{}", bullets(&messages));
         }
         if let Ok(errors) = driver.javascript_errors().await
             && !errors.is_empty()

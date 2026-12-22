@@ -326,31 +326,25 @@ impl Driver {
     }
 
     pub(super) async fn console_messages(&self) -> Result<Vec<String>, Failure> {
-        self.console(|_| true).await
-    }
-
-    pub(super) async fn console_errors(&self) -> Result<Vec<String>, Failure> {
-        self.console(|kind| kind == "error").await
-    }
-
-    async fn console(&self, shows: impl Fn(&str) -> bool) -> Result<Vec<String>, Failure> {
         let data = self.run(&["console"]).await?;
 
         Ok(data["messages"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|message| {
+            .map(|message| {
                 let kind = message["type"].as_str().unwrap_or("log");
                 let text = message["text"].as_str().unwrap_or_default();
 
-                shows(kind).then(|| format!("[{kind}] {text}"))
+                format!("[{kind}] {text}")
             })
             .collect())
     }
 
     pub(super) async fn screenshot(&self, path: &Path) -> Result<(), Failure> {
-        self.run(&["screenshot", &path.display().to_string()]).await.map(drop)
+        self.run(&["screenshot", "--full", &path.display().to_string()])
+            .await
+            .map(drop)
     }
 
     pub(super) async fn snapshot(&self) -> Result<String, Failure> {

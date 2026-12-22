@@ -437,7 +437,7 @@ fn an_attached_file_reaches_the_handler() {
 fn a_failed_step_reports_the_step_the_page_and_its_accessibility_tree_after_five_seconds() {
     browse(
         html(
-            r#"<html><head><title>Sign in</title></head><body><h1>Sign in</h1><script>console.error("Boom from the page")</script></body></html>"#,
+            r#"<html><head><title>Sign in</title></head><body style="height: 3000px"><h1>Sign in</h1><script>console.log("Hello from the page"); console.error("Boom from the page")</script></body></html>"#,
         ),
         async |app: Application| {
             let page = app.visit("/").await;
@@ -455,9 +455,17 @@ fn a_failed_step_reports_the_step_the_page_and_its_accessibility_tree_after_five
             );
             assert!(message.contains("\nPage: http://127.0.0.1:"), "{message}");
             assert!(message.contains("/ (Sign in)"), "{message}");
-            assert!(message.contains("Console errors:"), "{message}");
-            assert!(message.contains("Boom from the page"), "{message}");
-            assert!(message.contains("\nScreenshot: "), "{message}");
+            assert!(message.contains("Console messages:"), "{message}");
+            assert!(message.contains("[log] Hello from the page"), "{message}");
+            assert!(message.contains("[error] Boom from the page"), "{message}");
+            let screenshot = message
+                .lines()
+                .find_map(|line| line.strip_prefix("Screenshot: "))
+                .unwrap_or_else(|| panic!("no screenshot in {message}"));
+            let png = std::fs::read(screenshot).unwrap();
+            // A PNG keeps its height in these bytes...
+            let height = u32::from_be_bytes(png[20..24].try_into().unwrap());
+            assert!(height >= 3000, "the screenshot is only {height} pixels high");
             assert!(message.contains("\n\nAccessibility snapshot:\n"), "{message}");
             assert!(message.contains("heading \"Sign in\""), "{message}");
             assert!(message.contains("browser_application.rs:"), "{message}");
