@@ -77,6 +77,32 @@ fn the_browser_sees_a_row_the_test_created_in_its_transaction() {
     });
 }
 
+#[test]
+fn every_visit_sees_a_row_the_test_created_in_its_transaction() {
+    let app = configure()
+        .with_envs([("DATABASE_URL", "sqlite::memory:")])
+        .with_migrations(users_table())
+        .refresh_database()
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.get("/members", list_members);
+            });
+        })
+        .create();
+    browse(app, async |app: Application| {
+        let first = app.visit("/members").assert_count("#members li", 0).await;
+        let second = app.visit("/members").assert_count("#members li", 0).await;
+        create!(rows::User {
+            email: "taylor@laravel.com"
+        })
+        .await
+        .unwrap();
+
+        first.refresh().assert_see_in("#members", "taylor@laravel.com").await;
+        second.refresh().assert_see_in("#members", "taylor@laravel.com").await;
+    });
+}
+
 struct OrderPlaced {
     id: u64,
 }
@@ -242,6 +268,44 @@ fn acting_as_reaches_a_protected_route_and_logging_out_signs_the_user_out() {
             .assert_see("Log in")
             .assert_dont_see("taylor@laravel.com")
             .await;
+    });
+}
+
+#[test]
+fn two_visits_stay_signed_in_as_their_own_users() {
+    let abigail = User {
+        id: 2,
+        email: "abigail@laravel.com".to_owned(),
+        ..taylor()
+    };
+    let users = vec![taylor(), abigail.clone()];
+    let app = configure()
+        .with_services(|services| {
+            services.instance(Users(Mutex::new(users)));
+        })
+        .with_auth(|auth, _| {
+            auth.session::<Users>().discover(env!("CARGO_CRATE_NAME"));
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.get("/login", show_login);
+                route.get("/dashboard", dashboard).middleware(Authenticate);
+                route.post("/logout", logout);
+                route.get("/goodbye", || async { Html("<p>Goodbye</p>") });
+            });
+        })
+        .create();
+    browse(app, async |app: Application| {
+        let first = app.visit("/dashboard").acting_as(&taylor()).await;
+        let second = app.visit("/dashboard").acting_as(&abigail).await;
+        let guest = app.visit("/dashboard").assert_path_is("/login").await;
+
+        first.assert_see("Hello, taylor@laravel.com").await;
+        second.assert_see("Hello, abigail@laravel.com").await;
+        first.refresh().assert_see("Hello, taylor@laravel.com").await;
+        first.press("Log out").assert_path_is("/goodbye").await;
+        second.refresh().assert_see("Hello, abigail@laravel.com").await;
+        guest.navigate("/dashboard").assert_path_is("/login").await;
     });
 }
 

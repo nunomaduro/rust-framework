@@ -19,7 +19,7 @@ use serde_json::{Map, Value, json};
 use tokio::time::Instant;
 
 use self::driver::Failure;
-use self::server::Browser;
+use self::server::{Browser, BrowserContext};
 use crate::foundation::Application;
 use crate::routing::{HandlerId, RouteHandler};
 use crate::url::RouteParams;
@@ -65,9 +65,25 @@ impl Application {
     /// The visit is the first step of the page's chain. Awaiting the chain serves the application
     /// on a free port of `127.0.0.1`, starts a browser, opens the page, and runs the steps that
     /// follow. A path, and a URL on `APP_URL`'s origin, go to that server.
-    /// Other URLs open as they are. The pages a test visits share one browser and its cookies.
+    /// Other URLs open as they are.
     ///
-    /// The browser's requests reach the test's application, so they see the rows the test
+    /// Each visit is a new person, with cookies, storage, a session, and tabs of their own. The
+    /// pages a test opened earlier stay open, so a test can have several people use the
+    /// application at once. To take the same person to another page, use
+    /// [`navigate`](InteractsWithPage::navigate):
+    ///
+    /// ```no_run
+    /// # use laravel::testing::prelude::*;
+    /// # async fn test<U: laravel::auth::Authenticatable>(app: Application, ada: U, bob: U) {
+    /// let ada = app.visit("/chat").acting_as(&ada).await;
+    /// let bob = app.visit("/chat").acting_as(&bob).await;
+    ///
+    /// ada.fill("body", "Hi Bob").press("Send").await;
+    /// bob.assert_see("Hi Bob").navigate("/settings").assert_see("Bob's settings").await;
+    /// # }
+    /// ```
+    ///
+    /// Every visit's requests reach the test's application, so they see the rows the test
     /// created, the fakes it swapped in, and its clock.
     ///
     /// Browser tests need [`agent-browser`](https://github.com/vercel-labs/agent-browser) and
@@ -96,7 +112,7 @@ impl Application {
 
 /// A page to visit, from [`Application::visit`].
 ///
-/// Its own methods sign in a user or add cookies. The page's steps, from [`InteractsWithPage`],
+/// Its own methods sign in a user or add cookies, for this visit only. The page's steps, from [`InteractsWithPage`],
 /// chain after them, and one `.await` opens the page, runs the steps, and returns the [`Page`]:
 ///
 /// ```no_run
@@ -162,19 +178,19 @@ impl PendingPage {
         }
 
         let page = Page {
-            browser: Browser::of(&self.application).await,
+            context: Browser::new_context(&self.application).await,
             application: self.application,
         };
 
         if let Some(login) = self.login {
-            page.browser.login(login);
+            page.context.login(login);
         }
         for (name, value) in &self.cookies {
-            if let Err(failure) = page.browser.cookie(name, value).await {
+            if let Err(failure) = page.context.cookie(name, value).await {
                 page.fail(&title, location, failure).await;
             }
         }
-        if let Err(failure) = page.browser.driver.open(&page.browser.resolve(&self.url)).await {
+        if let Err(failure) = page.context.driver.open(&page.context.resolve(&self.url)).await {
             page.fail(&title, location, failure).await;
         }
 
@@ -191,7 +207,9 @@ impl IntoFuture for PendingPage {
     }
 }
 
-/// A page open in the test's browser, from awaiting [`Application::visit`].
+/// A page open in a browser, from awaiting [`Application::visit`].
+///
+/// It keeps the cookies, storage, session, and tabs of its visit, apart from the test's other pages.
 ///
 /// Its steps, such as clicking a button or asserting a text, come from [`InteractsWithPage`]. They
 /// chain, and awaiting the chain runs them in order. Its own methods read the page:
@@ -208,14 +226,14 @@ impl IntoFuture for PendingPage {
 /// ```
 pub struct Page {
     application: Application,
-    browser: Arc<Browser>,
+    context: Arc<BrowserContext>,
 }
 
 impl fmt::Debug for Page {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("Page")
-            .field("origin", &self.browser.origin.as_str())
+            .field("origin", &self.context.host.origin.as_str())
             .finish_non_exhaustive()
     }
 }
@@ -738,7 +756,7 @@ pub trait InteractsWithPage: StepsInternals {
         assert_not_focused(selector) => "notFocused";
     }
 
-    /// Assert that no JavaScript error was thrown on the test's pages so far.
+    /// Assert that no JavaScript error was thrown on the visit's pages so far.
     ///
     /// Errors only accumulate, so this assertion doesn't retry.
     #[track_caller]
@@ -746,7 +764,7 @@ pub trait InteractsWithPage: StepsInternals {
         then(self, "assert_no_javascript_errors()".to_owned(), Kind::JavascriptErrors)
     }
 
-    /// Assert that the test's pages haven't written to the console so far.
+    /// Assert that the visit's pages haven't written to the console so far.
     ///
     /// Messages only accumulate, so this assertion doesn't retry.
     #[track_caller]
@@ -790,14 +808,14 @@ pub trait InteractsWithPage: StepsInternals {
         then(self, "dismiss_dialog()".to_owned(), Kind::AnswerDialog(Answer::Dismiss))
     }
 
-    /// Go on in the test's tab at `index`, counting from 0 in the order the tabs opened. Waits
+    /// Go on in the visit's tab at `index`, counting from 0 in the order the tabs opened. Waits
     /// for a tab that opens later.
     #[track_caller]
     fn switch_to_tab(self, index: usize) -> Steps<Self::On> {
         then(self, format!("switch_to_tab({index})"), Kind::SwitchTab(index))
     }
 
-    /// Assert that the test has `count` tabs and windows open.
+    /// Assert that the visit has `count` tabs and windows open.
     #[track_caller]
     fn assert_tab_count(self, count: usize) -> Steps<Self::On> {
         then(self, format!("assert_tab_count({count})"), Kind::TabCount(count))
@@ -1214,7 +1232,7 @@ impl Page {
         let source = javascript(script);
 
         async move {
-            let failure = match self.browser.driver.eval(&source).await {
+            let failure = match self.context.driver.eval(&source).await {
                 Ok(value) => match T::deserialize(&value) {
                     Ok(value) => return value,
                     Err(error) => format!(
@@ -1249,7 +1267,7 @@ impl Page {
         location: &'static Location<'static>,
     ) -> Value {
         let deadline = Instant::now() + TIMEOUT;
-        let driver = &self.browser.driver;
+        let driver = &self.context.driver;
         match retry(deadline, || driver.page(operation, &args)).await {
             Ok(value) => value,
             Err(failure) => self.fail(&title, location, failure).await,
@@ -1268,7 +1286,7 @@ impl Page {
 
     async fn run(&self, step: &Step) -> Result<(), Failure> {
         let deadline = Instant::now() + TIMEOUT;
-        let driver = &self.browser.driver;
+        let driver = &self.context.driver;
 
         match &step.kind {
             Kind::Check { operation, args } => retry(deadline, || driver.page(operation, args)).await.map(drop),
@@ -1317,7 +1335,7 @@ impl Page {
 
                 Ok(())
             }
-            Kind::Navigate(url) => driver.open(&self.browser.resolve(url)).await,
+            Kind::Navigate(url) => driver.open(&self.context.resolve(url)).await,
             Kind::Back => self.traverse(-1, deadline).await,
             Kind::Forward => self.traverse(1, deadline).await,
             Kind::Refresh => driver.reload().await,
@@ -1415,13 +1433,13 @@ impl Page {
 
     /// Run `page.js`'s `locate` with `args`.
     async fn mark(&self, args: Value) -> Result<String, Failure> {
-        let css = self.browser.driver.page("locate", &args).await?;
+        let css = self.context.driver.page("locate", &args).await?;
 
         Ok(css.as_str().unwrap_or_default().to_owned())
     }
 
     async fn perform(&self, action: &Action, element: &str, deadline: Instant) -> Result<(), Failure> {
-        let driver = &self.browser.driver;
+        let driver = &self.context.driver;
 
         match action {
             Action::Click | Action::Press | Action::Radio(_) => driver.click(element).await,
@@ -1475,7 +1493,7 @@ impl Page {
         // Going back across origins from the first page reaches the tab's blank start page, so go forward again...
         if self.go(delta, deadline).await?
             && delta < 0
-            && self.browser.driver.eval("location.href").await? == "about:blank"
+            && self.context.driver.eval("location.href").await? == "about:blank"
         {
             self.go(1, deadline).await?;
         }
@@ -1486,7 +1504,7 @@ impl Page {
     /// Run `page.js`'s `traverse`, wait for the page it goes to, and return whether it went past the Navigation API,
     /// to or from a page of another origin.
     async fn go(&self, delta: i32, deadline: Instant) -> Result<bool, Failure> {
-        let driver = &self.browser.driver;
+        let driver = &self.context.driver;
         let going = driver.page("traverse", &json!([delta])).await?;
         if going.is_null() {
             return Ok(false);
@@ -1499,7 +1517,7 @@ impl Page {
 
     /// Fill the field, which `page.js` does itself when typing can't, as for a date input.
     async fn fill_field(&self, element: &str, value: &str) -> Result<(), Failure> {
-        let driver = &self.browser.driver;
+        let driver = &self.context.driver;
 
         if driver.page("setValue", &json!([element, value])).await? == Value::Bool(true) {
             return Ok(());
@@ -1511,7 +1529,7 @@ impl Page {
     /// Wait for the navigation that the last action started, if any. A navigation whose response the browser saves as
     /// a file never finishes, and the page stays.
     async fn settle(&self, deadline: Instant) {
-        let driver = &self.browser.driver;
+        let driver = &self.context.driver;
         let args = json!([]);
 
         let _ = retry(deadline, || async {
@@ -1534,7 +1552,7 @@ impl Page {
     async fn fail(&self, title: &str, location: &'static Location<'static>, failure: Failure) -> ! {
         let report = self.report(title, &failure).await;
 
-        if self.browser.driver.is_debug() {
+        if self.context.driver.is_debug() {
             let mut stderr = std::io::stderr();
             let _ = write!(
                 stderr,
@@ -1551,7 +1569,7 @@ impl Page {
     async fn report(&self, title: &str, failure: &str) -> String {
         use std::fmt::Write as _;
 
-        let driver = &self.browser.driver;
+        let driver = &self.context.driver;
         let mut report = format!("the browser step `{title}` failed: {failure}\n");
 
         if let Ok(page) = driver.eval("({ url: location.href, title: document.title })").await {
@@ -1571,7 +1589,7 @@ impl Page {
             let _ = write!(report, "\nJavaScript errors:{}", bullets(&errors));
         }
         let reported: Vec<String> = self
-            .browser
+            .context
             .reports()
             .iter()
             .map(|error| format!("{error:#}"))
@@ -1682,7 +1700,7 @@ fn open_tabs(count: usize) -> String {
     format!("{} {} open", tabs(count), if count == 1 { "is" } else { "are" })
 }
 
-/// Fail when the test's pages have any of `what`, such as console messages.
+/// Fail when the visit's pages have any of `what`, such as console messages.
 fn expect_none(what: &str, found: &[String]) -> Result<(), Failure> {
     if found.is_empty() {
         return Ok(());

@@ -1149,9 +1149,13 @@ let page = app.visit("/").assert_see("Welcome").await;
 page.click("About").assert_path_is("/about").await;
 ```
 
-A path, and a URL on `APP_URL`'s origin, go to the test's server. Other URLs open as they are. The pages a test visits share one browser tab, so they share its cookies and session, and a second `visit` replaces the page the first one opened.
+A path, and a URL on `APP_URL`'s origin, go to the test's server. Other URLs open as they are. To take the page to another URL, use `navigate`:
 
-The browser's requests reach the test's own application. They see the rows the test created inside [`refresh_database`](#refreshing-the-database)'s transaction, the [fakes](#fakes) and [swapped services](#swapping-services) the test set up, and its [clock](#time-travel). The requests share the test's one database connection, so they run one query at a time.
+```rust
+page.navigate("/contact").assert_see("Contact us").await;
+```
+
+Every visit's requests reach the test's own application. They see the rows the test created inside [`refresh_database`](#refreshing-the-database)'s transaction, the [fakes](#fakes) and [swapped services](#swapping-services) the test set up, and its [clock](#time-travel). The requests share the test's one database connection, so they run one query at a time.
 
 Routes and URLs that a request generates, such as a redirect to a named route, use the host and port the browser asked for, so they lead back to the test's server. Values read straight from the configuration, such as `app_url` in a view, keep `APP_URL`.
 
@@ -1165,6 +1169,23 @@ app.visit("/dashboard").acting_as(&user).assert_see("Welcome back").await;
 ```
 
 The browser's first request that starts a session gets one with the user logged in, as `Auth::login` stores it. From then on, the user stays signed in through that session, so signing out in the browser signs the user out.
+
+<a name="several-people-at-once"></a>
+#### Several people at once
+
+Each `visit` is a new person, with cookies, storage, a session, and tabs of their own. The pages your test opened earlier stay open, so you may test a chat, a notification, or a live update between two people:
+
+```rust
+let ada = app.visit("/chat").acting_as(&ada).await;
+let bob = app.visit("/chat").acting_as(&bob).await;
+
+ada.fill("body", "Hi Bob").press("Send").await;
+bob.assert_see("Hi Bob").await;
+```
+
+`acting_as` and `cookie` apply only to their own visit. `navigate` keeps the person, so use it, and not a second `visit`, to go on as someone who has signed in or filled a cart.
+
+Each page your test keeps open at the same time runs a Chrome of its own. When a page is dropped, the next `visit` reuses its Chrome.
 
 <a name="browser-cookies"></a>
 #### Cookies
@@ -1263,7 +1284,7 @@ While a dialog is open, every other step fails at once and names it. An `alert` 
 <a name="tabs-and-frames"></a>
 #### Tabs and frames
 
-A click that opens a tab or window, such as a link with `target="_blank"` or a script's `window.open`, takes the test into it. `switch_to_tab` goes on in another of the test's tabs, counting from 0 in the order they opened, and waits for a tab that opens later. `assert_tab_count` checks how many are open:
+A click that opens a tab or window, such as a link with `target="_blank"` or a script's `window.open`, takes the test into it. `switch_to_tab` goes on in another of the visit's tabs, counting from 0 in the order they opened, and waits for a tab that opens later. `assert_tab_count` checks how many are open:
 
 ```rust
 app.visit("/")
@@ -1350,7 +1371,7 @@ page.assert_route(users::show, user.id).await;
 <a name="console-assertions"></a>
 #### Console assertions
 
-`assert_no_javascript_errors` fails when a page of the test threw an uncaught error, and `assert_no_console_logs` when one wrote to the console. Errors and messages only accumulate, so these assertions don't wait.
+`assert_no_javascript_errors` fails when a page of the visit threw an uncaught error, and `assert_no_console_logs` when one wrote to the console. Errors and messages only accumulate, so these assertions don't wait.
 
 <a name="failures-and-debugging"></a>
 ### Failures and debugging
@@ -1387,7 +1408,7 @@ A visit or a step that never ran, because the test didn't await it, fails the te
 <a name="running-browser-tests"></a>
 ### Running browser tests
 
-Browser tests run with `cargo test`, like your other tests. Laravel runs one browser test per CPU core at once, across every test thread and process, and at most 8, so a large machine doesn't fill its memory with browsers. Set `BROWSER_MAX_SESSIONS` to change the limit. Each test gets a fresh browser context, with its own cookies, storage, and pages, in a browser that the tests of its process share one at a time. A process's browsers stay open between its tests and close themselves after two idle minutes, so the browsers of a run that just ended may still be open when the next run starts its own.
+Browser tests run with `cargo test`, like your other tests. Laravel runs one browser test per CPU core at once, across every test thread and process, and at most 8, so a large machine doesn't fill its memory with browsers. Set `BROWSER_MAX_SESSIONS` to change the limit. It counts tests, not visits, so a test with two pages open runs two browsers and counts once. Each visit gets a fresh browser context, with its own cookies, storage, and pages, in a browser that later visits of the process reuse. A process's browsers stay open between its tests and close themselves after two idle minutes, so the browsers of a run that just ended may still be open when the next run starts its own.
 
 To keep `cargo test` fast, or to run it where Chrome isn't installed, you may put your browser tests in a test target of their own with `test = false`, and run them with `cargo test --test browser`:
 

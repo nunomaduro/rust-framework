@@ -10,3 +10,4 @@ mod browser_attribute;
 mod browser_interactions;
 mod browser_support;
 mod browser_urls;
+mod browser_visits;

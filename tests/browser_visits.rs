@@ -1,0 +1,256 @@
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use laravel::Application;
+use laravel::axum::response::Html;
+use laravel::http::Request;
+use laravel::testing::InteractsWithPage;
+
+use crate::browser_support::{browse, configure, failure, html, routes};
+use crate::support::TempDir;
+
+#[test]
+fn a_page_keeps_working_after_a_second_visit() {
+    let app = routes(|route| {
+        route.get("/first", || async {
+            Html(r#"<title>First</title><input name="note">"#)
+        });
+        route.get("/second", || async {
+            Html(r#"<title>Second</title><input name="note">"#)
+        });
+    });
+    browse(app, async |app: Application| {
+        let first = app.visit("/first").fill("note", "one").await;
+        let second = app.visit("/second").fill("note", "two").await;
+
+        first.append("note", "!").assert_title("First").await;
+        second.append("note", "?").assert_title("Second").await;
+
+        assert_eq!(first.value("note").await, "one!");
+        assert_eq!(second.value("note").await, "two?");
+    });
+}
+
+#[test]
+fn cookies_and_storage_stay_with_their_visit() {
+    let app = routes(|route| {
+        route.get("/", |request: Request| async move {
+            Html(format!("<p>Theme: {}</p>", request.cookie("theme").unwrap_or_default()))
+        });
+    });
+    browse(app, async |app: Application| {
+        let dark = app.visit("/").cookie("theme", "dark").assert_see("Theme: dark").await;
+        dark.execute("[document.cookie = 'seen=yes', localStorage.setItem('cart', 'full')]")
+            .await;
+        let plain = app.visit("/").assert_dont_see("dark").await;
+
+        plain
+            .assert_script("document.cookie.includes('seen=yes')", false)
+            .assert_script("localStorage.getItem('cart')", ())
+            .await;
+        dark.refresh()
+            .assert_see("Theme: dark")
+            .assert_script("document.cookie.includes('seen=yes')", true)
+            .assert_script("localStorage.getItem('cart')", "full")
+            .await;
+    });
+}
+
+#[test]
+fn a_new_visit_forgets_a_page_the_test_dropped() {
+    browse(html("<p>Hello</p>"), async |app: Application| {
+        app.visit("/")
+            .execute("[document.cookie = 'seen=yes', localStorage.setItem('cart', 'full')]")
+            .await;
+
+        app.visit("/")
+            .assert_script("document.cookie.includes('seen=yes')", false)
+            .assert_script("localStorage.getItem('cart')", ())
+            .assert_tab_count(1)
+            .await;
+    });
+}
+
+#[test]
+fn the_application_never_sees_the_cookie_that_tells_visits_apart() {
+    // The `api` group leaves a request's cookies as the browser sent them...
+    let app = configure()
+        .with_routing(|routing, _| {
+            routing.api(|route| {
+                route.get("/cookies", |request: Request| async move {
+                    let cookies = request
+                        .headers()
+                        .get("cookie")
+                        .map(|value| value.to_str().unwrap().to_owned());
+                    Html(format!(
+                        "<p>Cookies: {}.</p>",
+                        cookies.unwrap_or_else(|| "none".to_owned())
+                    ))
+                });
+            });
+        })
+        .create();
+    browse(app, async |app: Application| {
+        app.visit("/api/cookies")
+            .assert_see("Cookies: none.")
+            .execute("document.cookie = 'seen=yes'")
+            .refresh()
+            .assert_see("Cookies: seen=yes.")
+            .await;
+    });
+}
+
+#[test]
+fn a_link_from_one_visit_keeps_the_person_who_opens_it() {
+    let app = routes(|route| {
+        route.get("/", |request: Request| async move {
+            Html(format!("<p>Theme: {}</p>", request.cookie("theme").unwrap_or_default()))
+        });
+    });
+    browse(app, async |app: Application| {
+        let dark = app.visit("/").cookie("theme", "dark").await;
+        let light = app.visit("/").cookie("theme", "light").await;
+        let link = dark.url().await;
+
+        light
+            .execute(&format!("location.href = '{link}?shared=1'"))
+            .assert_query_string_has("shared", "1")
+            .assert_see("Theme: light")
+            .await;
+    });
+}
+
+#[test]
+fn tabs_stay_with_their_visit() {
+    let app = routes(|route| {
+        route.get("/", || async {
+            Html(r#"<title>Opener</title><button onclick="window.open('/popup')">Open</button>"#)
+        });
+        route.get("/popup", || async { Html("<title>Popup</title>") });
+    });
+    browse(app, async |app: Application| {
+        let first = app.visit("/").await;
+        let second = app.visit("/").await;
+
+        first.press("Open").assert_title("Popup").assert_tab_count(2).await;
+        second.assert_title("Opener").assert_tab_count(1).await;
+        first.switch_to_tab(0).assert_title("Opener").await;
+    });
+}
+
+#[test]
+fn dialogs_and_frames_stay_with_their_visit() {
+    browse(
+        html(
+            r#"<p>Outside</p><iframe id="frame" srcdoc="<p>Inside</p>"></iframe>
+            <button onclick="this.textContent = confirm('Sure?') ? 'Yes' : 'No'">Ask</button>"#,
+        ),
+        async |app: Application| {
+            let first = app.visit("/").await;
+            let second = app.visit("/").await;
+
+            first.press("Ask").assert_dialog_opened("Sure?").await;
+            second
+                .within_frame("#frame", |frame| frame.assert_see("Inside"))
+                .assert_see("Outside")
+                .await;
+            first.accept_dialog().assert_see("Yes").await;
+            second.assert_see("Ask").await;
+        },
+    );
+}
+
+#[test]
+fn console_messages_and_javascript_errors_stay_with_their_visit() {
+    browse(html("<p>Hello</p>"), async |app: Application| {
+        let noisy = app.visit("/").await;
+        let quiet = app.visit("/").await;
+        noisy
+            .execute("[console.log('from noisy'), setTimeout(() => { throw new Error('noisy broke') })]")
+            .execute("new Promise((resolve) => setTimeout(resolve, 100))")
+            .await;
+
+        quiet.assert_no_console_logs().assert_no_javascript_errors().await;
+        let (logs, _) = failure(noisy.assert_no_console_logs()).await;
+        assert!(logs.contains("from noisy"), "{logs}");
+        let (errors, _) = failure(noisy.assert_no_javascript_errors()).await;
+        assert!(errors.contains("noisy broke"), "{errors}");
+    });
+}
+
+#[test]
+fn a_failure_reports_only_its_own_visit() {
+    let app = routes(|route| {
+        route.get("/fine", || async { Html("<title>Fine</title><p>Fine</p>") });
+        route.get("/broken", || async {
+            Err::<Html<&str>, _>(laravel::Error::msg("the ledger is unbalanced"))
+        });
+    });
+    browse(app, async |app: Application| {
+        let fine = app.visit("/fine").await;
+        let broken = app.visit("/broken").await;
+        broken.execute("console.error('from broken')").await;
+
+        let (message, _) = failure(fine.navigate("/fine?again").assert_title("Missing")).await;
+        assert!(message.contains("/fine?again (Fine)"), "{message}");
+        assert!(!message.contains("the ledger is unbalanced"), "{message}");
+        assert!(!message.contains("from broken"), "{message}");
+
+        let (message, _) = failure(broken.assert_title("Missing")).await;
+        assert!(message.contains("/broken"), "{message}");
+        assert!(message.contains("the ledger is unbalanced"), "{message}");
+        assert!(message.contains("from broken"), "{message}");
+    });
+}
+
+/// Also what the child process of the next test runs, with one slot for the whole test.
+#[test]
+fn visits_may_start_together() {
+    browse(html("<p>Hello</p>"), async |app: Application| {
+        let (first, second) = tokio::join!(app.visit("/").into_future(), app.visit("/").into_future());
+
+        first.assert_see("Hello").await;
+        second.assert_see("Hello").await;
+    });
+}
+
+#[test]
+fn a_test_with_two_visits_takes_one_slot() {
+    // A home of its own keeps the child's only slot apart from the ones this process's tests hold...
+    let home = TempDir::new("b");
+    let real = std::env::home_dir().expect("the user should have a home directory");
+    std::fs::create_dir(home.join(".agent-browser")).unwrap();
+    std::os::unix::fs::symlink(
+        real.join(".agent-browser/browsers"),
+        home.join(".agent-browser/browsers"),
+    )
+    .unwrap();
+
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "browser_visits::visits_may_start_together"])
+        .env("HOME", &*home)
+        // The temporary directory's path can be too long for a socket's...
+        .env("AGENT_BROWSER_SOCKET_DIR", real.join(".agent-browser"))
+        .env("BROWSER_MAX_SESSIONS", "1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let started = Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if started.elapsed() > Duration::from_secs(60) {
+            child.kill().unwrap();
+            panic!("the test with two visits still waits for a slot after a minute");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    let output = child.wait_with_output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(stdout.contains("1 passed"), "{stdout}");
+}

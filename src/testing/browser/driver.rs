@@ -37,7 +37,7 @@ const LAUNCH_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long `close` waits for the daemon to exit.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 const PAGE_SCRIPT: &str = include_str!("page.js");
-/// The page errors a daemon may hold before a test starts a new one, well below the 1,000 it keeps.
+/// The page errors a daemon may hold before a visit starts a new one, well below the 1,000 it keeps.
 const MAX_EARLIER_ERRORS: usize = 500;
 
 pub(super) type Failure = String;
@@ -74,29 +74,39 @@ fn active(active: bool) -> String {
     format!("{{ if (window.__laravelBrowser) window.__laravelBrowser.active = {active}; }}")
 }
 
-/// The sessions whose browser this test process started, which later tests on the slot reuse.
+/// The sessions whose browser this test process started, which later visits reuse.
 static STARTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// One test's browser: a browser context of its own, in its slot's `agent-browser` daemon and
-/// Chrome, which the tests on the slot share.
+/// One visit's browser: a browser context of its own, in an `agent-browser` daemon and Chrome that
+/// later visits reuse.
+///
+/// Visits open at the same time each have a daemon, since `agent-browser` can't keep contexts of one
+/// daemon apart: it loses the console messages and errors of a tab in the background, and hangs on
+/// one with a dialog open.
 #[derive(Debug)]
 pub(super) struct Driver {
     session: String,
     /// The Chrome headless shell to run, or `None` for a headed browser, which is `agent-browser`'s own Chrome.
     headless_shell: Option<&'static str>,
     debug: bool,
-    /// The page errors of earlier tests, which `agent-browser` can't clear.
+    /// The page errors of earlier visits, which `agent-browser` can't clear.
     earlier_errors: AtomicUsize,
     /// The CSS that selects the iframe that `within_frame` went into, in the top page.
     frame: Mutex<Option<String>>,
 }
 
 impl Driver {
-    /// The driver for the browser of `slot`, which one test at a time uses, on the Chrome headless
-    /// shell that [`check_requirements`] found.
-    pub(super) fn new(slot: usize, headless_shell: Option<&'static str>) -> Self {
+    /// The driver for the browser numbered `session` in `slot`, which one visit at a time uses, on
+    /// the Chrome headless shell that [`check_requirements`] found.
+    pub(super) fn new(slot: usize, session: usize, headless_shell: Option<&'static str>) -> Self {
+        let first = format!("laravel-{}-{slot}", std::process::id());
+
         Self {
-            session: format!("laravel-{}-{slot}", std::process::id()),
+            session: if session == 1 {
+                first
+            } else {
+                format!("{first}-{session}")
+            },
             headless_shell,
             debug: flag("BROWSER_DEBUG"),
             earlier_errors: AtomicUsize::new(0),
@@ -109,8 +119,8 @@ impl Driver {
         self.debug
     }
 
-    /// Give the test a fresh browser context: its own cookies, storage, and pages. The slot's
-    /// first test starts its Chrome, and later ones open a context in it.
+    /// Give the visit a fresh browser context: its own cookies, storage, and pages. The session's
+    /// first visit starts its Chrome, and later ones open a context in it.
     pub(super) async fn launch(&self) -> Result<(), Failure> {
         if started().contains(&self.session) {
             // A daemon that stopped while idle, or a broken context, starts over...
@@ -127,7 +137,7 @@ impl Driver {
         Ok(())
     }
 
-    /// Open a new browser context, close the previous test's pages, and forget its console.
+    /// Open a new browser context, close the previous visit's pages, and forget its console.
     async fn fresh_context(&self) -> Result<(), Failure> {
         let window = self.run(&["window", "new"]).await?;
         let current = window["tabId"].as_str().unwrap_or_default().to_owned();
@@ -153,7 +163,7 @@ impl Driver {
         Ok(())
     }
 
-    /// Hand the browser back to the slot. `BROWSER_DEBUG` keeps no browser around, since its
+    /// Leave the browser to the next visit. `BROWSER_DEBUG` keeps no browser around, since its
     /// daemons never stop by themselves.
     pub(super) fn release(&self) {
         if self.debug {
@@ -213,7 +223,7 @@ impl Driver {
         self.run(&["frame", "main"]).await.map(drop)
     }
 
-    /// The ids of the test's tabs, in the order they opened.
+    /// The ids of the visit's tabs, in the order they opened.
     pub(super) async fn tabs(&self) -> Result<Vec<String>, Failure> {
         let list = self.run(&["tab", "list"]).await?;
 
@@ -244,6 +254,13 @@ impl Driver {
     /// Set a cookie for the pages of `origin`.
     pub(super) async fn set_cookie(&self, name: &str, value: &str, origin: &str) -> Result<(), Failure> {
         self.run(&["cookies", "set", name, value, "--url", origin])
+            .await
+            .map(drop)
+    }
+
+    /// Set a cookie for the pages of `origin`, which their scripts can't read.
+    pub(super) async fn set_hidden_cookie(&self, name: &str, value: &str, origin: &str) -> Result<(), Failure> {
+        self.run(&["cookies", "set", name, value, "--url", origin, "--http-only"])
             .await
             .map(drop)
     }
@@ -337,7 +354,7 @@ impl Driver {
         self.run(&["drag", from, to]).await.map(drop)
     }
 
-    /// The uncaught errors that the test's pages threw.
+    /// The uncaught errors that the visit's pages threw.
     pub(super) async fn javascript_errors(&self) -> Result<Vec<String>, Failure> {
         let data = self.run(&["errors"]).await?;
 
@@ -350,12 +367,12 @@ impl Driver {
             .collect())
     }
 
-    /// What the test's pages wrote to the console, each as `[type] text`.
+    /// What the visit's pages wrote to the console, each as `[type] text`.
     pub(super) async fn console_messages(&self) -> Result<Vec<String>, Failure> {
         self.console(|_| true).await
     }
 
-    /// The errors that the test's pages wrote to the console.
+    /// The errors that the visit's pages wrote to the console.
     pub(super) async fn console_errors(&self) -> Result<Vec<String>, Failure> {
         self.console(|kind| kind == "error").await
     }
@@ -510,7 +527,7 @@ impl Driver {
         }
     }
 
-    /// `agent-browser` for the test's session, with the daemon's options and without the user's own settings.
+    /// `agent-browser` for the visit's session, with the daemon's options and without the user's own settings.
     fn command(&self) -> std::process::Command {
         let mut command = std::process::Command::new(BINARY);
         // Other options would make `agent-browser` restart the daemon, even before closing it...
