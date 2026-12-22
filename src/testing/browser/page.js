@@ -42,22 +42,29 @@ async (name, args) => {
     ...(root.shadowRoot ? descendants(root.shadowRoot) : []),
     ...[...root.querySelectorAll('*')].flatMap((element) => [element, ...(element.shadowRoot ? descendants(element.shadowRoot) : [])]),
   ];
-  const textOf = (element, cache) => {
+  // An element with `visibility: hidden` can contain visible ones, so only its own text is hidden...
+  const isRemoved = (element) => (getComputedStyle(element).display === 'contents' ? !isVisible(element) : !element.checkVisibility());
+  const showsOwnText = (element) =>
+    getComputedStyle(element).visibility === 'visible' && !(element instanceof HTMLDetailsElement && !element.open);
+  const textOf = (element, cache, shown = false) => {
     if (cache.has(element)) return cache.get(element);
     let text = '';
-    if (element instanceof HTMLInputElement && ['button', 'submit', 'reset'].includes(element.type)) {
-      text = element.value;
+    const ownText = !shown || showsOwnText(element);
+    if (shown && isRemoved(element)) {
+      text = '';
+    } else if (element instanceof HTMLInputElement && ['button', 'submit', 'reset'].includes(element.type)) {
+      text = ownText ? element.value : '';
     } else {
       for (const node of [...element.childNodes, ...(element.shadowRoot?.childNodes ?? [])]) {
-        if (node.nodeType === Node.TEXT_NODE) text += node.nodeValue;
-        else if (node.nodeType === Node.ELEMENT_NODE && !isSkipped(node)) text += textOf(node, cache);
+        if (node.nodeType === Node.TEXT_NODE) text += ownText ? node.nodeValue : '';
+        else if (node.nodeType === Node.ELEMENT_NODE && !isSkipped(node)) text += textOf(node, cache, shown);
       }
     }
     cache.set(element, text);
     return text;
   };
 
-  const byText = (roots, needle, exact) => {
+  const byText = (roots, needle, exact, shown = false) => {
     const wanted = normalize(needle);
     const matches = exact
       ? (text) => normalize(text) === wanted
@@ -66,8 +73,8 @@ async (name, args) => {
     const found = new Set();
     for (const root of roots) {
       for (const element of [root, ...descendants(root)]) {
-        if (element.closest(skipped) || !matches(textOf(element, cache))) continue;
-        const child = [...element.children, ...(element.shadowRoot?.children ?? [])].some((child) => !isSkipped(child) && matches(textOf(child, cache)));
+        if (element.closest(skipped) || !matches(textOf(element, cache, shown))) continue;
+        const child = [...element.children, ...(element.shadowRoot?.children ?? [])].some((child) => !isSkipped(child) && matches(textOf(child, cache, shown)));
         if (!child) found.add(element);
       }
     }
@@ -384,13 +391,13 @@ async (name, args) => {
     },
 
     see: (text) =>
-      check(byText([document.documentElement], text, false).some(isVisible), `expected to see \`${text}\`, but it isn't on the page or isn't visible`),
+      check(byText([document.documentElement], text, false, true).some(isVisible), `expected to see \`${text}\`, but it isn't on the page or isn't visible`),
     dontSee: (text) =>
-      check(!byText([document.documentElement], text, false).some(isVisible), `expected not to see \`${text}\`, but it's on the page`),
+      check(!byText([document.documentElement], text, false, true).some(isVisible), `expected not to see \`${text}\`, but it's on the page`),
     seeIn: (selector, text) => {
       const roots = find(selector);
       if (roots.length === 0) noMatch(selector);
-      return check(byText(roots, text, false).some(isVisible), `expected to see \`${text}\` in ${describe(selector)}, but it isn't there or isn't visible`);
+      return check(byText(roots, text, false, true).some(isVisible), `expected to see \`${text}\` in ${describe(selector)}, but it isn't there or isn't visible`);
     },
     dontSeeIn: (selector, text) => {
       const roots = find(selector);

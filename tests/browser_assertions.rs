@@ -1264,3 +1264,51 @@ fn selected_assertions_check_every_option_of_a_multiple_select_box() {
         },
     );
 }
+
+#[test]
+fn text_assertions_leave_out_hidden_text_inside_a_visible_element() {
+    browse(
+        html(
+            r#"<p id="attribute">Total <span hidden>x</span>due</p>
+            <p>Paid <span style="display: none">x</span>today</p>
+            <p>Sent <span style="visibility: hidden">x</span>back</p>
+            <p>Kept <span style="display: contents">right</span> here</p>
+            <div style="visibility: hidden">Concealed <b style="visibility: visible">Revealed</b></div>
+            <details><summary>More</summary>Folded words <i>and others</i></details>"#,
+        ),
+        async |app: Application| {
+            let page = app
+                .visit("/")
+                .assert_see("Total due")
+                .assert_see_in("#attribute", "Total due")
+                .assert_see("Paid today")
+                .assert_see("Sent back")
+                .assert_see("Kept right here")
+                .assert_see("Revealed")
+                .assert_see("More")
+                .assert_dont_see("xdue")
+                .assert_dont_see("xtoday")
+                .assert_dont_see("xback")
+                .assert_dont_see("Concealed")
+                .assert_dont_see("Folded words")
+                .await;
+
+            let (message, _) = failure(page.assert_dont_see("Total due")).await;
+            assert!(message.contains("expected not to see `Total due`"), "{message}");
+
+            let (message, _) = failure(page.assert_see("xdue")).await;
+            assert!(message.contains("expected to see `xdue`"), "{message}");
+
+            // This assertion covers hidden text too...
+            let (message, _) = failure(page.assert_dont_see_in("#attribute", "xdue")).await;
+            assert!(
+                message.contains("expected not to see `xdue` in `#attribute`"),
+                "{message}"
+            );
+
+            page.execute("document.querySelector('details').open = true")
+                .assert_see("Folded words and others")
+                .await;
+        },
+    );
+}
