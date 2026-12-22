@@ -3,6 +3,7 @@
 mod driver;
 mod server;
 
+use std::ffi::OsStr;
 use std::fmt;
 use std::future::{Future, IntoFuture};
 use std::io::Write as _;
@@ -868,35 +869,21 @@ impl Page {
         self.act(call("radio", &[field, value]), field, Action::Radio(value.to_owned()))
     }
 
-    /// Choose a file for the file input matching `field`. A relative path resolves against the
-    /// application's base path. The input may be hidden, as styled file inputs often are.
+    /// Choose files for the file input matching `field`, as one path or, for an input that
+    /// accepts several, as `<input type="file" multiple>` does, a list such as
+    /// `["one.jpg", "two.jpg"]`. A relative path resolves against the application's base path.
+    /// The input may be hidden, as styled file inputs often are.
     #[track_caller]
     #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn attach(&self, field: &str, path: impl AsRef<Path>) -> &Self {
-        let path = self.resolve_file(path);
+    pub fn attach(&self, field: &str, paths: impl IntoValues) -> &Self {
+        let base = &self.application.config().app.base_path;
+        let paths: Vec<String> = paths
+            .into_values()
+            .into_iter()
+            .map(|path| base.join(path).display().to_string())
+            .collect();
 
-        self.act(call("attach", &[field, &path]), field, Action::Attach(vec![path]))
-    }
-
-    /// Choose several files for the file input matching `field`, which must accept several, as
-    /// `<input type="file" multiple>` does. Relative paths resolve as with [`attach`](Self::attach).
-    #[track_caller]
-    #[must_use = "a page step does nothing unless the page is awaited"]
-    pub fn attach_files<P: AsRef<Path>>(&self, field: &str, paths: impl IntoIterator<Item = P>) -> &Self {
-        let paths: Vec<String> = paths.into_iter().map(|path| self.resolve_file(path)).collect();
-
-        self.act(
-            format!("attach_files({field:?}, {paths:?})"),
-            field,
-            Action::Attach(paths),
-        )
-    }
-
-    /// The path of a file to attach, with a relative `path` resolved against the application's base path.
-    fn resolve_file(&self, path: impl AsRef<Path>) -> String {
-        let path = self.application.config().app.base_path.join(path);
-
-        path.display().to_string()
+        self.act(format!("attach({field:?}, {paths:?})"), field, Action::Attach(paths))
     }
 
     /// Focus the element matching `selector` and press each key, such as `"Enter"`, `"a"`, or
@@ -1469,8 +1456,8 @@ impl Page {
     }
 }
 
-/// One value or several, as a string, or as an array, slice, or `Vec` of strings, for
-/// [`Page::select`] and [`Page::keys`].
+/// One value or several, as a string or a path, or as an array, slice, or `Vec` of them, for
+/// [`Page::select`], [`Page::attach`], and [`Page::keys`].
 #[diagnostic::on_unimplemented(
     message = "`{Self}` isn't a value or a list of values",
     label = "expected a value or a list of them",
@@ -1481,49 +1468,49 @@ pub trait IntoValues {
     fn into_values(self) -> Vec<String>;
 }
 
-impl IntoValues for &str {
-    fn into_values(self) -> Vec<String> {
-        vec![self.to_owned()]
-    }
+fn value(value: impl AsRef<OsStr>) -> String {
+    value.as_ref().to_string_lossy().into_owned()
 }
 
-impl IntoValues for String {
-    fn into_values(self) -> Vec<String> {
-        vec![self]
-    }
+macro_rules! one_value {
+    ($($type:ty),*) => {
+        $(
+            impl IntoValues for $type {
+                fn into_values(self) -> Vec<String> {
+                    vec![value(self)]
+                }
+            }
+        )*
+    };
 }
 
-impl IntoValues for &String {
-    fn into_values(self) -> Vec<String> {
-        vec![self.clone()]
-    }
-}
+one_value!(&str, String, &String, &Path, PathBuf, &PathBuf);
 
-impl<T: Into<String>, const N: usize> IntoValues for [T; N] {
-    fn into_values(self) -> Vec<String> {
-        self.into_iter().map(Into::into).collect()
-    }
-}
-
-impl<T: Into<String>> IntoValues for Vec<T> {
-    fn into_values(self) -> Vec<String> {
-        self.into_iter().map(Into::into).collect()
-    }
-}
-
-impl<T: AsRef<str>> IntoValues for &[T] {
-    fn into_values(self) -> Vec<String> {
-        self.iter().map(|value| value.as_ref().to_owned()).collect()
-    }
-}
-
-impl<T: AsRef<str>, const N: usize> IntoValues for &[T; N] {
+impl<T: AsRef<OsStr>, const N: usize> IntoValues for [T; N] {
     fn into_values(self) -> Vec<String> {
         self.as_slice().into_values()
     }
 }
 
-impl<T: AsRef<str>> IntoValues for &Vec<T> {
+impl<T: AsRef<OsStr>> IntoValues for Vec<T> {
+    fn into_values(self) -> Vec<String> {
+        self.as_slice().into_values()
+    }
+}
+
+impl<T: AsRef<OsStr>> IntoValues for &[T] {
+    fn into_values(self) -> Vec<String> {
+        self.iter().map(value).collect()
+    }
+}
+
+impl<T: AsRef<OsStr>, const N: usize> IntoValues for &[T; N] {
+    fn into_values(self) -> Vec<String> {
+        self.as_slice().into_values()
+    }
+}
+
+impl<T: AsRef<OsStr>> IntoValues for &Vec<T> {
     fn into_values(self) -> Vec<String> {
         self.as_slice().into_values()
     }

@@ -1198,7 +1198,7 @@ fn may_attach_several_files_to_a_multiple_file_input() {
         async |app: Application| {
             let files = TempDir::with_files("browser-attach-files", &[("one.txt", "1"), ("two.txt", "22")]);
             let page = app.visit("/").await;
-            page.attach_files("photos[]", [files.join("one.txt"), files.join("two.txt")])
+            page.attach("photos[]", [files.join("one.txt"), files.join("two.txt")])
                 .await;
             let names: Vec<String> = page
                 .script("[...document.querySelector('input').files].map((file) => file.name)")
@@ -1217,7 +1217,7 @@ fn attaching_files_fails_when_one_is_missing() {
             let files = TempDir::with_files("browser-attach-missing", &[("one.txt", "1")]);
             app.visit("/")
                 .await
-                .attach_files("photos", [files.join("one.txt"), files.join("two.txt")])
+                .attach("photos", [files.join("one.txt"), files.join("two.txt")])
                 .await;
         },
     );

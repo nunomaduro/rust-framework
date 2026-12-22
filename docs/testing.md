@@ -1226,8 +1226,7 @@ After a click, a key press, or a drag, the page waits for any navigation it star
 | `select(field, option)` | Selects options by value or label: `"admin"`, or `["admin", "editor"]`. |
 | `check(field)`, `uncheck(field)` | Checks or unchecks a checkbox. |
 | `radio(field, value)` | Selects the radio button with that value. |
-| `attach(field, path)` | Chooses a file for a file input. A relative path starts at your application's base path. |
-| `attach_files(field, paths)` | Chooses several files for a file input that accepts them, such as `["one.jpg", "two.jpg"]`. |
+| `attach(field, paths)` | Chooses a file for a file input, or several for an input that accepts them, such as `["one.jpg", "two.jpg"]`. A relative path starts at your application's base path. |
 | `keys(selector, keys)` | Focuses the element and presses keys, such as `"Enter"` or `["ArrowDown", "Enter"]`. |
 | `hover(selector)` | Moves the mouse over the element. |
 | `drag(from, to)` | Drags one element onto another. |
