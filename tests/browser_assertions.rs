@@ -555,7 +555,6 @@ fn may_fail_when_asserting_a_checkbox_is_not_checked_but_it_is() {
     );
 }
 
-/// Checkboxes and a field that their labels' text finds, as `check` finds them.
 const LABELLED: &str = r#"<label><input type="checkbox" name="topics" value="birds" checked> Birds</label>
 <label><input type="checkbox" name="topics" value="plants"> Plants</label>
 <label for="city">City</label><input id="city" name="town" value="Lisbon">

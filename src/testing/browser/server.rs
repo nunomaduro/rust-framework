@@ -22,7 +22,6 @@ use crate::errors::{Handled, RecordReports};
 use crate::foundation::Application;
 use crate::session::SessionSeed;
 
-/// Says which visit a request comes from. The application never sees it.
 const VISIT_COOKIE: &str = "laravel_browser_visit";
 
 #[derive(Debug, Default)]
@@ -42,7 +41,6 @@ impl Browser {
             .host
             .get_or_init(|| async { Arc::new(Host::start(application).await) })
             .await;
-        // A page that the test dropped leaves its session to the next visit...
         let session = match browser.take_unused() {
             Some(context) => context.session,
             None => browser.sessions.fetch_add(1, Ordering::Relaxed) + 1,
@@ -55,7 +53,6 @@ impl Browser {
     }
 
     fn of(application: &Application) -> Arc<Self> {
-        // Visits that start together share one browser...
         static ADDING: Mutex<()> = Mutex::new(());
 
         let _adding = ADDING.lock().unwrap_or_else(PoisonError::into_inner);
@@ -102,7 +99,6 @@ impl Host {
         let visits = Arc::new(Visits::default());
         let router = router(application, Arc::clone(&visits));
         let (stop, stopped) = oneshot::channel::<()>();
-        // Send each response chunk as soon as it's written, as the application's own server does...
         let listener = listener.tap_io(|stream| {
             let _ = stream.set_nodelay(true);
         });
@@ -185,7 +181,6 @@ impl BrowserContext {
         *self.served.login() = Some(session);
     }
 
-    /// Set a cookie that the application reads as `value`, even when its middleware decrypts cookies.
     pub(super) async fn cookie(&self, name: &str, value: &str) -> Result<(), Failure> {
         // The `cookie` crate encodes a whole cookie, so the value is what follows its name...
         let encoded = cookie::Cookie::new(name, value).encoded().to_string();
@@ -252,7 +247,6 @@ fn take_visit(headers: &mut http::HeaderMap) -> Option<String> {
 
 #[derive(Debug, Default)]
 struct Served {
-    /// Logs the visit's user in, until a response starts a session.
     login: Mutex<Option<Map<String, Value>>>,
     cookies: Mutex<Vec<(String, String)>>,
     reports: RecordReports,

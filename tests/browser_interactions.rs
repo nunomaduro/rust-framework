@@ -147,8 +147,6 @@ fn fill_sets_a_value_that_looks_like_an_option() {
     );
 }
 
-/// A page that replaces the element a step marks with a copy, once, as a re-render between the
-/// step finding the element and using it does.
 const RE_RENDERS: &str = r#"<button onclick="window.presses = (window.presses ?? 0) + 1; document.getElementById('clicks').textContent = `clicked ${window.presses}`">Go</button>
 <p id="clicks"></p>
 <script>
@@ -1119,7 +1117,6 @@ fn a_click_on_a_link_to_an_attachment_does_not_wait_for_a_page() {
     });
 }
 
-/// A page that opens a helper window, which says goodbye to it and closes itself at once or after a moment.
 fn helper() -> Application {
     routes(|route| {
         route.get("/", || async {
@@ -1416,7 +1413,6 @@ fn may_type_in_a_prompt_or_keep_its_default() {
             .assert_dialog_opened("Your name?")
             .accept_prompt("Taylor")
             .assert_see_in("#out", "Taylor")
-            // OK without typing returns the text the prompt started with, as for a person...
             .press("Rename")
             .accept_dialog()
             .assert_see_in("#out", "Guest")
@@ -1649,7 +1645,6 @@ fn steps_within_a_frame_act_in_its_page() {
             .assert_see_in("#log", "Got hello")
             .assert_path_is("/")
             .navigate("/")
-            // The page loads at its top, so the frame starts below the visible part...
             .within_frame("#inline", |frame| {
                 frame.press("Press me").assert_see("Pressed").assert_see("Inline words")
             })

@@ -20,7 +20,6 @@ const PUPPETEER_BROWSERS_VERSION: &str = "3.3.3";
 const AGENT_BROWSER_MINIMUM: &str = "0.45.1";
 const HEADLESS_SHELL_MINIMUM: &str = "159";
 const BROWSERS: &str = ".agent-browser/browsers";
-/// The user's settings that would run a test in another browser, or restore its storage.
 const IGNORED_SETTINGS: [&str; 6] = [
     "AGENT_BROWSER_AUTO_CONNECT",
     "AGENT_BROWSER_PROFILE",
@@ -50,7 +49,6 @@ impl Dialog {
     }
 }
 
-/// Rewords `agent-browser` refusing a command because of an open dialog, which no retry gets past.
 pub(super) fn blocked_by_dialog(failure: &str) -> Option<Failure> {
     let (refusal, _) = failure.split_once(". Resolve it with")?;
 
@@ -74,7 +72,6 @@ static STARTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 #[derive(Debug)]
 pub(super) struct Driver {
     session: String,
-    /// `None` for a headed browser, which is `agent-browser`'s own Chrome.
     headless_shell: Option<&'static str>,
     debug: bool,
     earlier_errors: AtomicUsize,
@@ -143,7 +140,6 @@ impl Driver {
         Ok(())
     }
 
-    /// Leave the browser to the next visit, unless `BROWSER_DEBUG` keeps its daemon from stopping.
     pub(super) fn release(&self) {
         if self.debug {
             self.close();
@@ -366,7 +362,6 @@ impl Driver {
     pub(super) async fn page(&self, operation: &str, args: &Value) -> Result<Value, Failure> {
         let script = format!("({PAGE_SCRIPT})({}, {args})", Value::from(operation));
         let mut reply = self.eval(&script).await?;
-        // The page asked to close its window, so run the operation in the tab the test goes back to...
         while reply["closing"] == Value::Bool(true) {
             self.run(&["tab", "close"]).await?;
             reply = self.eval(&script).await?;
@@ -378,8 +373,6 @@ impl Driver {
         }
     }
 
-    /// Whether the browser saved the response of a navigation to `url` as a file. `since` is when the
-    /// navigation started, in milliseconds since the epoch.
     pub(super) async fn is_download(&self, url: &str, since: f64) -> Result<bool, Failure> {
         let requests = self
             .run(&["network", "requests", "--type", "document", "--filter", url])
@@ -467,7 +460,6 @@ impl Driver {
             }
             json!({ "success": false, "error": stderr })
         });
-        // A batch replies with a list, or with one error when the browser couldn't start...
         let reply = reply.get(0).unwrap_or(&reply);
 
         if reply["success"] == Value::Bool(true) {
@@ -496,7 +488,6 @@ impl Driver {
 
     fn options(&self) -> Vec<(&'static str, &'static str)> {
         let mut options = vec![
-            // The daemons a test process leaves behind stop by themselves...
             ("AGENT_BROWSER_IDLE_TIMEOUT_MS", if self.debug { "0" } else { "120000" }),
             (
                 "AGENT_BROWSER_HEADED",

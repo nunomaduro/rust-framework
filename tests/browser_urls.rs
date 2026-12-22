@@ -31,7 +31,6 @@ fn pages() -> Application {
     })
 }
 
-/// The origin of the test's server, such as `http://127.0.0.1:41723`.
 async fn origin(page: &laravel::testing::Page) -> String {
     page.script("location.origin").await
 }
@@ -398,7 +397,6 @@ fn back_and_forward_stay_on_the_first_and_last_pages() {
                 .await;
             assert!(started.elapsed().as_secs_f64() < 2.0, "took {:?}", started.elapsed());
 
-            // A page of another origin after the first page doesn't take `back` past it...
             page.navigate("data:text/html,<title>Away</title>")
                 .back()
                 .assert_path_is("/page-a")
@@ -464,7 +462,6 @@ fn may_refresh_the_page() {
     assert_eq!(loads.load(Ordering::SeqCst), 2);
 }
 
-/// A slow page: each load counts and the later ones take 1.5 seconds, longer than one attempt.
 fn slow_pages(loads: &Arc<[AtomicUsize; 3]>) -> Application {
     let loads = Arc::clone(loads);
     routes(move |route| {

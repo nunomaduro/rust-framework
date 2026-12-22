@@ -23,7 +23,6 @@ pub fn html(html: &'static str) -> Application {
     })
 }
 
-/// Run a test in the application's scope, as `#[laravel::test]` does, for an application built inline.
 pub fn browse(app: Application, test: impl AsyncFnOnce(Application)) {
     let scoped = app.clone();
     tokio::runtime::Builder::new_current_thread()

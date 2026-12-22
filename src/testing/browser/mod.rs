@@ -305,7 +305,6 @@ impl<'a> IntoFuture for Steps<&'a Page> {
     }
 }
 
-/// Fails the test when dropped before it starts.
 #[derive(Debug)]
 struct Unrun(Option<(String, &'static Location<'static>)>);
 
@@ -444,8 +443,6 @@ where
     }
 }
 
-/// JavaScript that evaluates `source`, which may be an expression, a function, or a body that
-/// starts with `return`.
 fn javascript(source: &str) -> String {
     let source = source.trim();
 
@@ -912,12 +909,7 @@ pub trait InteractsWithBrowser: StepsInternals {
     {
         let routes = self.application().routes();
         let destination = routes
-            .destination(
-                HandlerId::of(handler),
-                parameters.into_params(),
-                // Only the path is compared, so any origin does...
-                "http://127.0.0.1",
-            )
+            .destination(HandlerId::of(handler), parameters.into_params(), "http://127.0.0.1")
             .unwrap_or_else(|error| panic!("{error}"));
         let path = destination.path.split(['?', '#']).next().unwrap_or("/").to_owned();
 
@@ -1512,7 +1504,6 @@ impl Page {
         Ok(going[0].is_null())
     }
 
-    /// `page.js` fills the fields that typing can't, such as a date input.
     async fn fill_field(&self, element: &str, value: &str) -> Result<(), Failure> {
         let driver = &self.context.driver;
 
@@ -1680,7 +1671,6 @@ impl<T: AsRef<OsStr>> IntoValues for &Vec<T> {
     }
 }
 
-/// Whether the marked `element` left the page before the action could use it.
 fn is_gone(failure: &str, element: &str) -> bool {
     failure.starts_with(&format!("Element not found: {element}"))
         || failure.starts_with(&format!("no element matches `{element}`"))

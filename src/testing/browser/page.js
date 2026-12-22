@@ -52,7 +52,6 @@ async (name, args) => {
     return text;
   };
 
-  // The innermost elements whose text matches: exactly, or as a case-insensitive substring...
   const byText = (roots, needle, exact) => {
     const wanted = normalize(needle);
     const matches = exact
@@ -175,7 +174,6 @@ async (name, args) => {
   };
   const reaches = (element, [x, y]) => {
     if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
-    // A frame may be out of the top page's view, where the mouse moves...
     if (window.frameElement !== null) {
       const [left, top] = onScreen([x, y]);
       if (left < 0 || top < 0 || left >= window.top.innerWidth || top >= window.top.innerHeight) return false;
@@ -255,7 +253,6 @@ async (name, args) => {
       if (inside === null) {
         fail(`the frame ${describe(selector)} shows a page of another origin, or is sandboxed, and a test can only reach inside a page of its own origin`);
       }
-      // A frame shows a blank page before the one it loads...
       const source = element.getAttribute('src') ?? '';
       const blank = inside.URL === 'about:blank' && !['', 'about:blank'].includes(source) && !element.hasAttribute('srcdoc');
       check(inside.readyState === 'complete' && !blank, `the frame ${describe(selector)} is still loading`);

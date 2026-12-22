@@ -21,7 +21,6 @@ use crate::support::TempDir;
 
 db::migrations!(fn users_table = "tests/fixtures/migrations/users");
 
-/// A row of the `users` table, apart from the signed-in `User` below.
 mod rows {
     use laravel::model::model;
 
