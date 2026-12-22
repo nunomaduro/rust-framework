@@ -13,6 +13,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ::url::Url;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -22,6 +23,7 @@ use self::driver::Failure;
 use self::server::{Browser, BrowserContext};
 use crate::foundation::Application;
 use crate::routing::{HandlerId, RouteHandler};
+use crate::str::Str as _;
 use crate::url::RouteParams;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -38,6 +40,19 @@ macro_rules! checks {
             #[track_caller]
             fn $name(self, $($argument: &str),*) -> Steps<Self::On> {
                 expect(self, call(stringify!($name), &[$($argument),*]), $operation, json!([$($argument),*]))
+            }
+        )*
+    };
+}
+
+/// Define steps that each compare the page's title or a part of its URL with the method's argument.
+macro_rules! comparisons {
+    ($($(#[$doc:meta])* $name:ident($expected:ident) => $part:ident $comparison:ident;)*) => {
+        $(
+            $(#[$doc])*
+            #[track_caller]
+            fn $name(self, $expected: &str) -> Steps<Self::On> {
+                compare(self, call(stringify!($name), &[$expected]), Part::$part, Comparison::$comparison, $expected)
             }
         )*
     };
@@ -339,12 +354,31 @@ pub struct Step {
 
 #[derive(Debug)]
 enum Kind {
-    Check { operation: &'static str, args: Value },
-    Script { script: String, expected: Value },
+    Check {
+        operation: &'static str,
+        args: Value,
+    },
+    Compare {
+        part: Part,
+        comparison: Comparison,
+        expected: String,
+    },
+    QueryStringHas {
+        name: String,
+        value: Option<String>,
+    },
+    QueryStringMissing(String),
+    Script {
+        script: String,
+        expected: Value,
+    },
     Execute(String),
     JavascriptErrors,
     ConsoleLogs,
-    Act { selector: String, action: Action },
+    Act {
+        selector: String,
+        action: Action,
+    },
     Navigate(String),
     Back,
     Forward,
@@ -356,6 +390,91 @@ enum Kind {
     LeaveFrame,
     SwitchTab(usize),
     TabCount(usize),
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Part {
+    Title,
+    Url,
+    Scheme,
+    Host,
+    Port,
+    Path,
+    Fragment,
+}
+
+impl Part {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Title => "page title",
+            Self::Url => "URL",
+            Self::Scheme => "scheme",
+            Self::Host => "host",
+            Self::Port => "port",
+            Self::Path => "path",
+            Self::Fragment => "fragment",
+        }
+    }
+
+    const fn operation(self) -> &'static str {
+        match self {
+            Self::Title => "title",
+            _ => "url",
+        }
+    }
+
+    fn of(self, read: &Value) -> Result<String, Failure> {
+        Ok(match self {
+            Self::Title => read.as_str().unwrap_or_default().to_owned(),
+            Self::Url => {
+                let url = parse_url(read)?;
+                let port = url.port().map(|port| format!(":{port}")).unwrap_or_default();
+                let host = url.host_str().unwrap_or_default();
+
+                format!("{}://{host}{port}{}", url.scheme(), url.path())
+                    .trim_end_matches('/')
+                    .to_owned()
+            }
+            Self::Scheme => parse_url(read)?.scheme().to_owned(),
+            Self::Host => parse_url(read)?.host_str().unwrap_or_default().to_owned(),
+            Self::Port => parse_url(read)?.port_or_known_default().unwrap_or(80).to_string(),
+            Self::Path => parse_url(read)?.path().to_owned(),
+            Self::Fragment => parse_url(read)?.fragment().unwrap_or_default().to_owned(),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Comparison {
+    Is,
+    IsNot,
+    Resembles,
+    BeginsWith,
+    EndsWith,
+    Contains,
+}
+
+impl Comparison {
+    fn check(self, subject: &str, actual: &str, expected: &str) -> Result<(), Failure> {
+        let (passes, wanted) = match self {
+            Self::Is => (actual == expected, "to be"),
+            Self::IsNot => (actual != expected, "not to be"),
+            Self::Resembles => (actual.resembles(expected), "to be"),
+            Self::BeginsWith => (actual.starts_with(expected), "to begin with"),
+            Self::EndsWith => (actual.ends_with(expected), "to end with"),
+            Self::Contains => (actual.contains(expected), "to contain"),
+        };
+        if passes {
+            return Ok(());
+        }
+
+        let found = match self {
+            Self::IsNot => "it is".to_owned(),
+            _ => format!("it's `{actual}`"),
+        };
+
+        Err(format!("expected the {subject} {wanted} `{expected}`, but {found}"))
+    }
 }
 
 #[derive(Debug)]
@@ -522,6 +641,25 @@ fn expect<P: StepsInternals>(page: P, title: String, operation: &'static str, ar
 }
 
 #[track_caller]
+fn compare<P: StepsInternals>(
+    page: P,
+    title: String,
+    part: Part,
+    comparison: Comparison,
+    expected: &str,
+) -> Steps<P::On> {
+    then(
+        page,
+        title,
+        Kind::Compare {
+            part,
+            comparison,
+            expected: expected.to_owned(),
+        },
+    )
+}
+
+#[track_caller]
 fn act<P: StepsInternals>(page: P, title: String, selector: &str, action: Action) -> Steps<P::On> {
     then(
         page,
@@ -594,11 +732,14 @@ fn act<P: StepsInternals>(page: P, title: String, selector: &str, action: Action
 ///
 /// Awaiting the steps panics on the first one that fails, as [`Steps`] describes.
 pub trait InteractsWithBrowser: StepsInternals {
-    checks! {
+    comparisons! {
         /// Assert that the page's title is `title`.
-        assert_title(title) => "title";
+        assert_title(title) => Title Is;
         /// Assert that the page's title contains `text`.
-        assert_title_contains(text) => "titleContains";
+        assert_title_contains(text) => Title Contains;
+    }
+
+    checks! {
         /// Assert that the page shows `text` in a visible element. The text matches without regard
         /// to letter case or extra whitespace.
         assert_see(text) => "see";
@@ -837,54 +978,62 @@ pub trait InteractsWithBrowser: StepsInternals {
         then(inside, format!("the end of {title}"), Kind::LeaveFrame)
     }
 
-    checks! {
-        /// Assert that the page's URL, without its query string and fragment, is `url`. A `url`
-        /// that starts with `/` compares only the path.
-        assert_url_is(url) => "urlIs";
+    /// Assert that the page's URL, without its query string and fragment, is `url`. A `url`
+    /// that starts with `/` compares only the path.
+    #[track_caller]
+    fn assert_url_is(self, url: &str) -> Steps<Self::On> {
+        let part = if url.starts_with('/') { Part::Path } else { Part::Url };
+
+        compare(self, call("assert_url_is", &[url]), part, Comparison::Resembles, url)
+    }
+
+    comparisons! {
         /// Assert that the page's URL scheme is `scheme`, such as `http`.
-        assert_scheme_is(scheme) => "schemeIs";
+        assert_scheme_is(scheme) => Scheme Resembles;
         /// Assert that the page's URL scheme isn't `scheme`.
-        assert_scheme_is_not(scheme) => "schemeIsNot";
+        assert_scheme_is_not(scheme) => Scheme IsNot;
         /// Assert that the page's host is `host`, such as `127.0.0.1`.
-        assert_host_is(host) => "hostIs";
+        assert_host_is(host) => Host Resembles;
         /// Assert that the page's host isn't `host`.
-        assert_host_is_not(host) => "hostIsNot";
+        assert_host_is_not(host) => Host IsNot;
     }
 
     /// Assert that the page's port is `port`. A URL without a port has its scheme's default
     /// port.
     #[track_caller]
     fn assert_port_is(self, port: u16) -> Steps<Self::On> {
-        expect(
+        compare(
             self,
             format!("assert_port_is({port})"),
-            "portIs",
-            json!([port.to_string()]),
+            Part::Port,
+            Comparison::Is,
+            &port.to_string(),
         )
     }
 
     /// Assert that the page's port isn't `port`.
     #[track_caller]
     fn assert_port_is_not(self, port: u16) -> Steps<Self::On> {
-        expect(
+        compare(
             self,
             format!("assert_port_is_not({port})"),
-            "portIsNot",
-            json!([port.to_string()]),
+            Part::Port,
+            Comparison::IsNot,
+            &port.to_string(),
         )
     }
 
-    checks! {
+    comparisons! {
         /// Assert that the page's path is `path`, such as `/dashboard`.
-        assert_path_is(path) => "pathIs";
+        assert_path_is(path) => Path Resembles;
         /// Assert that the page's path isn't `path`.
-        assert_path_is_not(path) => "pathIsNot";
+        assert_path_is_not(path) => Path IsNot;
         /// Assert that the page's path begins with `path`.
-        assert_path_begins_with(path) => "pathBeginsWith";
+        assert_path_begins_with(path) => Path BeginsWith;
         /// Assert that the page's path ends with `path`.
-        assert_path_ends_with(path) => "pathEndsWith";
+        assert_path_ends_with(path) => Path EndsWith;
         /// Assert that the page's path contains `path`.
-        assert_path_contains(path) => "pathContains";
+        assert_path_contains(path) => Path Contains;
     }
 
     /// Assert that the page's path is the path of the route that `handler` handles, filled in
@@ -913,34 +1062,58 @@ pub trait InteractsWithBrowser: StepsInternals {
             .unwrap_or_else(|error| panic!("{error}"));
         let path = destination.path.split(['?', '#']).next().unwrap_or("/").to_owned();
 
-        expect(self, format!("assert_route({path:?})"), "pathIs", json!([path]))
+        compare(
+            self,
+            format!("assert_route({path:?})"),
+            Part::Path,
+            Comparison::Resembles,
+            &path,
+        )
     }
 
-    checks! {
-        /// Assert that the page's query string has `name` set to `value`.
-        assert_query_string_has(name, value) => "queryStringHas";
+    /// Assert that the page's query string has `name` set to `value`.
+    #[track_caller]
+    fn assert_query_string_has(self, name: &str, value: &str) -> Steps<Self::On> {
+        then(
+            self,
+            call("assert_query_string_has", &[name, value]),
+            Kind::QueryStringHas {
+                name: name.to_owned(),
+                value: Some(value.to_owned()),
+            },
+        )
     }
 
     /// Assert that the page's query string has `name`, with any value.
     #[track_caller]
     fn assert_query_string_present(self, name: &str) -> Steps<Self::On> {
-        expect(
+        then(
             self,
-            format!("assert_query_string_present({name:?})"),
-            "queryStringHas",
-            json!([name, null]),
+            call("assert_query_string_present", &[name]),
+            Kind::QueryStringHas {
+                name: name.to_owned(),
+                value: None,
+            },
         )
     }
 
-    checks! {
-        /// Assert that the page's query string doesn't have `name`.
-        assert_query_string_missing(name) => "queryStringMissing";
+    /// Assert that the page's query string doesn't have `name`.
+    #[track_caller]
+    fn assert_query_string_missing(self, name: &str) -> Steps<Self::On> {
+        then(
+            self,
+            call("assert_query_string_missing", &[name]),
+            Kind::QueryStringMissing(name.to_owned()),
+        )
+    }
+
+    comparisons! {
         /// Assert that the page's URL fragment, after its `#`, is `fragment`.
-        assert_fragment_is(fragment) => "fragmentIs";
+        assert_fragment_is(fragment) => Fragment Resembles;
         /// Assert that the page's URL fragment begins with `fragment`.
-        assert_fragment_begins_with(fragment) => "fragmentBeginsWith";
+        assert_fragment_begins_with(fragment) => Fragment BeginsWith;
         /// Assert that the page's URL fragment isn't `fragment`.
-        assert_fragment_is_not(fragment) => "fragmentIsNot";
+        assert_fragment_is_not(fragment) => Fragment IsNot;
     }
 
     /// Click the element matching `selector`, such as a link's text, first scrolling it into
@@ -1282,6 +1455,34 @@ impl Page {
 
         match &step.kind {
             Kind::Check { operation, args } => retry(deadline, || driver.page(operation, args)).await.map(drop),
+            Kind::Compare {
+                part,
+                comparison,
+                expected,
+            } => {
+                retry(deadline, || async {
+                    let actual = part.of(&driver.page(part.operation(), &json!([])).await?)?;
+
+                    comparison.check(part.name(), &actual, expected)
+                })
+                .await
+            }
+            Kind::QueryStringHas { name, value } => {
+                retry(deadline, || async {
+                    query_string_has(
+                        &parse_url(&driver.page("url", &json!([])).await?)?,
+                        name,
+                        value.as_deref(),
+                    )
+                })
+                .await
+            }
+            Kind::QueryStringMissing(name) => {
+                retry(deadline, || async {
+                    query_string_missing(&parse_url(&driver.page("url", &json!([])).await?)?, name)
+                })
+                .await
+            }
             Kind::Script { script, expected } => {
                 retry(deadline, || async {
                     let actual = driver.eval(script).await?;
@@ -1669,6 +1870,37 @@ impl<T: AsRef<OsStr>> IntoValues for &Vec<T> {
     fn into_values(self) -> Vec<String> {
         self.as_slice().into_values()
     }
+}
+
+fn parse_url(url: &Value) -> Result<Url, Failure> {
+    let url = url.as_str().unwrap_or_default();
+
+    Url::parse(url).map_err(|error| format!("the page's URL `{url}` isn't valid: {error}"))
+}
+
+fn query_string_has(url: &Url, name: &str, expected: Option<&str>) -> Result<(), Failure> {
+    let Some((_, actual)) = url.query_pairs().find(|(key, _)| key == name) else {
+        return Err(format!(
+            "expected the query string to have `{name}`, but the URL is `{url}`"
+        ));
+    };
+
+    match expected {
+        Some(expected) if actual != expected => Err(format!(
+            "expected the query string's `{name}` to be `{expected}`, but it's `{actual}`"
+        )),
+        _ => Ok(()),
+    }
+}
+
+fn query_string_missing(url: &Url, name: &str) -> Result<(), Failure> {
+    if url.query_pairs().any(|(key, _)| key == name) {
+        return Err(format!(
+            "expected the query string not to have `{name}`, but the URL is `{url}`"
+        ));
+    }
+
+    Ok(())
 }
 
 fn is_gone(failure: &str, element: &str) -> bool {

@@ -209,10 +209,6 @@ async (name, args) => {
   };
   const withoutMarks = (html) => html.replace(/ data-laravel-browser="\d+"/g, '');
 
-  const wildcard = (pattern, actual) =>
-    new RegExp(`^${pattern.split('*').map((part) => part.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')).join('.*')}$`, 'u').test(actual);
-  const url = () => new URL(location.href);
-  const port = (url) => url.port || (url.protocol === 'https:' ? '443' : '80');
   const check = (passes, message) => (passes ? null : fail(message));
 
   const operations = {
@@ -274,6 +270,7 @@ async (name, args) => {
     value: (selector) => inputValue(first(selector)),
     attribute: (selector, attribute) => first(selector).getAttribute(attribute),
     url: () => location.href,
+    title: () => document.title,
     content: () =>
       withoutMarks((document.doctype ? new XMLSerializer().serializeToString(document.doctype) : '') + document.documentElement.outerHTML),
     caretToEnd: (selector) => {
@@ -299,9 +296,6 @@ async (name, args) => {
       return onScreen(hitPoint(element) ?? middle(element.getBoundingClientRect()));
     },
 
-    title: (expected) => check(document.title === expected, `expected the page title to be \`${expected}\`, but it's \`${document.title}\``),
-    titleContains: (expected) =>
-      check(document.title.includes(expected), `expected the page title to contain \`${expected}\`, but it's \`${document.title}\``),
     see: (text) =>
       check(byText([document.documentElement], text, false).some(isVisible), `expected to see \`${text}\`, but it isn't on the page or isn't visible`),
     dontSee: (text) =>
@@ -387,62 +381,6 @@ async (name, args) => {
       check(isDisabled(usable(button, null, 'attached', true)), `expected ${describe(button)} to be disabled, but it's enabled`),
     focused: (selector) => check(find(selector).some(isFocused), `expected ${describe(selector)} to be focused, but it isn't`),
     notFocused: (selector) => check(!find(selector).some(isFocused), `expected ${describe(selector)} not to be focused, but it is`),
-
-    urlIs: (expected) => {
-      if (expected.startsWith('/')) return operations.pathIs(expected);
-      const current = url();
-      const actual = `${current.protocol}//${current.host}${current.pathname}`.replace(/\/+$/, '');
-      return check(wildcard(expected, actual), `expected the URL to be \`${expected}\`, but it's \`${actual}\``);
-    },
-    schemeIs: (expected) => {
-      const actual = url().protocol.replace(/:$/, '');
-      return check(wildcard(expected, actual), `expected the scheme to be \`${expected}\`, but it's \`${actual}\``);
-    },
-    schemeIsNot: (expected) => check(url().protocol.replace(/:$/, '') !== expected, `expected the scheme not to be \`${expected}\`, but it is`),
-    hostIs: (expected) => {
-      const actual = url().hostname;
-      return check(wildcard(expected, actual), `expected the host to be \`${expected}\`, but it's \`${actual}\``);
-    },
-    hostIsNot: (expected) => check(url().hostname !== expected, `expected the host not to be \`${expected}\`, but it is`),
-    portIs: (expected) => {
-      const actual = port(url());
-      return check(wildcard(expected, actual), `expected the port to be \`${expected}\`, but it's \`${actual}\``);
-    },
-    portIsNot: (expected) => check(port(url()) !== expected, `expected the port not to be \`${expected}\`, but it is`),
-    pathIs: (expected) => {
-      const actual = url().pathname;
-      return check(wildcard(expected, actual), `expected the path to be \`${expected}\`, but it's \`${actual}\``);
-    },
-    pathIsNot: (expected) => check(url().pathname !== expected, `expected the path not to be \`${expected}\`, but it is`),
-    pathBeginsWith: (expected) => {
-      const actual = url().pathname;
-      return check(actual.startsWith(expected), `expected the path to begin with \`${expected}\`, but it's \`${actual}\``);
-    },
-    pathEndsWith: (expected) => {
-      const actual = url().pathname;
-      return check(actual.endsWith(expected), `expected the path to end with \`${expected}\`, but it's \`${actual}\``);
-    },
-    pathContains: (expected) => {
-      const actual = url().pathname;
-      return check(actual.includes(expected), `expected the path to contain \`${expected}\`, but it's \`${actual}\``);
-    },
-    queryStringHas: (name, value) => {
-      const query = url().searchParams;
-      if (!query.has(name)) fail(`expected the query string to have \`${name}\`, but the URL is \`${location.href}\``);
-      const actual = query.get(name);
-      return check(value === null || actual === value, `expected the query string's \`${name}\` to be \`${value}\`, but it's \`${actual}\``);
-    },
-    queryStringMissing: (name) =>
-      check(!url().searchParams.has(name), `expected the query string not to have \`${name}\`, but the URL is \`${location.href}\``),
-    fragmentIs: (expected) => {
-      const actual = url().hash.replace(/^#/, '');
-      return check(wildcard(expected, actual), `expected the fragment to be \`${expected}\`, but it's \`${actual}\``);
-    },
-    fragmentBeginsWith: (expected) => {
-      const actual = url().hash.replace(/^#/, '');
-      return check(actual.startsWith(expected), `expected the fragment to begin with \`${expected}\`, but it's \`${actual}\``);
-    },
-    fragmentIsNot: (expected) => check(url().hash.replace(/^#/, '') !== expected, `expected the fragment not to be \`${expected}\`, but it is`),
   };
 
   try {
