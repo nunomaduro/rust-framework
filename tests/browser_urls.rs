@@ -571,3 +571,78 @@ fn may_assert_a_full_url_that_ends_in_a_slash() {
         },
     );
 }
+
+#[test]
+fn a_page_may_register_a_service_worker_that_answers_its_requests() {
+    const WORKER: &str = "
+        addEventListener('install', () => skipWaiting());
+        addEventListener('activate', (event) => event.waitUntil(clients.claim()));
+        addEventListener('fetch', (event) => {
+            if (new URL(event.request.url).pathname !== '/offline') return;
+            event.respondWith(new Response('<h1>You are offline</h1>', { headers: { 'content-type': 'text/html' } }));
+        });
+    ";
+
+    browse(
+        routes(|route| {
+            route.get("/", || async {
+                Html(
+                    "<p>Starting</p><script>
+                        navigator.serviceWorker.oncontrollerchange = () => { document.querySelector('p').textContent = 'Ready'; };
+                        navigator.serviceWorker.register('/sw.js');
+                    </script>",
+                )
+            });
+            route.get("/sw.js", || async { ([("content-type", "text/javascript")], WORKER) });
+        }),
+        async |app: Application| {
+            // A worker belongs to its visit, so the second one registers another...
+            for _ in 0..2 {
+                let page = app.visit("/").assert_see("Ready").await;
+                page.navigate("/offline").assert_see("You are offline").await;
+            }
+        },
+    );
+}
+
+#[test]
+fn a_page_may_start_dedicated_and_shared_workers() {
+    browse(
+        routes(|route| {
+            route.get("/", || async {
+                Html(
+                    "<p id='dedicated'></p><p id='shared'></p><script>
+                        new Worker('/worker.js').onmessage = (event) => { document.getElementById('dedicated').textContent = event.data; };
+                        new SharedWorker('/shared.js').port.onmessage = (event) => { document.getElementById('shared').textContent = event.data; };
+                    </script>",
+                )
+            });
+            route.get("/worker.js", || async {
+                (
+                    [("content-type", "text/javascript")],
+                    "postMessage('Hello from a worker')",
+                )
+            });
+            route.get("/shared.js", || async {
+                (
+                    [("content-type", "text/javascript")],
+                    "let pages = 0; onconnect = (event) => event.ports[0].postMessage(`Shared by ${++pages}`)",
+                )
+            });
+        }),
+        async |app: Application| {
+            let first = app
+                .visit("/")
+                .assert_see("Hello from a worker")
+                .assert_see("Shared by 1")
+                .await;
+            app.visit("/").assert_see("Shared by 1").await;
+
+            first
+                .execute("void window.open('/')")
+                .assert_tab_count(2)
+                .assert_see("Shared by 2")
+                .await;
+        },
+    );
+}
