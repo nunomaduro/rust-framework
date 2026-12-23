@@ -845,6 +845,29 @@ pub trait InteractsWithBrowser: StepsInternals {
         )
     }
 
+    /// Hold `key`, such as `"Shift"`, while `steps` run.
+    ///
+    /// The key applies to the clicks, drags, and key presses in `steps`. To hold several keys, call
+    /// `with_key_down` again inside `steps`.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::prelude::*;
+    /// # async fn test(app: Application) {
+    /// app.visit("/files")
+    ///     .click("first.txt")
+    ///     .with_key_down("Shift", |page| page.click("last.txt"))
+    ///     .assert_see("5 files selected")
+    ///     .await;
+    /// # }
+    /// ```
+    #[track_caller]
+    fn with_key_down(self, key: &str, steps: impl FnOnce(Steps<Self::On>) -> Steps<Self::On>) -> Steps<Self::On> {
+        let title = call("with_key_down", &[key]);
+        let held = steps(then(self, title.clone(), Kind::HoldKey(key.to_owned())));
+
+        then(held, format!("the end of {title}"), Kind::ReleaseKey)
+    }
+
     /// Move the mouse over the element matching `selector`.
     #[track_caller]
     fn hover(self, selector: &str) -> Steps<Self::On> {

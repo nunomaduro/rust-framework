@@ -1304,6 +1304,17 @@ These steps use the mouse and the keyboard:
 | `hover(selector)` | Moves the mouse over the element |
 | `drag(from, to)` | Drags one element onto another |
 | `keys(selector, keys)` | Focuses the element and presses a key such as `"Enter"`, or several with a list such as `["ArrowDown", "Enter"]` |
+| `with_key_down(key, steps)` | Holds a key such as `"Shift"` while other steps run |
+
+To hold a key during a click, such as Shift to select every file between two others, use `with_key_down`:
+
+```rust
+app.visit("/files")
+    .click("first.txt")
+    .with_key_down("Shift", |page| page.click("last.txt"))
+    .assert_see("5 files selected")
+    .await;
+```
 
 These steps control the browser:
 

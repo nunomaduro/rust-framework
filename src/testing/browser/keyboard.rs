@@ -67,7 +67,7 @@ const CHARACTERS: [(char, char, &str, u32); 22] = [
 ];
 
 #[derive(Debug)]
-struct Key {
+pub(super) struct Key {
     name: String,
     code: String,
     key_code: u32,
@@ -80,7 +80,11 @@ impl Key {
             return Self::typing(character, has_shift);
         }
 
-        let name = name.to_ascii_lowercase();
+        let name = match name {
+            "ControlOrMeta" if cfg!(target_os = "macos") => "meta".to_owned(),
+            "ControlOrMeta" => "control".to_owned(),
+            name => name.to_ascii_lowercase(),
+        };
         if let Some(&(_, name, code, key_code)) = NAMED.iter().find(|(names, ..)| names.contains(&name.as_str())) {
             return Some(Self {
                 name: name.to_owned(),
@@ -125,7 +129,7 @@ impl Key {
         })
     }
 
-    fn modifier(&self) -> u8 {
+    pub(super) fn modifier(&self) -> u8 {
         match self.name.as_str() {
             "Alt" => ALT,
             "Control" => CONTROL,
@@ -148,7 +152,7 @@ impl Key {
         }
     }
 
-    fn event(&self, kind: &str, modifiers: u8) -> (&'static str, Value) {
+    pub(super) fn event(&self, kind: &str, modifiers: u8) -> (&'static str, Value) {
         let location = match self.code.as_str() {
             _ if self.modifier() == 0 => 0,
             code if code.ends_with("Left") => 1,
@@ -202,19 +206,19 @@ impl Key {
     }
 }
 
-pub(super) fn press(key: &str) -> Result<Vec<(&'static str, Value)>, Failure> {
+pub(super) fn hold(name: &str, modifiers: u8) -> Result<Key, Failure> {
+    Key::find(name, modifiers & SHIFT != 0)
+        .ok_or_else(|| format!("`{name}` isn't a key to hold. Use a name such as `Shift` or `Control`, or a character"))
+}
+
+pub(super) fn press(key: &str, mut held: u8) -> Result<Vec<(&'static str, Value)>, Failure> {
     let mut keys = Vec::new();
-    let mut modifiers = 0;
+    let mut modifiers = held;
     let mut rest = key;
 
     while let Some((name, after)) = rest.split_once('+')
         && !after.is_empty()
     {
-        let name = match name {
-            "ControlOrMeta" if cfg!(target_os = "macos") => "Meta",
-            "ControlOrMeta" => "Control",
-            name => name,
-        };
         let modifier = Key::find(name, false)
             .filter(|key| key.modifier() != 0)
             .ok_or_else(|| unknown(key))?;
@@ -233,7 +237,6 @@ pub(super) fn press(key: &str) -> Result<Vec<(&'static str, Value)>, Failure> {
     }
 
     let mut events = Vec::new();
-    let mut held = 0;
     for key in &keys {
         held |= key.modifier();
         events.push(key.event("keyDown", held));

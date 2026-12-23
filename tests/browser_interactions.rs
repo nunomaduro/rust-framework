@@ -1980,6 +1980,63 @@ fn a_click_at_a_position_outside_the_element_fails() {
     });
 }
 
+const HELD: &str = r#"<button id="row">Row</button><input name="code"><button id="ask" onclick="confirm('Sure?')">Ask</button><p id="log"></p>
+    <script>
+        const pressed = (event) => ['ctrlKey', 'shiftKey'].filter((key) => event[key]).join('+') || 'none';
+        row.onclick = (event) => log.textContent += `click ${pressed(event)}, `;
+        for (const kind of ['keydown', 'keyup']) addEventListener(kind, (event) => log.textContent += `${kind} ${event.key} ${pressed(event)}, `);
+    </script>"#;
+
+#[test]
+fn may_hold_a_key_while_other_steps_run() {
+    browse(html(HELD), async |app: Application| {
+        app.visit("/")
+            .with_key_down("Shift", |page| {
+                page.click("Row")
+                    .with_key_down("Control", |page| page.click("Row"))
+                    .click("Row")
+            })
+            .click("Row")
+            .assert_see_in(
+                "#log",
+                "keydown Shift shiftKey, click shiftKey, keydown Control ctrlKey+shiftKey, click ctrlKey+shiftKey, \
+                 keyup Control shiftKey, click shiftKey, keyup Shift none, click none,",
+            )
+            .await;
+    });
+}
+
+#[test]
+fn a_held_key_changes_the_keys_pressed_with_it() {
+    browse(html(HELD), async |app: Application| {
+        app.visit("/")
+            .with_key_down("Shift", |page| page.keys("code", ["a", "1"]))
+            .keys("code", "b")
+            .assert_value("code", "A!b")
+            .await;
+    });
+}
+
+#[test]
+fn a_dialog_may_open_while_a_key_is_held() {
+    browse(html(HELD), async |app: Application| {
+        app.visit("/")
+            .with_key_down("Shift", |page| page.click("Ask"))
+            .accept_dialog()
+            .click("Row")
+            .assert_see_in("#log", "click none")
+            .await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "`with_key_down(\"Shfit\")` failed: `Shfit` isn't a key to hold")]
+fn holding_an_unknown_key_fails() {
+    browse(html(HELD), async |app: Application| {
+        app.visit("/").with_key_down("Shfit", |page| page.click("Row")).await;
+    });
+}
+
 const COVERED: &str = r#"
     <style>#cover { position: fixed; inset: 0; }</style>
     <button id="go" onclick="log.textContent = 'button'" oncontextmenu="log.textContent = 'button'; return false">Go</button>

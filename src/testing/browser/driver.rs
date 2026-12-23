@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::chrome::{Chrome, Failure, TAB_CLOSED, TAB_CRASHED, is_unanswered};
 use super::executable::Executable;
-use super::keyboard;
+use super::keyboard::{self, Key};
 use super::visit::{Dialog, Tab, Visit, thrown};
 
 const LOAD_TIMEOUT: Duration = Duration::from_secs(15);
@@ -22,6 +22,7 @@ pub(super) struct Driver {
     visit: Arc<Visit>,
     context: String,
     frames: Mutex<Vec<String>>,
+    held: Mutex<Vec<Key>>,
 }
 
 impl Driver {
@@ -49,6 +50,7 @@ impl Driver {
             visit,
             context,
             frames: Mutex::default(),
+            held: Mutex::default(),
         };
 
         driver
@@ -287,7 +289,7 @@ impl Driver {
 
     pub(super) async fn double_click(&self, element: &str) -> Result<(), Failure> {
         let point = self.aim(element).await?;
-        let [mut pressed, mut released] = ["mousePressed", "mouseReleased"].map(|kind| mouse(kind, point, "left"));
+        let [mut pressed, mut released] = ["mousePressed", "mouseReleased"].map(|kind| self.mouse(kind, point, "left"));
         pressed.1["clickCount"] = 2.into();
         released.1["clickCount"] = 2.into();
 
@@ -310,9 +312,9 @@ impl Driver {
         self.input(
             &self.tab()?,
             &[
-                mouse("mouseMoved", point, "none"),
-                mouse("mousePressed", point, button),
-                mouse("mouseReleased", point, button),
+                self.mouse("mouseMoved", point, "none"),
+                self.mouse("mousePressed", point, button),
+                self.mouse("mouseReleased", point, button),
             ],
         )
         .await
@@ -321,7 +323,8 @@ impl Driver {
     pub(super) async fn hover(&self, element: &str) -> Result<(), Failure> {
         let point = self.aim(element).await?;
 
-        self.input(&self.tab()?, &[mouse("mouseMoved", point, "none")]).await
+        self.input(&self.tab()?, &[self.mouse("mouseMoved", point, "none")])
+            .await
     }
 
     async fn aim(&self, element: &str) -> Result<(f64, f64), Failure> {
@@ -330,12 +333,28 @@ impl Driver {
         Ok(coordinates(&point))
     }
 
+    fn mouse(&self, kind: &str, (x, y): (f64, f64), button: &str) -> (&'static str, Value) {
+        let event = json!({
+            "type": kind,
+            "x": x,
+            "y": y,
+            "button": button,
+            "modifiers": self.modifiers(),
+            "clickCount": i32::from(kind != "mouseMoved"),
+        });
+
+        ("Input.dispatchMouseEvent", event)
+    }
+
     pub(super) async fn drag(&self, from: &str, to: &str) -> Result<(), Failure> {
         let start = self.aim(from).await?;
         let tab = self.tab()?;
         self.input(
             &tab,
-            &[mouse("mouseMoved", start, "none"), mouse("mousePressed", start, "left")],
+            &[
+                self.mouse("mouseMoved", start, "none"),
+                self.mouse("mousePressed", start, "left"),
+            ],
         )
         .await?;
 
@@ -343,10 +362,10 @@ impl Driver {
         for step in 1..=DRAG_STEPS {
             let part = f64::from(step) / f64::from(DRAG_STEPS);
             let point = (start.0 + (end.0 - start.0) * part, start.1 + (end.1 - start.1) * part);
-            self.input(&tab, &[mouse("mouseMoved", point, "left")]).await?;
+            self.input(&tab, &[self.mouse("mouseMoved", point, "left")]).await?;
         }
 
-        self.input(&tab, &[mouse("mouseReleased", end, "left")]).await
+        self.input(&tab, &[self.mouse("mouseReleased", end, "left")]).await
     }
 
     pub(super) async fn insert(&self, text: &str) -> Result<(), Failure> {
@@ -355,7 +374,37 @@ impl Driver {
     }
 
     pub(super) async fn press(&self, key: &str) -> Result<(), Failure> {
-        self.input(&self.tab()?, &keyboard::press(key)?).await
+        self.input(&self.tab()?, &keyboard::press(key, self.modifiers())?).await
+    }
+
+    fn held(&self) -> MutexGuard<'_, Vec<Key>> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn modifiers(&self) -> u8 {
+        self.held().iter().fold(0, |modifiers, key| modifiers | key.modifier())
+    }
+
+    pub(super) async fn hold(&self, name: &str) -> Result<(), Failure> {
+        let modifiers = self.modifiers();
+        let key = keyboard::hold(name, modifiers)?;
+        self.input(&self.tab()?, &[key.event("keyDown", modifiers | key.modifier())])
+            .await?;
+        self.held().push(key);
+
+        Ok(())
+    }
+
+    pub(super) async fn release(&self) -> Result<(), Failure> {
+        let released = self.held().pop();
+
+        match released {
+            // An open dialog takes the key, so the page never hears of it...
+            Some(key) if self.dialog().is_none() => {
+                self.input(&self.tab()?, &[key.event("keyUp", self.modifiers())]).await
+            }
+            _ => Ok(()),
+        }
     }
 
     pub(super) async fn select(&self, element: &str, options: &[String]) -> Result<(), Failure> {
@@ -529,16 +578,4 @@ fn coordinates(point: &Value) -> (f64, f64) {
         point[0].as_f64().unwrap_or_default(),
         point[1].as_f64().unwrap_or_default(),
     )
-}
-
-fn mouse(kind: &str, (x, y): (f64, f64), button: &str) -> (&'static str, Value) {
-    let event = json!({
-        "type": kind,
-        "x": x,
-        "y": y,
-        "button": button,
-        "clickCount": i32::from(kind != "mouseMoved"),
-    });
-
-    ("Input.dispatchMouseEvent", event)
 }
