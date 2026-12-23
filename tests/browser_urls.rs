@@ -3,11 +3,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use laravel::Application;
 use laravel::axum::response::Html;
+use laravel::http::{Redirect, Request};
 use laravel::routing::Params;
 use laravel::session::Session;
 use laravel::testing::InteractsWithBrowser;
 
-use crate::browser_support::{browse, failure, routes};
+use crate::browser_support::{browse, configure, failure, routes};
 
 async fn test_path() -> Html<&'static str> {
     Html("Test Path Page")
@@ -645,4 +646,210 @@ fn a_page_may_start_dedicated_and_shared_workers() {
                 .await;
         },
     );
+}
+
+/// Pages of a main site and its tenants. The greeting says which host the application saw.
+fn tenants(app_url: &'static str, tenant_domain: &'static str, session_domain: Option<&'static str>) -> Application {
+    configure()
+        .with_envs([("APP_URL", app_url)])
+        .with_envs(session_domain.map(|domain| ("SESSION_DOMAIN", domain)))
+        .with_routing(move |routing, _| {
+            routing.web(move |route| {
+                route.domain(tenant_domain).group(|route| {
+                    route.get("/", tenant_home);
+                    route.get("/leave", || async { Redirect::route(main_site, ()) });
+                });
+                route.get("/", main_site);
+                route.get("/enter/{account}", |Params(account): Params<String>| async move {
+                    Redirect::route(tenant_home, account)
+                });
+            });
+        })
+        .create()
+}
+
+async fn tenant_home(
+    Params(account): Params<String>,
+    session: Session,
+    request: Request,
+) -> laravel::Result<Html<String>> {
+    Ok(Html(format!(
+        r#"<h1>Tenant {account}</h1>{} <a href="{}">Beta</a> <a href="/leave">Leave</a>"#,
+        greeting(&request, &session),
+        laravel::url::route(tenant_home, "beta")?
+    )))
+}
+
+async fn main_site(session: Session, request: Request) -> Html<String> {
+    Html(format!("<h1>Main site</h1>{}", greeting(&request, &session)))
+}
+
+fn greeting(request: &Request, session: &Session) -> String {
+    let visits = session.get::<u32>("visits").unwrap_or(0) + 1;
+    session.put("visits", visits);
+
+    format!(
+        "<p>Page {visits} of this session.</p><p>Theme: {}.</p>",
+        request.cookie("theme").unwrap_or_default()
+    )
+}
+
+#[test]
+fn urls_on_the_applications_domains_reach_the_tests_server_with_their_host() {
+    // The test's Chrome serves each of these in turn...
+    for (app_url, domain, main, acme, acme_url) in [
+        (
+            "http://app.localhost",
+            "{account}.app.localhost",
+            "app.localhost",
+            "acme.app.localhost",
+            "http://acme.app.localhost",
+        ),
+        (
+            "https://example.com",
+            "{account}.example.com",
+            "example.com",
+            "acme.example.com",
+            "https://acme.example.com",
+        ),
+        (
+            "http://localhost:8000",
+            "{account}.tenants.test",
+            "localhost",
+            "acme.tenants.test",
+            "http://acme.tenants.test:8000",
+        ),
+    ] {
+        browse(tenants(app_url, domain, None), async |app: Application| {
+            let page = app
+                .visit(acme_url)
+                .assert_see("Tenant acme")
+                .assert_host_is(acme)
+                .assert_see("Page 1 of this session")
+                .refresh()
+                .assert_see("Page 2 of this session")
+                .click("Beta")
+                .assert_see("Tenant beta")
+                .assert_host_is(&acme.replace("acme", "beta"))
+                .assert_see("Page 1 of this session")
+                .back()
+                .assert_see("Tenant acme")
+                .await;
+
+            page.navigate(app_url)
+                .assert_see("Main site")
+                .assert_host_is(main)
+                .navigate("/enter/acme")
+                .assert_see("Tenant acme")
+                .assert_host_is(acme)
+                .navigate("/")
+                .assert_host_is(main)
+                .await;
+        });
+    }
+}
+
+#[test]
+fn a_subdomain_without_a_route_of_its_own_reaches_the_tests_server() {
+    let app = configure()
+        .with_envs([("APP_URL", "https://example.com")])
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.get(
+                    "/",
+                    |request: Request| async move { format!("Host {}", request.host()) },
+                );
+            });
+        })
+        .create();
+    browse(app, async |app: Application| {
+        app.visit("https://a.b.example.com/")
+            .assert_host_is("a.b.example.com")
+            .assert_see("Host a.b.example.com")
+            // The application's own site stays on the server's address without a domain route...
+            .navigate("https://example.com/")
+            .assert_host_is("127.0.0.1")
+            .await;
+    });
+}
+
+#[test]
+fn urls_of_other_sites_open_unchanged() {
+    let elsewhere = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = elsewhere.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in elsewhere.incoming() {
+            use std::io::{Read as _, Write as _};
+            let mut stream = stream.unwrap();
+            let _ = stream.read(&mut [0; 4096]);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: 16\r\nconnection: close\r\n\r\n<h1>Another</h1>");
+        }
+    });
+
+    browse(
+        tenants("http://app.localhost", "{account}.app.localhost", None),
+        async |app: Application| {
+            // A subdomain on another port is another site, such as a mail catcher...
+            for host in ["127.0.0.1", "mail.app.localhost"] {
+                app.visit(format!("http://{host}:{port}/"))
+                    .assert_see("Another")
+                    .assert_port_is(port)
+                    .await;
+            }
+            // The names only look like the application's...
+            for url in [
+                "http://evilapp.localhost:1/",
+                "http://app.localhost.invalid/",
+                "https://acme.app.localhost/",
+            ] {
+                let (message, _) = failure(app.visit(url)).await;
+                assert!(
+                    message.contains("the page couldn't open: net::ERR_"),
+                    "{url}: {message}"
+                );
+            }
+        },
+    );
+}
+
+#[test]
+fn a_session_domain_shares_the_session_between_hosts() {
+    let app = tenants("https://example.com", "{account}.example.com", Some(".example.com"));
+    browse(app, async |app: Application| {
+        app.visit("/")
+            .assert_host_is("example.com")
+            .assert_see("Page 1 of this session")
+            .navigate("/enter/acme")
+            .assert_see("Tenant acme")
+            .assert_see("Page 2 of this session")
+            .click("Leave")
+            .assert_see("Page 3 of this session")
+            .await;
+    });
+}
+
+#[test]
+fn a_cookie_belongs_to_the_host_of_the_visit() {
+    let acme = "http://acme.app.localhost/";
+    let app = tenants("http://app.localhost", "{account}.app.localhost", None);
+    browse(app, async |app: Application| {
+        app.visit(acme)
+            .cookie("theme", "dark")
+            .assert_see("Theme: dark.")
+            .click("Beta")
+            .assert_see("Theme: .")
+            .await;
+    });
+
+    let app = tenants("http://app.localhost", "{account}.app.localhost", Some("app.localhost"));
+    browse(app, async |app: Application| {
+        app.visit(acme)
+            .cookie("theme", "dark")
+            .assert_see("Theme: dark.")
+            .click("Beta")
+            .assert_see("Theme: dark.")
+            .click("Leave")
+            .assert_see("Theme: dark.")
+            .await;
+    });
 }

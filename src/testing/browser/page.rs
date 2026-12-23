@@ -203,7 +203,7 @@ impl Page {
             Kind::JavascriptErrors => expect_none("JavaScript errors", &driver.javascript_errors()),
             Kind::ConsoleLogs => expect_none("console messages", &driver.console_messages()),
             Kind::Act { selector, action } => self.act(selector, action, deadline).await,
-            Kind::Navigate(url) => driver.open(&self.context.resolve(url)).await,
+            Kind::Navigate(url) => self.context.open(url).await,
             Kind::Back => self.traverse(-1, deadline).await,
             Kind::Forward => self.traverse(1, deadline).await,
             Kind::Refresh => driver.reload().await,

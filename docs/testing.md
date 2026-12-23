@@ -1178,6 +1178,27 @@ The browser's requests reach the same application your test runs in. You may cre
 > [!NOTE]
 > URLs that Laravel generates during a request, such as a redirect to a route, lead back to the test's local server. A URL that your application builds from the `app_url` configuration value still uses `APP_URL`, so following it takes the browser away from your test.
 
+<a name="browser-domains"></a>
+#### Domains and subdomains
+
+If your application has [domain routes](routing.md#domain-routing), pass the page's full URL to `visit` or `navigate`. A URL reaches your test when it has the scheme and port of your `APP_URL`, and its host is a subdomain of `APP_URL`'s host or matches the domain of a route. For example, when your `APP_URL` is `http://app.localhost`, this test opens two tenants' dashboards:
+
+```rust
+app.visit("http://acme.app.localhost/dashboard")
+    .assert_host_is("acme.app.localhost")
+    .assert_see("Acme")
+    .navigate("http://globex.app.localhost/dashboard")
+    .assert_see("Globex")
+    .await;
+```
+
+Each host has its own cookies, as in production, so a user logged in on one subdomain is a guest on the next. To share the login between your subdomains, set [`SESSION_DOMAIN`](session.md).
+
+When your application has domain routes or a `SESSION_DOMAIN`, a path such as `visit("/")` opens on `APP_URL`'s host. Otherwise, it opens on `127.0.0.1`.
+
+> [!NOTE]
+> The test's local server uses HTTP, even when your `APP_URL` starts with `https`. Chrome opens some domains only over HTTPS, such as those that end in `.dev` or `.app`, so your tests can't visit them. Features that browsers limit to secure pages, such as service workers and the clipboard, work on `127.0.0.1` and on hosts that end in `localhost`.
+
 <a name="browser-acting-as-a-user"></a>
 #### Acting as a user
 
@@ -1192,7 +1213,7 @@ app.visit("/dashboard")
     .await;
 ```
 
-The user stays logged in as the browser moves between pages. If the test logs out, such as by pressing your "Log out" button, the next page sees a guest.
+The user stays logged in as the browser moves between the pages of a host. If the test logs out, such as by pressing your "Log out" button, the next page sees a guest.
 
 <a name="several-people-at-once"></a>
 #### Several people at once
@@ -1222,6 +1243,8 @@ To set a cookie before the page opens, such as a theme the user chose earlier, p
 ```rust
 app.visit("/").cookie("theme", "dark").assert_see("Dark mode").await;
 ```
+
+The browser sends the cookie to the host you visit. If your application sets `SESSION_DOMAIN`, the browser sends it to that domain and its subdomains, like the cookies your application sets itself.
 
 <a name="finding-elements"></a>
 ### Finding elements

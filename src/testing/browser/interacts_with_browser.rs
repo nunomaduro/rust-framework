@@ -899,7 +899,7 @@ pub trait InteractsWithBrowser: StepsInternals {
 
     /// Open another URL in the page.
     ///
-    /// A path, or a URL on `APP_URL`'s origin, opens on the test's server, as with
+    /// A path, or a URL on one of the application's hosts, opens on the test's server, as with
     /// [`Application::visit`](crate::foundation::Application::visit).
     #[track_caller]
     fn navigate(self, url: impl AsRef<str>) -> Steps<Self::On> {

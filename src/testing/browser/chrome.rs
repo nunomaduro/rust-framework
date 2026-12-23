@@ -18,7 +18,7 @@ const INERTIA_SCRIPT: &str = include_str!("inertia.js");
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
 const LOG_LINES: usize = 10;
 const SHARED_MEMORY_MINIMUM_KB: u64 = 256 * 1024;
-const ARGUMENTS: [&str; 19] = [
+const ARGUMENTS: [&str; 20] = [
     "--remote-debugging-pipe",
     // Keep the clicks and keys that reach a page before it first paints...
     "--allow-pre-commit-input",
@@ -38,6 +38,8 @@ const ARGUMENTS: [&str; 19] = [
     "--disable-features=Translate,TcpPortRandomizationWin",
     "--disable-smooth-scrolling",
     "--metrics-recording-only",
+    // Any host reaches the test on its server's port, one of `server::PORTS`, and other ports reach the real host...
+    "--host-resolver-rules=MAP *:63??? 127.0.0.1",
     "--password-store=basic",
     "--use-mock-keychain",
 ];

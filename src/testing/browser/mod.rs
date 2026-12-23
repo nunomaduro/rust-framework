@@ -45,8 +45,9 @@ impl Application {
     ///
     /// The visit is the first step of the page's chain. Awaiting the chain serves the application
     /// on a free port of `127.0.0.1`, starts a browser, opens the page, and runs the steps that
-    /// follow. A path, or a URL on `APP_URL`'s origin, opens on that server. Any other URL opens
-    /// unchanged.
+    /// follow. A path, or a URL on `APP_URL`'s origin, opens on that server. So does a URL on a
+    /// subdomain of `APP_URL` or on the [domain](crate::routing::Router::domain) of a route, which
+    /// keeps its host. Any other URL opens unchanged.
     ///
     /// Each visit acts as a new person, with its own cookies, storage, session, and tabs. Only the
     /// clipboard is shared, as between windows on one computer. The pages that a test opened
