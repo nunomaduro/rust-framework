@@ -74,7 +74,7 @@ impl Browser {
 
 #[derive(Debug)]
 pub(super) struct BrowserContext {
-    pub(super) driver: Driver,
+    pub(super) driver: Arc<Driver>,
     pub(super) site: Site,
     served: Arc<Served>,
     proxy: AbortHandle,
@@ -87,13 +87,18 @@ impl BrowserContext {
             .await
             .unwrap_or_else(|error| panic!("the browser test server couldn't bind a port: {error}"));
         let address = listener.local_addr().expect("a bound listener has an address");
-        let served = Arc::new(Served::default());
-        let proxy = Proxy::new(site.clone(), router(application, Arc::clone(&served)));
-        let proxy = tokio::spawn(proxy.run(listener)).abort_handle();
-
         let driver = Driver::launch(slot.number, slot.executable, address)
             .await
+            .map(Arc::new)
             .unwrap_or_else(|failure| panic!("the browser couldn't start: {failure}"));
+
+        let served = Arc::new(Served::default());
+        let proxy = Proxy::new(
+            site.clone(),
+            router(application, Arc::clone(&served)),
+            Arc::downgrade(&driver),
+        );
+        let proxy = tokio::spawn(proxy.run(listener)).abort_handle();
 
         Self {
             driver,

@@ -75,7 +75,7 @@ pub(super) fn is_within(host: &str, parent: &str) -> bool {
 }
 
 /// Remove the brackets that a URL keeps around an IPv6 address, since Chrome sends it without them.
-fn without_brackets(host: &str) -> &str {
+pub(super) fn without_brackets(host: &str) -> &str {
     host.trim_matches(['[', ']'])
 }
 

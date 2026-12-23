@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use laravel::Application;
 use laravel::axum::response::Html;
-use laravel::http::Request;
+use laravel::http::{Redirect, Request};
 use laravel::session::Session;
 use laravel::testing::InteractsWithBrowser;
 use rstest::rstest;
@@ -156,6 +156,42 @@ fn a_host_of_the_application_needs_no_scheme(#[case] app_url: &str, #[case] url:
     });
 }
 
+#[test]
+fn application_pages_can_use_the_clipboard_as_soon_as_they_open() {
+    async fn copy() -> Html<&'static str> {
+        Html(
+            r#"<script>
+                navigator.permissions.query({ name: 'clipboard-read' }).then(p => document.title = p.state);
+            </script>
+            <a href="https://other.test/copy" target="_blank">Open</a>"#,
+        )
+    }
+
+    let app = configure()
+        .with_envs([("APP_URL", "https://shop.test")])
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.get("/", || async { Redirect::to("https://admin.shop.test/copy") });
+                route.domain("other.test").group(|route| {
+                    route.get("/copy", copy);
+                });
+                route.get("/copy", copy);
+            });
+        })
+        .create();
+
+    browse(app, async |app: Application| {
+        app.visit("/")
+            .assert_host_is("admin.shop.test")
+            .assert_title("granted")
+            .click("Open")
+            .assert_tab_count(2)
+            .assert_host_is("other.test")
+            .assert_title("granted")
+            .await;
+    });
+}
+
 /// Serve one page over HTTPS, with a certificate that no authority signed.
 async fn serve_another_site() -> u16 {
     let certificate = CertificateDer::from_slice(include_bytes!("../src/testing/browser/certificate.der"));
@@ -195,6 +231,21 @@ fn another_https_site_needs_no_trusted_certificate() {
         let port = serve_another_site().await;
         app.visit(format!("https://localhost:{port}/"))
             .assert_see("Another site")
+            .await;
+    });
+}
+
+#[test]
+fn another_site_on_the_same_host_does_not_get_the_applications_clipboard_permission() {
+    browse(shop("https://localhost", "null"), async |app: Application| {
+        let port = serve_another_site().await;
+        let permission = "navigator.permissions.query({name: 'clipboard-read'}).then(p => p.state === 'granted')";
+
+        app.visit("/")
+            .assert_script(permission, true)
+            .navigate(format!("https://localhost:{port}/"))
+            .assert_see("Another site")
+            .assert_script(permission, false)
             .await;
     });
 }

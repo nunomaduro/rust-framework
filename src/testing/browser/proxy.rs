@@ -1,7 +1,8 @@
 use std::io;
-use std::net::SocketAddr;
-use std::sync::Arc;
+use std::net::{Ipv6Addr, SocketAddr};
+use std::sync::{Arc, Weak};
 
+use ::url::Host;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::serve::Listener;
@@ -17,7 +18,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsAcceptor;
 use tower::ServiceExt as _;
 
-use super::site::{Site, is_within};
+use super::driver::Driver;
+use super::site::{Site, is_within, without_brackets};
 
 const CONNECTED: [u8; 10] = [5, 0, 0, 1, 0, 0, 0, 0, 0, 0];
 const REFUSED: [u8; 10] = [5, 5, 0, 1, 0, 0, 0, 0, 0, 0];
@@ -28,11 +30,12 @@ const TLS_HANDSHAKE: u8 = 22;
 pub(super) struct Proxy {
     site: Site,
     router: axum::Router,
+    driver: Weak<Driver>,
     tls: TlsAcceptor,
 }
 
 impl Proxy {
-    pub(super) fn new(site: Site, router: axum::Router) -> Self {
+    pub(super) fn new(site: Site, router: axum::Router, driver: Weak<Driver>) -> Self {
         crate::tls::install_crypto_provider();
         // Chrome ignores certificate errors, so the certificate may name any host...
         let certificate = CertificateDer::from_slice(include_bytes!("certificate.der"));
@@ -45,6 +48,7 @@ impl Proxy {
         Self {
             site,
             router,
+            driver,
             tls: TlsAcceptor::from(Arc::new(tls)),
         }
     }
@@ -59,14 +63,15 @@ impl Proxy {
     }
 
     async fn connect(self, mut stream: TcpStream, address: SocketAddr) -> io::Result<()> {
-        let (host, port) = read_destination(&mut stream).await?;
+        let (destination, port) = read_destination(&mut stream).await?;
+        let host = without_brackets(&destination);
 
-        if !self.site.answers(&host, port) {
+        if !self.site.answers(host, port) {
             // Browsers resolve these names themselves, and not every system can...
-            let host = if is_within(&host, "localhost") {
+            let host = if is_within(host, "localhost") {
                 "localhost"
             } else {
-                &host
+                host
             };
             let Ok(mut server) = TcpStream::connect((host, port)).await else {
                 return stream.write_all(&REFUSED).await;
@@ -79,11 +84,23 @@ impl Proxy {
         stream.write_all(&CONNECTED).await?;
         let mut first = [0];
         stream.peek(&mut first).await?;
-        if first == [TLS_HANDSHAKE] {
+        let scheme = if first == [TLS_HANDSHAKE] { "https" } else { "http" };
+
+        // The proxy sees redirects and new tabs before the page's first script runs...
+        let Some(driver) = self.driver.upgrade() else {
+            return Ok(());
+        };
+        driver
+            .grant_clipboard(&format!("{scheme}://{destination}:{port}"))
+            .await
+            .map_err(io::Error::other)?;
+        drop(driver);
+
+        if scheme == "https" {
             let stream = self.tls.accept(stream).await?;
-            self.serve(stream, "https", address).await;
+            self.serve(stream, scheme, address).await;
         } else {
-            self.serve(stream, "http", address).await;
+            self.serve(stream, scheme, address).await;
         }
 
         Ok(())
@@ -125,8 +142,13 @@ async fn read_destination(stream: &mut TcpStream) -> io::Result<(String, u16)> {
     let mut host = vec![0; length.into()];
     stream.read_exact(&mut host).await?;
     let host = String::from_utf8(host).map_err(io::Error::other)?;
+    // Use the same canonical host for routing and permissions. SOCKS sends IPv6 without brackets...
+    let host = match host.parse::<Ipv6Addr>() {
+        Ok(address) => Host::Ipv6(address),
+        Err(_) => Host::parse(&host).map_err(io::Error::other)?,
+    };
 
-    Ok((host, stream.read_u16().await?))
+    Ok((host.to_string(), stream.read_u16().await?))
 }
 
 async fn read<const LENGTH: usize>(stream: &mut TcpStream) -> io::Result<[u8; LENGTH]> {
