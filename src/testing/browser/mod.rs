@@ -48,8 +48,9 @@ impl Application {
     /// follow. A path, or a URL on `APP_URL`'s origin, opens on that server. Any other URL opens
     /// unchanged.
     ///
-    /// Each visit acts as a new person, with its own cookies, storage, session, and tabs. The pages
-    /// that a test opened earlier stay open, so several people can use the application at once. To
+    /// Each visit acts as a new person, with its own cookies, storage, session, and tabs. Only the
+    /// clipboard is shared, as between windows on one computer. The pages that a test opened
+    /// earlier stay open, so several people can use the application at once. To
     /// take the same person to another page, use [`navigate`](InteractsWithBrowser::navigate):
     ///
     /// ```no_run

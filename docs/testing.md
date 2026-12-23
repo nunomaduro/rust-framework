@@ -1213,6 +1213,8 @@ abigails_page.assert_see("Hi Abigail").await;
 
 Because a second `visit` is a new person, it doesn't keep the first person's login or cart. To continue as the same person, call `navigate` on the page you already have.
 
+The clipboard is the one thing that visits share, as windows on one computer do. It may still hold what an earlier test copied, so copy something before you paste. When you [watch a test in a window](#failures-and-debugging), it uses your own computer's clipboard.
+
 <a name="browser-cookies"></a>
 #### Cookies
 
