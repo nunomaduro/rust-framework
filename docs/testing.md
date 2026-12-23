@@ -1309,6 +1309,7 @@ These steps fill in forms:
 | --- | --- |
 | `fill(field, value)`, `type_in(field, value)` | Replaces the field's value, including the value of a date, time, color, or range input |
 | `type_in_slowly(field, value)` | Types the value one key at a time after the field's current value, for fields that react to each key, such as a search box |
+| `type_in_every(field, value, delay)` | Types like `type_in_slowly`, with a delay such as `250.milliseconds()` between the keys instead of 100 milliseconds |
 | `append(field, value)` | Adds to the end of the field's value, and keeps the formatting of a rich text editor |
 | `clear(field)` | Empties the field |
 | `select(field, option)` | Selects an option by its value or label, or several with a list such as `["admin", "editor"]` |

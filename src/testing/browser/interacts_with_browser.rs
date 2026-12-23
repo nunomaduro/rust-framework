@@ -1,5 +1,7 @@
 use std::panic::Location;
+use std::time::Duration;
 
+use jiff::ZonedDateTimeArithmetic;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -9,6 +11,8 @@ use super::steps::{Answer, Kind, Step, Steps, StepsInternals, call};
 use super::values::{IntoField, IntoValues};
 use crate::routing::{HandlerId, RouteHandler};
 use crate::url::RouteParams;
+
+const TYPING_DELAY: Duration = Duration::from_millis(100);
 
 /// A form's button submits it unless its `type` says otherwise.
 const SUBMIT_BUTTONS: &str = "[type=submit], input[type=image], form button:not([type=button], [type=reset]), button[form]:not([type=button], [type=reset])";
@@ -135,9 +139,9 @@ fn act<P: StepsInternals>(page: P, title: String, selector: &str, action: Action
 ///
 /// Steps that fill, select, check, or hover retry until they succeed, since repeating them is
 /// harmless. Clicks, key presses, drags, [`append`](Self::append),
-/// [`type_in_slowly`](Self::type_in_slowly), and [`navigate`](Self::navigate) run once, so a slow
-/// page can't make them run twice. When a re-render replaces a step's element before the step uses
-/// it, the step finds the new one.
+/// [`type_in_slowly`](Self::type_in_slowly), [`type_in_every`](Self::type_in_every), and
+/// [`navigate`](Self::navigate) run once, so a slow page can't make them run twice. When a re-render
+/// replaces a step's element before the step uses it, the step finds the new one.
 ///
 /// After a click, the page waits for any navigation the click started. [`back`](Self::back) and
 /// [`forward`](Self::forward) wait for the page they go to.
@@ -723,7 +727,8 @@ pub trait InteractsWithBrowser: StepsInternals {
     /// Type `value` into the field matching `field` one key at a time, after its current value.
     ///
     /// The keys are 100 milliseconds apart. A line break in `value` presses Enter. A tab character
-    /// presses Tab, which moves the focus to the next field.
+    /// presses Tab, which moves the focus to the next field. To choose the delay, use
+    /// [`type_in_every`](Self::type_in_every).
     #[track_caller]
     fn type_in_slowly(self, field: &str, value: impl AsRef<str>) -> Steps<Self::On> {
         let value = value.as_ref();
@@ -732,7 +737,34 @@ pub trait InteractsWithBrowser: StepsInternals {
             self,
             call("type_in_slowly", &[field, value]),
             field,
-            Action::TypeSlowly(value.to_owned()),
+            Action::TypeSlowly(value.to_owned(), TYPING_DELAY),
+        )
+    }
+
+    /// Type `value` as [`type_in_slowly`](Self::type_in_slowly) does, with `delay` between the keys.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::prelude::*;
+    /// # use laravel::time::ToSpan;
+    /// # async fn test(page: laravel::testing::Page) {
+    /// page.type_in_every("search", "laravel", 250.milliseconds()).await;
+    /// # }
+    /// ```
+    #[track_caller]
+    fn type_in_every(
+        self,
+        field: &str,
+        value: impl AsRef<str>,
+        delay: impl Into<ZonedDateTimeArithmetic>,
+    ) -> Steps<Self::On> {
+        let value = value.as_ref();
+        let delay = crate::clock::exact_duration(delay);
+
+        act(
+            self,
+            format!("type_in_every({field:?}, {value:?}, {delay:?})"),
+            field,
+            Action::TypeSlowly(value.to_owned(), delay),
         )
     }
 

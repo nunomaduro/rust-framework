@@ -20,7 +20,6 @@ use crate::foundation::Application;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
-const TYPING_DELAY: Duration = Duration::from_millis(100);
 /// What the page's script answers while a navigation goes on.
 const LOADING: &str = "the page is still loading";
 
@@ -386,11 +385,11 @@ impl Page {
 
                 self.fill_field(element, &value).await
             }
-            Action::TypeSlowly(value) => {
+            Action::TypeSlowly(value, delay) => {
                 driver.page("caretToEnd", &json!([element])).await?;
                 for (index, character) in value.chars().enumerate() {
                     if index > 0 {
-                        tokio::time::sleep(TYPING_DELAY).await;
+                        tokio::time::sleep(*delay).await;
                     }
                     match character {
                         '\n' => driver.press("Enter").await?,

@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 use laravel::Application;
 use laravel::axum::response::Html;
 use laravel::testing::InteractsWithBrowser;
+use laravel::time::ToSpan;
 use serde_json::{Value, json};
 
 use crate::browser_support::{browse, failure, html, routes};
@@ -484,6 +485,26 @@ fn may_type_in_slowly_after_what_the_field_holds() {
             assert!(
                 elapsed >= Duration::from_millis(700),
                 "8 keys 100 ms apart took only {elapsed:?}"
+            );
+        },
+    );
+}
+
+#[test]
+fn may_type_with_a_custom_delay_between_the_keys() {
+    browse(
+        html(r#"<input name="search" value="Hi ">"#),
+        async |app: Application| {
+            let page = app.visit("/").await;
+            let started = Instant::now();
+            page.type_in_every("search", "John", 300.milliseconds())
+                .assert_value("search", "Hi John")
+                .await;
+            let elapsed = started.elapsed();
+
+            assert!(
+                elapsed >= Duration::from_millis(900),
+                "4 keys 300 ms apart took only {elapsed:?}"
             );
         },
     );
