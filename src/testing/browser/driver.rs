@@ -248,7 +248,7 @@ impl Driver {
 
     pub(super) async fn resize(&self, width: u32, height: u32) -> Result<(), Failure> {
         let tab = self.tab()?;
-        let size = json!({ "width": width, "height": height, "deviceScaleFactor": 1, "mobile": false });
+        let size = json!({ "width": width, "height": height, "deviceScaleFactor": 0, "mobile": false });
         self.call(&tab, "Emulation.setDeviceMetricsOverride", &size).await?;
 
         // The page reads `outerWidth` and `outerHeight` from the window...
