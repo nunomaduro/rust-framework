@@ -643,6 +643,52 @@ fn may_fail_when_asserting_no_radio_is_selected_but_one_is() {
     });
 }
 
+const GROUPS: &str = r#"<input type="checkbox" name="roles[]" value="admin" checked>
+    <input type="checkbox" name="roles[]" value="editor"><input type="checkbox" name="roles[]" value="author" id="author">
+    <input type="radio" name="size" value="small" checked><input type="radio" name="size" value="large">
+    <script>author.indeterminate = true</script>"#;
+
+#[test]
+fn may_check_and_assert_one_field_of_a_group_by_its_value() {
+    browse(html(GROUPS), async |app: Application| {
+        app.visit("/")
+            .assert_checked(("roles[]", "admin"))
+            .assert_not_checked(("roles[]", "editor"))
+            .assert_indeterminate(("roles[]", "author"))
+            .assert_radio_not_selected(("size", "large"))
+            .check(("roles[]", "editor"))
+            .uncheck(("roles[]", "admin"))
+            .assert_checked(("roles[]", "editor"))
+            .assert_not_checked(("roles[]", "admin"))
+            .await;
+    });
+}
+
+#[test]
+fn a_failed_assertion_names_the_value_of_the_field() {
+    browse(html(GROUPS), async |app: Application| {
+        let page = app.visit("/").await;
+
+        for (steps, expected) in [
+            (
+                page.assert_checked(("roles[]", "editor")),
+                "`assert_checked((\"roles[]\", \"editor\"))` failed: expected `roles[]` with the value `editor` to be checked, but it isn't",
+            ),
+            (
+                page.assert_radio_not_selected(("size", "small")),
+                "expected the radio button `size` with the value `small` not to be selected, but it is",
+            ),
+            (
+                page.check(("roles[]", "owner")),
+                "`check((\"roles[]\", \"owner\"))` failed: no element matches `roles[]` with the value `owner`",
+            ),
+        ] {
+            let (message, _) = failure(steps).await;
+            assert!(message.contains(expected), "{message}");
+        }
+    });
+}
+
 const COUNTRY: &str = r#"<select name="country" id="country">
         <option value="us">United States</option>
         <option value="ca" selected>Canada</option>

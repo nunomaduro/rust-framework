@@ -13,8 +13,8 @@ pub(super) enum Action {
     TypeSlowly(String),
     Append(String),
     Select(Vec<String>),
-    Check,
-    Uncheck,
+    Check(Option<String>),
+    Uncheck(Option<String>),
     Attach(Vec<String>),
     Hover,
     Drag(String),
@@ -40,8 +40,8 @@ impl Action {
             | Self::Press
             | Self::Radio(_)
             | Self::Select(_)
-            | Self::Check
-            | Self::Uncheck => "enabled",
+            | Self::Check(_)
+            | Self::Uncheck(_) => "enabled",
             Self::Fill(_) | Self::TypeSlowly(_) | Self::Append(_) => "editable",
             Self::Attach(_) => "attached",
             Self::Hover | Self::Drag(_) | Self::Keys(_) => "visible",
@@ -62,8 +62,8 @@ impl Action {
             Self::Radio(_)
                 | Self::Fill(_)
                 | Self::Select(_)
-                | Self::Check
-                | Self::Uncheck
+                | Self::Check(_)
+                | Self::Uncheck(_)
                 | Self::Attach(_)
                 | Self::Hover
         )

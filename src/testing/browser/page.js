@@ -287,15 +287,15 @@ async (name, args) => {
     }
   };
   const tag = (element) => `\`<${element.localName}${element.id ? `#${element.id}` : ''}>\``;
-  const field = (selector) => controlOf(first(selector));
+  const field = (selector, value) => controlOf(first(selector, value));
   const checkedRoles = ['checkbox', 'radio', 'switch', 'menuitemcheckbox', 'menuitemradio'];
   const isBox = (element) => element instanceof HTMLInputElement && ['checkbox', 'radio'].includes(element.type);
   const isChecked = (element) =>
     isBox(element) ? element.checked : checkedRoles.includes(element.getAttribute('role')) && element.getAttribute('aria-checked') === 'true';
-  const checkable = (selector) => {
-    const element = field(selector);
+  const checkable = (selector, value) => {
+    const element = field(selector, value);
     const isCheckable = isBox(element) || checkedRoles.includes(element.getAttribute('role'));
-    return isCheckable ? element : fail(`${describe(selector)} isn't a checkbox or radio button`);
+    return isCheckable ? element : fail(`${describe(selector, value)} isn't a checkbox or radio button`);
   };
 
   const mark = (element, keep) => {
@@ -454,17 +454,22 @@ async (name, args) => {
       check(!withoutMarks(first(selector).innerHTML).includes(code), `expected the source of ${describe(selector)} not to contain \`${code}\`, but it does`),
     seeLink: (link) => check(links(link).some(isVisible), `expected to see the link ${describe(link)}, but it isn't on the page or isn't visible`),
     dontSeeLink: (link) => check(links(link).length === 0, `expected not to see the link ${describe(link)}, but it's on the page`),
-    checked: (selector) => check(isChecked(checkable(selector)), `expected ${describe(selector)} to be checked, but it isn't`),
-    notChecked: (selector) => check(!isChecked(checkable(selector)), `expected ${describe(selector)} not to be checked, but it is`),
-    indeterminate: (selector) => {
-      const element = checkable(selector);
+    checked: (selector, value) => check(isChecked(checkable(selector, value)), `expected ${describe(selector, value)} to be checked, but it isn't`),
+    notChecked: (selector, value) => check(!isChecked(checkable(selector, value)), `expected ${describe(selector, value)} not to be checked, but it is`),
+    indeterminate: (selector, value) => {
+      const element = checkable(selector, value);
       const isIndeterminate = isBox(element) ? !element.checked && element.indeterminate : element.getAttribute('aria-checked') === 'mixed';
-      return check(isIndeterminate, `expected ${describe(selector)} to be indeterminate, but it isn't`);
+      return check(isIndeterminate, `expected ${describe(selector, value)} to be indeterminate, but it isn't`);
     },
     radioSelected: (field, value) =>
       check(isChecked(first(field, value)), `expected the radio button ${describe(field, value)} to be selected, but it isn't`),
-    radioNotSelected: (field) =>
-      check(!matching(field).map(controlOf).some(isChecked), `expected no radio button in ${describe(field)} to be selected, but one is`),
+    radioNotSelected: (field, value) =>
+      check(
+        !matching(field, value).map(controlOf).some(isChecked),
+        value === null
+          ? `expected no radio button in ${describe(field)} to be selected, but one is`
+          : `expected the radio button ${describe(field, value)} not to be selected, but it is`,
+      ),
     selected: (selector, value) => {
       const actual = selectedValues(field(selector));
       const found = actual.map((value) => `\`${value}\``).join(', ') || 'nothing';
