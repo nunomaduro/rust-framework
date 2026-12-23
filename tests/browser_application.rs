@@ -623,12 +623,37 @@ fn a_failed_step_reports_errors_the_application_reported() {
     browse(app, async |app: Application| {
         let page = app.visit("/").await;
         page.click("Broken").await;
-        // The debug page shows this file's source, so the missing text is built at runtime...
-        let (message, _) = failure(async move {
-            page.assert_see(&["Account", "settled"].join(" ")).await;
-        })
-        .await;
+        let (message, _) = failure(page.assert_see("Account settled")).await;
         assert!(message.contains("Errors the application reported:"), "{message}");
         assert!(message.contains("the ledger is unbalanced"), "{message}");
+    });
+}
+
+#[test]
+fn a_server_error_shows_no_debug_details() {
+    let app = routes(|route| {
+        route.get("/broken", || async {
+            Err::<Html<&str>, _>(laravel::Error::msg("the ledger is unbalanced"))
+        });
+        route.get("/json", || async {
+            Html(
+                "<body><script>
+                    fetch('/broken', { headers: { Accept: 'application/json' } })
+                        .then(response => response.text())
+                        .then(json => document.body.textContent = json)
+                </script></body>",
+            )
+        });
+    });
+    browse(app, async |app: Application| {
+        app.visit("/broken")
+            .await
+            .assert_see("Server Error")
+            .assert_dont_see("the ledger is unbalanced")
+            .await;
+        app.visit("/json")
+            .await
+            .assert_see(r#"{"message":"Server Error"}"#)
+            .await;
     });
 }

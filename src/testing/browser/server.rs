@@ -17,7 +17,7 @@ use super::driver::Driver;
 use super::slot::Slot;
 use crate::Error;
 use crate::cookie::PlaintextCookies;
-use crate::errors::{Handled, RecordReports};
+use crate::errors::{Handled, HideErrorDetails, RecordReports};
 use crate::foundation::Application;
 use crate::session::SessionSeed;
 
@@ -270,6 +270,8 @@ impl Served {
     ) -> Response {
         let extensions = request.extensions_mut();
         extensions.insert(self.reports.clone());
+        // The debug page shows source code, so an assertion could find its own text there...
+        extensions.insert(HideErrorDetails);
         let cookies = self.cookies().clone();
         if !cookies.is_empty() {
             extensions.insert(PlaintextCookies(cookies));
