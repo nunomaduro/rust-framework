@@ -1287,6 +1287,12 @@ page.click("Checkout").assert_path_is("/checkout").await;
 
 When a click or a key press takes the browser to another page, Laravel also waits for that page and its scripts before it runs the next step. Steps such as `click` and `press` run only once, so a slow page never receives the same click twice.
 
+An assertion that something is missing passes right away, even when a request is about to add it. To check the page after its requests finish, use `wait_for_network_idle` first:
+
+```rust
+page.click("Refresh").wait_for_network_idle().assert_dont_see("Failed").await;
+```
+
 <a name="interacting-with-the-page"></a>
 ### Interacting with the page
 
@@ -1352,6 +1358,8 @@ These steps control the browser:
 | `back()`, `forward()`, `refresh()` | Moves through the browser's history, or reloads the page. `back` on the first page and `forward` on the last one do nothing |
 | `resize(width, height)` | Resizes the page and the tabs that open later, such as to test your layout at the size of a phone |
 | `execute(script)` | Runs JavaScript on the page and ignores its value |
+| `wait(duration)` | Waits for a length of time, such as `2.seconds()` |
+| `wait_for_network_idle()` | Waits until the page has sent and received nothing for 500 milliseconds, and fails after 5 seconds |
 
 <a name="dialogs"></a>
 #### Dialogs

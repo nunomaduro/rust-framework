@@ -1,6 +1,7 @@
 use std::future::{Future, IntoFuture};
 use std::panic::Location;
 use std::pin::Pin;
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -148,6 +149,8 @@ pub(super) enum Kind {
     ReleaseKey,
     SwitchTab(usize),
     TabCount(usize),
+    Wait(Duration),
+    NetworkIdle,
 }
 
 #[derive(Debug)]

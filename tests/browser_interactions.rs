@@ -2058,6 +2058,75 @@ fn holding_an_unknown_key_fails() {
     });
 }
 
+#[test]
+fn may_wait_for_a_length_of_time() {
+    browse(
+        html(r#"<button onclick="setTimeout(() => log.textContent = 'saved', 200)">Save</button><p id="log"></p>"#),
+        async |app: Application| {
+            let page = app.visit("/").press("Save").wait(500.milliseconds()).await;
+            assert_eq!(page.text("#log").await, "saved");
+        },
+    );
+}
+
+fn requests(script: &'static str) -> Application {
+    routes(move |route| {
+        route.get("/", move || async move { Html(script) });
+        route.get("/slow", || async {
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            "slow"
+        });
+        route.get("/stuck", || async {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            "stuck"
+        });
+    })
+}
+
+#[test]
+fn may_wait_until_the_network_is_idle() {
+    browse(
+        requests(
+            r#"<button onclick="setTimeout(search, 200)">Search</button><p id="log"></p>
+            <script>
+                async function search() {
+                    await fetch('/slow');
+                    await fetch('/slow');
+                    log.textContent += 'done ';
+                }
+                search();
+                new Worker(URL.createObjectURL(new Blob([''])));
+            </script>"#,
+        ),
+        async |app: Application| {
+            let page = app.visit("/").wait_for_network_idle().await;
+            assert_eq!(page.text("#log").await, "done ");
+
+            page.click("Search").wait_for_network_idle().await;
+            assert_eq!(page.text("#log").await, "done done ");
+        },
+    );
+}
+
+#[test]
+fn waiting_for_an_idle_network_names_the_request_that_does_not_finish() {
+    browse(
+        requests("<script>fetch('/stuck')</script>"),
+        async |app: Application| {
+            let page = app.visit("/").await;
+            let origin = page.script::<String>("location.origin").await;
+            let (message, _) = failure(page.wait_for_network_idle()).await;
+
+            assert!(
+            message.contains(&format!(
+                "`wait_for_network_idle()` failed: expected the network to be idle, but `{origin}/stuck` hasn't finished"
+            )),
+            "{message}"
+        );
+        },
+    );
+}
+
 const COVERED: &str = r#"
     <style>#cover { position: fixed; inset: 0; }</style>
     <button id="go" onclick="log.textContent = 'button'" oncontextmenu="log.textContent = 'button'; return false">Go</button>

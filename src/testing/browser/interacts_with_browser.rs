@@ -974,6 +974,41 @@ pub trait InteractsWithBrowser: StepsInternals {
     fn resize(self, width: u32, height: u32) -> Steps<Self::On> {
         then(self, format!("resize({width}, {height})"), Kind::Resize(width, height))
     }
+
+    /// Wait for `duration`.
+    ///
+    /// Steps and assertions already wait for the page, so use this only for something that the page
+    /// doesn't show.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::prelude::*;
+    /// # use laravel::time::ToSpan;
+    /// # async fn test(page: laravel::testing::Page) {
+    /// page.wait(2.seconds()).assert_dont_see("Session expired").await;
+    /// # }
+    /// ```
+    #[track_caller]
+    fn wait(self, duration: impl Into<ZonedDateTimeArithmetic>) -> Steps<Self::On> {
+        let duration = crate::clock::exact_duration(duration);
+
+        then(self, format!("wait({duration:?})"), Kind::Wait(duration))
+    }
+
+    /// Wait until the page has sent and received nothing for 500 milliseconds.
+    ///
+    /// The step fails when the page isn't idle within 5 seconds. Event streams and WebSockets don't
+    /// count, since they stay open.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::prelude::*;
+    /// # async fn test(page: laravel::testing::Page) {
+    /// page.click("Refresh").wait_for_network_idle().assert_dont_see("Failed").await;
+    /// # }
+    /// ```
+    #[track_caller]
+    fn wait_for_network_idle(self) -> Steps<Self::On> {
+        then(self, "wait_for_network_idle()".to_owned(), Kind::NetworkIdle)
+    }
 }
 
 impl<T: StepsInternals> InteractsWithBrowser for T {}

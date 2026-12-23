@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use serde_json::{Value, json};
+use tokio::time::Instant;
 
 use super::chrome::{Chrome, Failure, TAB_CLOSED, TAB_CRASHED, is_unanswered};
 use super::executable::Executable;
@@ -11,6 +12,7 @@ use super::keyboard::{self, Key};
 use super::visit::{Dialog, Tab, Visit, thrown};
 
 const LOAD_TIMEOUT: Duration = Duration::from_secs(15);
+const IDLE_TIME: Duration = Duration::from_millis(500);
 const PAGE_SCRIPT: &str = include_str!("page.js");
 const BLOCKED: &str = "dialog is blocking the page";
 const VIEWPORT: (u32, u32) = (1280, 720);
@@ -193,6 +195,19 @@ impl Driver {
             .await;
 
         self.tab().map(drop)
+    }
+
+    /// Check that the tab has sent and received nothing for a while, counting from `since` at the earliest.
+    pub(super) fn expect_idle(&self, since: Instant) -> Result<(), Failure> {
+        let tab = self.tab()?;
+        if let Some(url) = tab.requests.values().next() {
+            return Err(format!("expected the network to be idle, but `{url}` hasn't finished"));
+        }
+        if tab.requested_at.map_or(since, |at| at.max(since)).elapsed() < IDLE_TIME {
+            return Err("expected the network to be idle, but the page keeps sending requests".to_owned());
+        }
+
+        Ok(())
     }
 
     pub(super) fn dialog(&self) -> Option<Dialog> {

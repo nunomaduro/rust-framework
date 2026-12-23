@@ -360,6 +360,7 @@ impl Chrome {
             ("Page.enable", json!({})),
             ("Page.setLifecycleEventsEnabled", json!({ "enabled": true })),
             ("Runtime.enable", json!({})),
+            ("Network.enable", json!({})),
             (
                 "Page.addScriptToEvaluateOnNewDocument",
                 json!({ "source": START_SCRIPT, "runImmediately": true }),

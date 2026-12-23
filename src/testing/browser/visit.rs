@@ -4,6 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 use tokio::sync::Notify;
+use tokio::time::Instant;
 
 #[derive(Clone, Debug)]
 pub(super) struct Dialog {
@@ -30,6 +31,9 @@ pub(super) struct Tab {
     pub(super) dialog: Option<Dialog>,
     pub(super) has_crashed: bool,
     pub(super) downloaded_at: Option<f64>,
+    /// The URLs of the requests that haven't finished, by their IDs.
+    pub(super) requests: HashMap<String, String>,
+    pub(super) requested_at: Option<Instant>,
 }
 
 impl Tab {
@@ -158,7 +162,14 @@ impl Visit {
         match event {
             // Unlike `Page.frameNavigated`, Chrome repeats these events to a tab that just opened...
             "Page.lifecycleEvent" if params["frameId"] == tab.id.as_str() => match params["name"].as_str() {
-                Some("init" | "commit") => tab.document = text(&params["loaderId"]),
+                Some("init" | "commit") => {
+                    let document = text(&params["loaderId"]);
+                    if tab.document != document {
+                        // The page that left doesn't report how its requests ended...
+                        tab.requests.retain(|id, _| *id == document);
+                        tab.document = document;
+                    }
+                }
                 Some("load") => tab.loaded = text(&params["loaderId"]),
                 _ => return false,
             },
@@ -190,6 +201,21 @@ impl Visit {
             "Runtime.consoleAPICalled" => {
                 let values: Vec<String> = params["args"].as_array().into_iter().flatten().map(shown).collect();
                 console.push(format!("[{}] {}", text(&params["type"]), values.join(" ")));
+            }
+            // An event stream stays open, and Chrome never says that a worker's script, which has no loader, ended...
+            "Network.requestWillBeSent" if params["type"] != "EventSource" && params["loaderId"] != "" => {
+                tab.requests
+                    .insert(text(&params["requestId"]), text(&params["request"]["url"]));
+                tab.requested_at = Some(Instant::now());
+            }
+            "Network.loadingFinished" | "Network.loadingFailed" => {
+                if tab
+                    .requests
+                    .remove(params["requestId"].as_str().unwrap_or_default())
+                    .is_some()
+                {
+                    tab.requested_at = Some(Instant::now());
+                }
             }
             "Runtime.exceptionThrown" => errors.push(thrown(&params["exceptionDetails"])),
             _ => return false,
