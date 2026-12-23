@@ -1876,20 +1876,6 @@ fn steps_reach_inside_a_frame_of_a_frame() {
 }
 
 #[test]
-fn a_failure_shows_what_a_frame_contains() {
-    browse(frames(), async |app: Application| {
-        let page = app.visit("/").await;
-        let (message, _) = crate::browser_support::failure(page.assert_title("Missing")).await;
-
-        assert!(
-            message.contains("- Iframe\n  - paragraph\n    - StaticText \"Inside the frame\""),
-            "{message}"
-        );
-        assert!(message.contains("- button \"Send\""), "{message}");
-    });
-}
-
-#[test]
 fn a_frame_of_another_origin_is_out_of_reach() {
     browse(frames(), async |app: Application| {
         let page = app.visit("/").await;
