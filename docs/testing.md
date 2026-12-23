@@ -1545,6 +1545,8 @@ at tests/auth.rs:14:10
 
 The output also includes any messages in the browser's console, any JavaScript errors, and any errors your application reported while it served the page.
 
+When your application fails with a server error, the browser shows the error page your users would see, even if `APP_DEBUG` is on.
+
 If the output isn't enough, you may watch the test run in a browser window. Set `BROWSER_HEADED` to show the window, or `BROWSER_DEBUG` to also keep it open after a failure until you press Enter:
 
 ```shell
