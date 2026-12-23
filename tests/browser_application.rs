@@ -1,0 +1,658 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
+
+use laravel::Application;
+use laravel::auth::{self, Auth, Authenticatable, Authenticate, Authenticated, RememberToken, UserProvider};
+use laravel::axum::response::Html;
+use laravel::container::Inject;
+use laravel::db;
+use laravel::event;
+use laravel::hash::PasswordHash;
+use laravel::http::{Redirect, UploadedFile};
+use laravel::model::create;
+use laravel::routing::Params;
+use laravel::testing::InteractsWithBrowser;
+use laravel::validation::{Valid, Validate};
+use serde::Deserialize;
+
+use crate::browser_support::{browse, configure, failure, html, routes};
+use crate::support::TempDir;
+
+db::migrations!(fn users_table = "tests/fixtures/migrations/users");
+
+mod rows {
+    use laravel::model::model;
+
+    #[model]
+    pub struct User {
+        pub id: i64,
+        pub email: String,
+    }
+}
+
+async fn list_members() -> laravel::Result<Html<String>> {
+    let emails = rows::User::query()
+        .order_by(rows::User::id)
+        .pluck(rows::User::email)
+        .await?;
+    let items = emails
+        .iter()
+        .map(|email| format!("<li>{email}</li>"))
+        .collect::<Vec<_>>()
+        .join("");
+    Ok(Html(format!("<ul id=\"members\">{items}</ul>")))
+}
+
+fn members() -> Application {
+    configure()
+        .with_envs([("DATABASE_URL", "sqlite::memory:")])
+        .with_migrations(users_table())
+        .refresh_database()
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.get("/members", list_members);
+            });
+        })
+        .create()
+}
+
+#[test]
+fn the_browser_sees_a_row_the_test_created_in_its_transaction() {
+    browse(members(), async |app: Application| {
+        create!(rows::User {
+            email: "taylor@laravel.com"
+        })
+        .await
+        .unwrap();
+        create!(rows::User {
+            email: "abigail@laravel.com"
+        })
+        .await
+        .unwrap();
+
+        app.visit("/members")
+            .assert_count("#members li", 2)
+            .assert_see_in("#members", "taylor@laravel.com")
+            .assert_see_in("#members", "abigail@laravel.com")
+            .await;
+    });
+}
+
+#[test]
+fn every_visit_sees_a_row_the_test_created_in_its_transaction() {
+    browse(members(), async |app: Application| {
+        let first = app.visit("/members").assert_count("#members li", 0).await;
+        let second = app.visit("/members").assert_count("#members li", 0).await;
+        create!(rows::User {
+            email: "taylor@laravel.com"
+        })
+        .await
+        .unwrap();
+
+        first.refresh().assert_see_in("#members", "taylor@laravel.com").await;
+        second.refresh().assert_see_in("#members", "taylor@laravel.com").await;
+    });
+}
+
+struct OrderPlaced {
+    id: u64,
+}
+
+async fn place_order() -> laravel::Result<Redirect> {
+    event::dispatch(OrderPlaced { id: 42 }).await?;
+    Ok(Redirect::to("/placed"))
+}
+
+#[test]
+fn an_event_fake_records_what_a_browser_request_dispatched() {
+    let app = routes(|route| {
+        route.get("/", || async {
+            Html(r#"<form method="post" action="/orders"><button>Place order</button></form>"#)
+        });
+        route.post("/orders", place_order);
+        route.get("/placed", || async { Html("<p>Order placed</p>") });
+    });
+    browse(app, async |app: Application| {
+        let events = event::fake();
+        app.visit("/")
+            .press("Place order")
+            .assert_path_is("/placed")
+            .assert_see("Order placed")
+            .await;
+        events
+            .assert_dispatched_times::<OrderPlaced>(1)
+            .assert_dispatched_where::<OrderPlaced>(|event| event.id == 42);
+    });
+}
+
+#[derive(Default)]
+struct Saves(AtomicUsize);
+
+async fn save_slowly(saves: Inject<Saves>) -> Redirect {
+    saves.0.fetch_add(1, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    Redirect::to("/saved")
+}
+
+async fn saved(saves: Inject<Saves>) -> Html<String> {
+    Html(format!(
+        "<p id=\"saves\">Saved {} times</p>",
+        saves.0.load(Ordering::SeqCst)
+    ))
+}
+
+#[test]
+fn a_click_on_a_slow_form_posts_once_to_a_swapped_service() {
+    let app = configure()
+        .with_services(|services| {
+            services.instance(Saves::default());
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.get("/", || async {
+                    Html(r#"<form method="post" action="/save"><button>Save</button></form>"#)
+                });
+                route.post("/save", save_slowly);
+                route.get("/saved", saved);
+            });
+        })
+        .create();
+    browse(app, async |app: Application| {
+        let saves = app.swap(Saves::default());
+        let page = app.visit("/").await;
+        page.click("Save").await;
+        assert_eq!(page.script::<String>("location.pathname").await, "/saved");
+        page.assert_see("Saved 1 times").await;
+        assert_eq!(saves.0.load(Ordering::SeqCst), 1);
+    });
+}
+
+#[derive(Clone, Debug, Authenticatable)]
+struct User {
+    id: u64,
+    email: String,
+    password: Option<PasswordHash>,
+    remember_token: Option<RememberToken>,
+}
+
+#[derive(Default)]
+struct Users(Mutex<Vec<User>>);
+
+impl UserProvider for Users {
+    type User = User;
+
+    async fn find(&self, id: &u64) -> laravel::Result<Option<User>> {
+        let users = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(users.iter().find(|user| user.id == *id).cloned())
+    }
+
+    async fn find_for_login(&self, email: &str) -> laravel::Result<Option<User>> {
+        let users = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(users.iter().find(|user| user.email == email).cloned())
+    }
+
+    async fn update_password(&self, _: &User, _: &PasswordHash) -> laravel::Result<()> {
+        Ok(())
+    }
+
+    async fn update_remember_token(&self, _: &User, _: &str) -> laravel::Result<()> {
+        Ok(())
+    }
+}
+
+#[auth::page(login)]
+async fn show_login() -> Html<&'static str> {
+    Html("<h1>Log in</h1>")
+}
+
+async fn dashboard(user: Authenticated<User>) -> Html<String> {
+    Html(format!(
+        r#"<p>Hello, {}</p><form method="post" action="/logout"><button>Log out</button></form>"#,
+        user.email
+    ))
+}
+
+async fn logout(auth: Auth<User>) -> laravel::Result<Redirect> {
+    auth.logout().await?;
+    Ok(Redirect::to("/goodbye"))
+}
+
+fn taylor() -> User {
+    User {
+        id: 1,
+        email: "taylor@laravel.com".to_owned(),
+        password: None,
+        remember_token: None,
+    }
+}
+
+#[test]
+fn acting_as_reaches_a_protected_route_and_logging_out_signs_the_user_out() {
+    let app = configure()
+        .with_services(|services| {
+            services.instance(Users(Mutex::new(vec![taylor()])));
+        })
+        .with_auth(|auth, _| {
+            auth.session::<Users>().discover(env!("CARGO_CRATE_NAME"));
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.get("/login", show_login);
+                route.get("/dashboard", dashboard).middleware(Authenticate);
+                route.post("/logout", logout);
+                route.get("/goodbye", || async { Html("<p>Goodbye</p>") });
+            });
+        })
+        .create();
+    browse(app, async |app: Application| {
+        app.visit("/dashboard")
+            .acting_as(&taylor())
+            .assert_path_is("/dashboard")
+            .assert_see("Hello, taylor@laravel.com")
+            .refresh()
+            .assert_see("Hello, taylor@laravel.com")
+            .press("Log out")
+            .assert_path_is("/goodbye")
+            .navigate("/dashboard")
+            .assert_path_is("/login")
+            .assert_see("Log in")
+            .assert_dont_see("taylor@laravel.com")
+            .await;
+    });
+}
+
+#[test]
+fn two_visits_stay_signed_in_as_their_own_users() {
+    let abigail = User {
+        id: 2,
+        email: "abigail@laravel.com".to_owned(),
+        ..taylor()
+    };
+    let users = vec![taylor(), abigail.clone()];
+    let app = configure()
+        .with_services(|services| {
+            services.instance(Users(Mutex::new(users)));
+        })
+        .with_auth(|auth, _| {
+            auth.session::<Users>().discover(env!("CARGO_CRATE_NAME"));
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.get("/login", show_login);
+                route.get("/dashboard", dashboard).middleware(Authenticate);
+                route.post("/logout", logout);
+                route.get("/goodbye", || async { Html("<p>Goodbye</p>") });
+            });
+        })
+        .create();
+    browse(app, async |app: Application| {
+        let first = app.visit("/dashboard").acting_as(&taylor()).await;
+        let second = app.visit("/dashboard").acting_as(&abigail).await;
+        let guest = app.visit("/dashboard").assert_path_is("/login").await;
+
+        first.assert_see("Hello, taylor@laravel.com").await;
+        second.assert_see("Hello, abigail@laravel.com").await;
+        first.refresh().assert_see("Hello, taylor@laravel.com").await;
+        first.press("Log out").assert_path_is("/goodbye").await;
+        second.refresh().assert_see("Hello, abigail@laravel.com").await;
+        guest.navigate("/dashboard").assert_path_is("/login").await;
+    });
+}
+
+#[test]
+fn a_guest_is_sent_to_the_login_page() {
+    let app = configure()
+        .with_services(|services| {
+            services.instance(Users::default());
+        })
+        .with_auth(|auth, _| {
+            auth.session::<Users>().discover(env!("CARGO_CRATE_NAME"));
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.get("/login", show_login);
+                route.get("/dashboard", dashboard).middleware(Authenticate);
+            });
+        })
+        .create();
+    browse(app, async |app: Application| {
+        app.visit("/dashboard").assert_path_is("/login").await;
+    });
+}
+
+#[test]
+fn the_application_reads_a_cookie_the_test_set() {
+    let app = routes(|route| {
+        route.get("/", |request: laravel::http::Request| async move {
+            Html(format!("<p>Theme: {}</p>", request.cookie("theme").unwrap_or_default()))
+        });
+    });
+    browse(app, async |app: Application| {
+        app.visit("/").cookie("theme", "dark").assert_see("Theme: dark").await;
+    });
+}
+
+#[test]
+fn the_application_reads_a_cookie_whose_value_looks_like_an_option() {
+    let app = routes(|route| {
+        route.get("/", |request: laravel::http::Request| async move {
+            Html(format!("<p>Theme: {}</p>", request.cookie("theme").unwrap_or_default()))
+        });
+    });
+    browse(app, async |app: Application| {
+        app.visit("/")
+            .cookie("theme", "--headed")
+            .assert_see("Theme: --headed")
+            .await;
+    });
+}
+
+/// Find the users in the database, so a user is gone once the test's records are.
+struct StoredUsers;
+
+impl UserProvider for StoredUsers {
+    type User = User;
+
+    async fn find(&self, id: &u64) -> laravel::Result<Option<User>> {
+        let users = rows::User::query().order_by(rows::User::id).get().await?;
+
+        Ok(users
+            .into_iter()
+            .find(|user| user.id.unsigned_abs() == *id)
+            .map(|user| User {
+                id: *id,
+                email: user.email,
+                ..taylor()
+            }))
+    }
+
+    async fn find_for_login(&self, _: &str) -> laravel::Result<Option<User>> {
+        Ok(None)
+    }
+
+    async fn update_password(&self, _: &User, _: &PasswordHash) -> laravel::Result<()> {
+        Ok(())
+    }
+
+    async fn update_remember_token(&self, _: &User, _: &str) -> laravel::Result<()> {
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct Reports {
+    started: AtomicUsize,
+    finished: AtomicUsize,
+}
+
+async fn wait_for(reports: &AtomicUsize, count: usize) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while reports.load(Ordering::SeqCst) < count {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("expected {count} reports, but only {reports:?} got there"));
+}
+
+/// Leave a page five times while its request to `/report`, which runs `report`, is still running.
+fn leave_during_a_report<F>(url: &str, report: fn() -> F)
+where
+    F: Future<Output = laravel::Result<()>> + Send + 'static,
+{
+    let app = configure()
+        .with_envs([("DATABASE_URL", url)])
+        .with_migrations(users_table())
+        .refresh_database()
+        .with_services(|services| {
+            services.instance(StoredUsers);
+            services.instance(Reports::default());
+        })
+        .with_auth(|auth, _| {
+            auth.session::<StoredUsers>().discover(env!("CARGO_CRATE_NAME"));
+        })
+        .with_routing(move |routing, _| {
+            routing.web(move |route| {
+                route.get("/login", show_login);
+                route
+                    .get("/dashboard", || async {
+                        Html("<h1>Dashboard</h1><script>fetch('/report')</script>")
+                    })
+                    .middleware(Authenticate);
+                route.get("/settings", dashboard).middleware(Authenticate);
+                route.get("/goodbye", || async { Html("<p>Goodbye</p>") });
+                route.get("/report", move |reports: Inject<Reports>| async move {
+                    reports.started.fetch_add(1, Ordering::SeqCst);
+                    report().await?;
+                    reports.finished.fetch_add(1, Ordering::SeqCst);
+
+                    Ok::<_, laravel::Error>(Html("<p>Done</p>"))
+                });
+            });
+        })
+        .create();
+    browse(app, async |app: Application| {
+        let user = create!(rows::User {
+            email: "taylor@laravel.com"
+        })
+        .await
+        .unwrap();
+        let user = User {
+            id: user.id.unsigned_abs(),
+            ..taylor()
+        };
+        let reports = app.resolve::<Reports>().await;
+
+        let page = app.visit("/settings").acting_as(&user).await;
+        for visit in 1..=5 {
+            page.navigate("/dashboard").await;
+            wait_for(&reports.started, visit).await;
+            // The browser gives up the request once the next page answers, so go to one that needs no query...
+            page.navigate("/goodbye")
+                .navigate("/settings")
+                .assert_path_is("/settings")
+                .assert_see("Hello, taylor@laravel.com")
+                .await;
+            assert_eq!(rows::User::query().count().await.unwrap(), 1);
+        }
+        wait_for(&reports.finished, 5).await;
+    });
+}
+
+#[test]
+fn leaving_a_page_during_a_transaction_keeps_the_tests_records() {
+    let files = TempDir::new("browser-left");
+    let url = format!("sqlite://{}", files.join("database.sqlite").display());
+    leave_during_a_report(&url, || async {
+        db::transaction(async |tx| {
+            tx.query(
+                "WITH RECURSIVE numbers (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 1000000) \
+                 SELECT COUNT(*) FROM numbers",
+            )
+            .scalar::<i64>()
+            .await
+        })
+        .await
+        .map(drop)
+    });
+}
+
+#[cfg(feature = "database-postgres")]
+#[test]
+#[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database"]
+fn leaving_a_page_between_queries_keeps_the_tests_records() {
+    let url = std::env::var("LARAVEL_TEST_POSTGRES_URL").unwrap();
+    leave_during_a_report(&url, || async {
+        for _ in 0..200 {
+            rows::User::query().count().await?;
+        }
+
+        Ok(())
+    });
+}
+
+async fn show_post(Params(id): Params<u64>) -> Html<String> {
+    Html(format!("<h1>Post {id}</h1>"))
+}
+
+#[derive(Deserialize, Validate)]
+#[validate(anyone)]
+struct NewPost {
+    #[validate(required)]
+    title: String,
+}
+
+async fn store_post(Valid(post): Valid<NewPost>) -> Redirect {
+    Redirect::route(show_post, post.title.len() as u64).with("status", "Created")
+}
+
+#[test]
+fn a_redirect_after_a_form_post_lands_on_the_named_route() {
+    let app = routes(|route| {
+        route.get("/posts/create", || async {
+            Html(r#"<form method="post" action="/posts"><input name="title"><button>Create</button></form>"#)
+        });
+        route.post("/posts", store_post);
+        route.get("/posts/{id}", show_post);
+    });
+    browse(app, async |app: Application| {
+        app.visit("/posts/create")
+            .fill("title", "Hello, browser")
+            .press("Create")
+            .assert_path_is("/posts/14")
+            .assert_route(show_post, 14)
+            .assert_see("Post 14")
+            .await;
+    });
+}
+
+#[derive(Deserialize, Validate)]
+#[validate(anyone)]
+struct Upload {
+    label: String,
+    avatar: UploadedFile,
+}
+
+async fn upload(Valid(upload): Valid<Upload>) -> laravel::Result<Html<String>> {
+    let bytes = upload.avatar.bytes().await?;
+    Ok(Html(format!(
+        "<p>received {} ({} bytes, {}) labelled {}</p>",
+        upload.avatar.client_name(),
+        upload.avatar.size(),
+        String::from_utf8_lossy(&bytes),
+        upload.label,
+    )))
+}
+
+#[test]
+fn an_attached_file_reaches_the_handler() {
+    let app = routes(|route| {
+        route.get("/", || async {
+            Html(
+                r#"<form method="post" action="/upload" enctype="multipart/form-data">
+                    <input type="text" name="label" value="my avatar">
+                    <input type="file" id="avatar" name="avatar" style="display: none">
+                    <button type="submit">Upload</button>
+                </form>"#,
+            )
+        });
+        route.post("/upload", upload);
+    });
+    browse(app, async |app: Application| {
+        let files = TempDir::with_files("browser-upload", &[("avatar.txt", "test content")]);
+        app.visit("/")
+            .attach("avatar", files.join("avatar.txt"))
+            .click("Upload")
+            .assert_path_is("/upload")
+            .assert_see("received avatar.txt (12 bytes, test content) labelled my avatar")
+            .await;
+    });
+}
+
+#[test]
+fn a_failed_step_reports_the_step_the_page_and_its_accessibility_tree_after_five_seconds() {
+    browse(
+        html(
+            r#"<html><head><title>Sign in</title></head><body style="height: 3000px"><h1>Sign in</h1><script>console.log("Hello from the page"); console.error("Boom from the page")</script></body></html>"#,
+        ),
+        async |app: Application| {
+            let page = app.visit("/").await;
+            page.assert_see("Sign in").await;
+            let (message, elapsed) = failure(async move {
+                page.assert_see("Welcome back").await;
+            })
+            .await;
+
+            assert!(
+                message.starts_with(
+                    "the browser step `assert_see(\"Welcome back\")` failed: expected to see `Welcome back`, but it isn't on the page or isn't visible"
+                ),
+                "{message}"
+            );
+            assert!(message.contains("\nPage: http://127.0.0.1:"), "{message}");
+            assert!(message.contains("/ (Sign in)"), "{message}");
+            assert!(message.contains("Console messages:"), "{message}");
+            assert!(message.contains("[log] Hello from the page"), "{message}");
+            assert!(message.contains("[error] Boom from the page"), "{message}");
+            let screenshot = message
+                .lines()
+                .find_map(|line| line.strip_prefix("Screenshot: "))
+                .unwrap_or_else(|| panic!("no screenshot in {message}"));
+            let png = std::fs::read(screenshot).unwrap();
+            // A PNG keeps its height in these bytes...
+            let height = u32::from_be_bytes(png[20..24].try_into().unwrap());
+            assert!(height >= 3000, "the screenshot is only {height} pixels high");
+            assert!(message.contains("\n\nAccessibility snapshot:\n"), "{message}");
+            assert!(message.contains("heading \"Sign in\""), "{message}");
+            assert!(message.contains("browser_application.rs:"), "{message}");
+            assert!(
+                elapsed >= Duration::from_millis(4900) && elapsed < Duration::from_secs(9),
+                "the failed assertion took {elapsed:?}, not about 5 seconds"
+            );
+        },
+    );
+}
+
+#[test]
+fn the_snapshot_in_a_failure_report_shows_a_paragraphs_text() {
+    browse(
+        html("<h1>Sign in</h1><p>These credentials do not match our records.</p>"),
+        async |app: Application| {
+            let page = app.visit("/").await;
+            page.assert_see("Sign in").await;
+            let (message, _) = failure(async move {
+                page.assert_see("Welcome back").await;
+            })
+            .await;
+            let (_, snapshot) = message
+                .split_once("\n\nAccessibility snapshot:\n")
+                .unwrap_or_else(|| panic!("no snapshot in {message}"));
+            assert!(
+                snapshot.contains("These credentials do not match our records."),
+                "{message}"
+            );
+        },
+    );
+}
+
+#[test]
+fn a_failed_step_reports_errors_the_application_reported() {
+    let app = routes(|route| {
+        route.get("/", || async { Html(r#"<a href="/broken">Broken</a>"#) });
+        route.get("/broken", || async {
+            Err::<Html<&str>, _>(laravel::Error::msg("the ledger is unbalanced"))
+        });
+    });
+    browse(app, async |app: Application| {
+        let page = app.visit("/").await;
+        page.click("Broken").await;
+        // The debug page shows this file's source, so the missing text is built at runtime...
+        let (message, _) = failure(async move {
+            page.assert_see(&["Account", "settled"].join(" ")).await;
+        })
+        .await;
+        assert!(message.contains("Errors the application reported:"), "{message}");
+        assert!(message.contains("the ledger is unbalanced"), "{message}");
+    });
+}

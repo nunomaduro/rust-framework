@@ -1,0 +1,793 @@
+use std::panic::Location;
+
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use super::action::Action;
+use super::comparison::{Comparison, Part};
+use super::steps::{Answer, Kind, Step, Steps, StepsInternals, call};
+use super::values::IntoValues;
+use crate::routing::{HandlerId, RouteHandler};
+use crate::url::RouteParams;
+
+/// A form's button submits it unless its `type` says otherwise.
+const SUBMIT_BUTTONS: &str = "[type=submit], input[type=image], form button:not([type=button], [type=reset]), button[form]:not([type=button], [type=reset])";
+
+macro_rules! checks {
+    ($($(#[$doc:meta])* $name:ident($($argument:ident),*) => $operation:literal;)*) => {
+        $(
+            $(#[$doc])*
+            #[track_caller]
+            fn $name(self, $($argument: &str),*) -> Steps<Self::On> {
+                expect(self, call(stringify!($name), &[$($argument),*]), $operation, json!([$($argument),*]))
+            }
+        )*
+    };
+}
+
+macro_rules! comparisons {
+    ($($(#[$doc:meta])* $name:ident($expected:ident) => $part:ident $comparison:ident;)*) => {
+        $(
+            $(#[$doc])*
+            #[track_caller]
+            fn $name(self, $expected: &str) -> Steps<Self::On> {
+                compare(self, call(stringify!($name), &[$expected]), Part::$part, Comparison::$comparison, $expected)
+            }
+        )*
+    };
+}
+
+#[track_caller]
+fn then<P: StepsInternals>(page: P, title: String, kind: Kind) -> Steps<P::On> {
+    page.push(Step {
+        title,
+        location: Location::caller(),
+        kind,
+    })
+}
+
+#[track_caller]
+fn expect<P: StepsInternals>(page: P, title: String, operation: &'static str, args: Value) -> Steps<P::On> {
+    then(page, title, Kind::Check { operation, args })
+}
+
+#[track_caller]
+fn compare<P: StepsInternals>(
+    page: P,
+    title: String,
+    part: Part,
+    comparison: Comparison,
+    expected: &str,
+) -> Steps<P::On> {
+    then(
+        page,
+        title,
+        Kind::Compare {
+            part,
+            comparison,
+            expected: expected.to_owned(),
+        },
+    )
+}
+
+#[track_caller]
+fn act<P: StepsInternals>(page: P, title: String, selector: &str, action: Action) -> Steps<P::On> {
+    then(
+        page,
+        title,
+        Kind::Act {
+            selector: selector.to_owned(),
+            action,
+        },
+    )
+}
+
+/// The steps of a browser test, such as clicking a button or asserting that the page shows a text.
+///
+/// Call them on a [`Page`](super::Page), or on the visit that
+/// [`Application::visit`](crate::foundation::Application::visit) returns. Each step joins a chain,
+/// and awaiting the chain runs its steps in order and returns the page:
+///
+/// ```no_run
+/// use laravel::testing::prelude::*;
+///
+/// # async fn test(app: Application) {
+/// let page = app.visit("/cart").assert_see("Your cart").await;
+///
+/// page.click("Checkout").assert_path_is("/checkout").await;
+/// # }
+/// ```
+///
+/// # Elements
+///
+/// A selector finds elements by the first of these rules that applies:
+///
+/// - A string that looks like CSS, such as `#total`, `.alert`, or `input[type=email]`, is CSS.
+/// - `@name` finds elements whose `data-test` or `data-testid` attribute is `name`.
+/// - Any other string finds the elements whose `id` is the string. When there are none, it finds the
+///   elements whose `name` is the string, and then the elements whose text is exactly the string,
+///   such as a button's label.
+///
+/// For steps and assertions that use a field, the text of a `<label>` stands for its field, except
+/// for a radio button found by its value. Attribute assertions check the `<label>` itself.
+///
+/// When several elements match, a step uses the first one that it can. For example, a click uses
+/// the first element that is visible and enabled. [`press`](Self::press) prefers buttons and links.
+///
+/// # Waiting
+///
+/// An assertion retries for up to 5 seconds until it passes, and a step looks for its element for
+/// up to 5 seconds. A test therefore waits for content that a script or a slow response adds. The
+/// assertions on console messages and JavaScript errors don't retry, since those only accumulate.
+///
+/// Steps that fill, select, check, or hover retry until they succeed, since repeating them is
+/// harmless. Clicks, key presses, drags, [`append`](Self::append),
+/// [`type_in_slowly`](Self::type_in_slowly), and [`navigate`](Self::navigate) run once, so a slow
+/// page can't make them run twice. When a re-render replaces a step's element before the step uses
+/// it, the step finds the new one.
+///
+/// After a click, the page waits for any navigation the click started. [`back`](Self::back) and
+/// [`forward`](Self::forward) wait for the page they go to.
+///
+/// # URLs
+///
+/// The `_is` assertions on the URL, scheme, host, path, and fragment accept `*`, which matches
+/// anything, as in `assert_path_is("/users/*/edit")`. The `_is_not` assertions compare the exact
+/// value.
+///
+/// # Dialogs
+///
+/// A JavaScript `confirm` or `prompt` dialog blocks the page until a step answers it. `alert`
+/// dialogs close by themselves.
+///
+/// # Tabs and frames
+///
+/// When a click opens a tab or window, the steps that follow run in it. To return to another tab,
+/// use [`switch_to_tab`](Self::switch_to_tab). To run steps inside an iframe, use
+/// [`within_frame`](Self::within_frame).
+///
+/// # Panics
+///
+/// Awaiting the steps panics on the first one that fails, as [`Steps`] describes.
+pub trait InteractsWithBrowser: StepsInternals {
+    comparisons! {
+        /// Assert that the page's title is `title`.
+        assert_title(title) => Title Is;
+        /// Assert that the page's title contains `text`.
+        assert_title_contains(text) => Title Contains;
+    }
+
+    checks! {
+        /// Assert that the page shows `text` in a visible element.
+        ///
+        /// The comparison ignores letter case and extra whitespace.
+        assert_see(text) => "see";
+        /// Assert that no visible element shows `text`.
+        assert_dont_see(text) => "dontSee";
+        /// Assert that an element matching `selector` shows `text`.
+        assert_see_in(selector, text) => "seeIn";
+        /// Assert that no element matching `selector` contains `text`, visible or not.
+        assert_dont_see_in(selector, text) => "dontSeeIn";
+        /// Assert that the element matching `selector` contains some text.
+        assert_see_anything_in(selector) => "seeAnythingIn";
+        /// Assert that the element matching `selector` contains no text.
+        assert_see_nothing_in(selector) => "seeNothingIn";
+    }
+
+    /// Assert that exactly `count` elements match `selector`.
+    #[track_caller]
+    fn assert_count(self, selector: &str, count: usize) -> Steps<Self::On> {
+        expect(
+            self,
+            format!("assert_count({selector:?}, {count})"),
+            "count",
+            json!([selector, count]),
+        )
+    }
+
+    /// Assert that a JavaScript expression evaluates to `expected`, compared as JSON.
+    ///
+    /// The script may be an expression, such as `document.title`, a function, or a body that
+    /// starts with `return`. When the value is a promise, the step waits for it to resolve.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::prelude::*;
+    /// # async fn test(page: laravel::testing::Page) {
+    /// page.assert_script("window.cart.items.length", 2)
+    ///     .assert_script("document.body.classList.contains('dark')", true)
+    ///     .await;
+    /// # }
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics when `expected` can't be serialized as JSON.
+    #[track_caller]
+    fn assert_script(self, expression: &str, expected: impl Serialize) -> Steps<Self::On> {
+        let expected = serde_json::to_value(expected).expect("the expected value should serialize");
+
+        then(
+            self,
+            format!("assert_script({expression:?}, {expected})"),
+            Kind::Script {
+                script: expression.to_owned(),
+                expected,
+            },
+        )
+    }
+
+    checks! {
+        /// Assert that the page's HTML contains `code`, as the browser serializes it.
+        assert_source_has(code) => "sourceHas";
+        /// Assert that the page's HTML doesn't contain `code`.
+        assert_source_missing(code) => "sourceMissing";
+        /// Assert that the HTML inside the element matching `selector` contains `code`.
+        assert_source_in_has(selector, code) => "sourceInHas";
+        /// Assert that the HTML inside the element matching `selector` doesn't contain `code`.
+        assert_source_in_missing(selector, code) => "sourceInMissing";
+        /// Assert that a visible link has the text `link`, or matches `link` as CSS or `@name`.
+        ///
+        /// Elements that aren't links don't count, even when they have that text.
+        assert_see_link(link) => "seeLink";
+        /// Assert that no link has the text `link`, or matches `link` as CSS or `@name`, visible
+        /// or not.
+        assert_dont_see_link(link) => "dontSeeLink";
+        /// Assert that the checkbox matching `field`, such as by its label's text, is checked.
+        assert_checked(field) => "checked";
+        /// Assert that the checkbox matching `field`, such as by its label's text, isn't checked.
+        assert_not_checked(field) => "notChecked";
+        /// Assert that the checkbox matching `field` is indeterminate, which is neither checked nor
+        /// unchecked.
+        assert_indeterminate(field) => "indeterminate";
+        /// Assert that the radio button matching `field` with the value `value` is selected.
+        assert_radio_selected(field, value) => "radioSelected";
+        /// Assert that no radio button matching `field` is selected.
+        assert_radio_not_selected(field) => "radioNotSelected";
+        /// Assert that the select box matching `field` has the option with the value `value`
+        /// selected.
+        assert_selected(field, value) => "selected";
+        /// Assert that the select box matching `field` doesn't have the option with the value
+        /// `value` selected.
+        assert_not_selected(field, value) => "notSelected";
+        /// Assert that the input, text area, or select box matching `field` has the value `value`.
+        assert_value(field, value) => "hasValue";
+        /// Assert that the input, text area, or select box matching `field` doesn't have the value
+        /// `value`.
+        assert_value_is_not(field, value) => "valueIsNot";
+        /// Assert that the element matching `selector` has the attribute `attribute` set to
+        /// `value`.
+        assert_attribute(selector, attribute, value) => "hasAttribute";
+        /// Assert that the element matching `selector` doesn't have the attribute `attribute`.
+        assert_attribute_missing(selector, attribute) => "attributeMissing";
+        /// Assert that the element matching `selector` has the attribute `attribute`, and that it
+        /// contains `value`.
+        assert_attribute_contains(selector, attribute, value) => "attributeContains";
+        /// Assert that the attribute `attribute` of the element matching `selector` doesn't contain
+        /// `value`.
+        ///
+        /// The assertion passes when the element doesn't have the attribute.
+        assert_attribute_doesnt_contain(selector, attribute, value) => "attributeDoesntContain";
+    }
+
+    /// Assert that the element matching `selector` has `aria-{attribute}` set to `value`.
+    #[track_caller]
+    fn assert_aria_attribute(self, selector: &str, attribute: &str, value: &str) -> Steps<Self::On> {
+        expect(
+            self,
+            call("assert_aria_attribute", &[selector, attribute, value]),
+            "hasAttribute",
+            json!([selector, format!("aria-{attribute}"), value]),
+        )
+    }
+
+    /// Assert that the element matching `selector` has `data-{attribute}` set to `value`.
+    #[track_caller]
+    fn assert_data_attribute(self, selector: &str, attribute: &str, value: &str) -> Steps<Self::On> {
+        expect(
+            self,
+            call("assert_data_attribute", &[selector, attribute, value]),
+            "hasAttribute",
+            json!([selector, format!("data-{attribute}"), value]),
+        )
+    }
+
+    checks! {
+        /// Assert that an element matching `selector` is visible.
+        assert_visible(selector) => "visible";
+        /// Assert that no element matching `selector` is visible.
+        ///
+        /// The assertion passes when the element is hidden, and when no element matches.
+        assert_missing(selector) => "missing";
+        /// Assert that an element matching `selector` is in the page, visible or not.
+        assert_present(selector) => "present";
+        /// Assert that no element matching `selector` is in the page.
+        assert_not_present(selector) => "notPresent";
+        /// Assert that the field matching `field` is enabled.
+        assert_enabled(field) => "enabled";
+        /// Assert that the field matching `field` is disabled.
+        assert_disabled(field) => "disabled";
+        /// Assert that the button matching `button`, such as its label, is enabled.
+        assert_button_enabled(button) => "buttonEnabled";
+        /// Assert that the button matching `button`, such as its label, is disabled.
+        assert_button_disabled(button) => "buttonDisabled";
+        /// Assert that an element matching `selector` has the focus.
+        assert_focused(selector) => "focused";
+        /// Assert that no element matching `selector` has the focus.
+        assert_not_focused(selector) => "notFocused";
+    }
+
+    /// Assert that no JavaScript error was thrown on the visit's pages so far.
+    ///
+    /// Errors only accumulate, so this assertion doesn't retry.
+    #[track_caller]
+    fn assert_no_javascript_errors(self) -> Steps<Self::On> {
+        then(self, "assert_no_javascript_errors()".to_owned(), Kind::JavascriptErrors)
+    }
+
+    /// Assert that the visit's pages haven't written to the console so far.
+    ///
+    /// Messages only accumulate, so this assertion doesn't retry.
+    #[track_caller]
+    fn assert_no_console_logs(self) -> Steps<Self::On> {
+        then(self, "assert_no_console_logs()".to_owned(), Kind::ConsoleLogs)
+    }
+
+    /// Assert that a JavaScript `confirm` or `prompt` dialog that says `message` is open.
+    #[track_caller]
+    fn assert_dialog_opened(self, message: &str) -> Steps<Self::On> {
+        then(
+            self,
+            call("assert_dialog_opened", &[message]),
+            Kind::DialogOpened(message.to_owned()),
+        )
+    }
+
+    /// Close the open dialog with its OK button.
+    ///
+    /// A prompt returns its default text. To return another text, use
+    /// [`accept_prompt`](Self::accept_prompt).
+    #[track_caller]
+    fn accept_dialog(self) -> Steps<Self::On> {
+        then(self, "accept_dialog()".to_owned(), Kind::AnswerDialog(Answer::Accept))
+    }
+
+    /// Type `text` into the open prompt and close it with its OK button.
+    ///
+    /// The step fails when the open dialog is a `confirm`, which doesn't accept text.
+    #[track_caller]
+    fn accept_prompt(self, text: impl AsRef<str>) -> Steps<Self::On> {
+        let text = text.as_ref();
+
+        then(
+            self,
+            call("accept_prompt", &[text]),
+            Kind::AnswerDialog(Answer::AcceptPrompt(text.to_owned())),
+        )
+    }
+
+    /// Close the open dialog with its Cancel button.
+    #[track_caller]
+    fn dismiss_dialog(self) -> Steps<Self::On> {
+        then(self, "dismiss_dialog()".to_owned(), Kind::AnswerDialog(Answer::Dismiss))
+    }
+
+    /// Run the steps that follow in the visit's tab at `index`.
+    ///
+    /// Tabs count from 0 in the order they opened. The step waits for a tab that hasn't opened yet.
+    #[track_caller]
+    fn switch_to_tab(self, index: usize) -> Steps<Self::On> {
+        then(self, format!("switch_to_tab({index})"), Kind::SwitchTab(index))
+    }
+
+    /// Assert that the visit has `count` tabs and windows open.
+    #[track_caller]
+    fn assert_tab_count(self, count: usize) -> Steps<Self::On> {
+        then(self, format!("assert_tab_count({count})"), Kind::TabCount(count))
+    }
+
+    /// Run `steps` inside the iframe matching `selector`, once its page has loaded.
+    ///
+    /// The steps find elements, check text, and run scripts in the frame's page, which must have the
+    /// same origin as the page around it. To reach an iframe inside another iframe, call
+    /// `within_frame` again on the frame.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::prelude::*;
+    /// # async fn test(app: Application) {
+    /// app.visit("/checkout")
+    ///     .within_frame("#payment", |frame| frame.fill("card", "4242 4242 4242 4242").press("Pay"))
+    ///     .assert_see("Paid")
+    ///     .await;
+    /// # }
+    /// ```
+    #[track_caller]
+    fn within_frame(self, selector: &str, steps: impl FnOnce(Steps<Self::On>) -> Steps<Self::On>) -> Steps<Self::On> {
+        let title = call("within_frame", &[selector]);
+        let inside = steps(then(self, title.clone(), Kind::EnterFrame(selector.to_owned())));
+
+        then(inside, format!("the end of {title}"), Kind::LeaveFrame)
+    }
+
+    /// Assert that the page's URL, without its query string and fragment, is `url`.
+    ///
+    /// When `url` starts with `/`, the assertion compares only the path.
+    #[track_caller]
+    fn assert_url_is(self, url: &str) -> Steps<Self::On> {
+        let (part, comparison) = if url.starts_with('/') {
+            (Part::Path, Comparison::Resembles)
+        } else {
+            (Part::Url, Comparison::ResemblesUrl)
+        };
+
+        compare(self, call("assert_url_is", &[url]), part, comparison, url)
+    }
+
+    comparisons! {
+        /// Assert that the page's URL scheme is `scheme`, such as `http`.
+        assert_scheme_is(scheme) => Scheme Resembles;
+        /// Assert that the page's URL scheme isn't `scheme`.
+        assert_scheme_is_not(scheme) => Scheme IsNot;
+        /// Assert that the page's host is `host`, such as `127.0.0.1`.
+        assert_host_is(host) => Host Resembles;
+        /// Assert that the page's host isn't `host`.
+        assert_host_is_not(host) => Host IsNot;
+    }
+
+    /// Assert that the page's port is `port`.
+    ///
+    /// A URL without a port has the default port of its scheme, such as 80 for `http`.
+    #[track_caller]
+    fn assert_port_is(self, port: u16) -> Steps<Self::On> {
+        compare(
+            self,
+            format!("assert_port_is({port})"),
+            Part::Port,
+            Comparison::Is,
+            &port.to_string(),
+        )
+    }
+
+    /// Assert that the page's port isn't `port`.
+    #[track_caller]
+    fn assert_port_is_not(self, port: u16) -> Steps<Self::On> {
+        compare(
+            self,
+            format!("assert_port_is_not({port})"),
+            Part::Port,
+            Comparison::IsNot,
+            &port.to_string(),
+        )
+    }
+
+    comparisons! {
+        /// Assert that the page's path is `path`, such as `/dashboard`.
+        assert_path_is(path) => Path Resembles;
+        /// Assert that the page's path isn't `path`.
+        assert_path_is_not(path) => Path IsNot;
+        /// Assert that the page's path begins with `path`.
+        assert_path_begins_with(path) => Path BeginsWith;
+        /// Assert that the page's path ends with `path`.
+        assert_path_ends_with(path) => Path EndsWith;
+        /// Assert that the page's path contains `path`.
+        assert_path_contains(path) => Path Contains;
+    }
+
+    /// Assert that the page's path is the path of `handler`'s route, filled in with `parameters`.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::prelude::*;
+    /// # mod users { pub async fn show() {} }
+    /// # async fn test(page: laravel::testing::Page) {
+    /// page.assert_route(users::show, 1).await;
+    /// # }
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics when the route's URL can't be built, such as when the handler doesn't handle
+    /// exactly one route.
+    #[track_caller]
+    fn assert_route<H, T>(self, handler: H, parameters: impl RouteParams) -> Steps<Self::On>
+    where
+        H: RouteHandler<T>,
+    {
+        let routes = self.application().routes();
+        let destination = routes
+            .destination(HandlerId::of(handler), parameters.into_params(), "http://127.0.0.1")
+            .unwrap_or_else(|error| panic!("{error}"));
+        let path = destination.path.split(['?', '#']).next().unwrap_or("/").to_owned();
+
+        compare(
+            self,
+            format!("assert_route({path:?})"),
+            Part::Path,
+            Comparison::Resembles,
+            &path,
+        )
+    }
+
+    /// Assert that the page's query string has `name` set to `value`.
+    #[track_caller]
+    fn assert_query_string_has(self, name: &str, value: &str) -> Steps<Self::On> {
+        then(
+            self,
+            call("assert_query_string_has", &[name, value]),
+            Kind::QueryStringHas {
+                name: name.to_owned(),
+                value: Some(value.to_owned()),
+            },
+        )
+    }
+
+    /// Assert that the page's query string has `name`, with any value.
+    #[track_caller]
+    fn assert_query_string_present(self, name: &str) -> Steps<Self::On> {
+        then(
+            self,
+            call("assert_query_string_present", &[name]),
+            Kind::QueryStringHas {
+                name: name.to_owned(),
+                value: None,
+            },
+        )
+    }
+
+    /// Assert that the page's query string doesn't have `name`.
+    #[track_caller]
+    fn assert_query_string_missing(self, name: &str) -> Steps<Self::On> {
+        then(
+            self,
+            call("assert_query_string_missing", &[name]),
+            Kind::QueryStringMissing(name.to_owned()),
+        )
+    }
+
+    comparisons! {
+        /// Assert that the page's URL fragment, after its `#`, is `fragment`.
+        assert_fragment_is(fragment) => Fragment Resembles;
+        /// Assert that the page's URL fragment begins with `fragment`.
+        assert_fragment_begins_with(fragment) => Fragment BeginsWith;
+        /// Assert that the page's URL fragment isn't `fragment`.
+        assert_fragment_is_not(fragment) => Fragment IsNot;
+    }
+
+    /// Click the element matching `selector`, such as a link's text.
+    ///
+    /// The step scrolls the element into view first, inside any container that scrolls it. After the
+    /// click, the step waits for any navigation that the click started.
+    #[track_caller]
+    fn click(self, selector: &str) -> Steps<Self::On> {
+        act(self, call("click", &[selector]), selector, Action::Click)
+    }
+
+    /// Click the element matching `selector` with the right mouse button.
+    #[track_caller]
+    fn right_click(self, selector: &str) -> Steps<Self::On> {
+        act(self, call("right_click", &[selector]), selector, Action::RightClick)
+    }
+
+    /// Click the button or link matching `button`, such as its label.
+    ///
+    /// When other elements match too, such as a heading with the same text, the step prefers the
+    /// button or link.
+    #[track_caller]
+    fn press(self, button: &str) -> Steps<Self::On> {
+        act(self, call("press", &[button]), button, Action::Press)
+    }
+
+    /// Submit the page's form by clicking its first submit button.
+    #[track_caller]
+    fn submit(self) -> Steps<Self::On> {
+        act(self, "submit()".to_owned(), SUBMIT_BUTTONS, Action::Click)
+    }
+
+    /// Replace the value of the field matching `field` with `value`.
+    ///
+    /// Nobody types into a date, time, color, or range input, so the step sets its value directly.
+    /// The step fails when one of those inputs, or a number input, can't hold `value`.
+    #[track_caller]
+    fn fill(self, field: &str, value: impl AsRef<str>) -> Steps<Self::On> {
+        let value = value.as_ref();
+
+        act(
+            self,
+            call("fill", &[field, value]),
+            field,
+            Action::Fill(value.to_owned()),
+        )
+    }
+
+    /// Replace the value of the field matching `field` with `value`, as [`fill`](Self::fill) does.
+    #[track_caller]
+    fn type_in(self, field: &str, value: impl AsRef<str>) -> Steps<Self::On> {
+        let value = value.as_ref();
+
+        act(
+            self,
+            call("type_in", &[field, value]),
+            field,
+            Action::Fill(value.to_owned()),
+        )
+    }
+
+    /// Type `value` into the field matching `field` one key at a time, after its current value.
+    ///
+    /// The keys are 100 milliseconds apart. A line break in `value` presses Enter. A tab character
+    /// presses Tab, which moves the focus to the next field.
+    #[track_caller]
+    fn type_in_slowly(self, field: &str, value: impl AsRef<str>) -> Steps<Self::On> {
+        let value = value.as_ref();
+
+        act(
+            self,
+            call("type_in_slowly", &[field, value]),
+            field,
+            Action::TypeSlowly(value.to_owned()),
+        )
+    }
+
+    /// Add `value` to the end of the value of the field matching `field`.
+    #[track_caller]
+    fn append(self, field: &str, value: impl AsRef<str>) -> Steps<Self::On> {
+        let value = value.as_ref();
+
+        act(
+            self,
+            call("append", &[field, value]),
+            field,
+            Action::Append(value.to_owned()),
+        )
+    }
+
+    /// Empty the field matching `field`.
+    #[track_caller]
+    fn clear(self, field: &str) -> Steps<Self::On> {
+        act(self, call("clear", &[field]), field, Action::Fill(String::new()))
+    }
+
+    /// Select one or several options in the select box matching `field`, by their values or labels.
+    ///
+    /// Pass one option, such as `"admin"`, or a list for a select box that accepts several, such as
+    /// `["admin", "editor"]`.
+    #[track_caller]
+    fn select(self, field: &str, options: impl IntoValues) -> Steps<Self::On> {
+        let options = options.into_values();
+
+        act(
+            self,
+            format!("select({field:?}, {options:?})"),
+            field,
+            Action::Select(options),
+        )
+    }
+
+    /// Check the checkbox matching `field`.
+    ///
+    /// To check one checkbox of a group, use a CSS selector, such as
+    /// `input[name="roles[]"][value=admin]`.
+    #[track_caller]
+    fn check(self, field: &str) -> Steps<Self::On> {
+        act(self, call("check", &[field]), field, Action::Check)
+    }
+
+    /// Uncheck the checkbox matching `field`.
+    #[track_caller]
+    fn uncheck(self, field: &str) -> Steps<Self::On> {
+        act(self, call("uncheck", &[field]), field, Action::Uncheck)
+    }
+
+    /// Select the radio button matching `field` whose value is `value`.
+    #[track_caller]
+    fn radio(self, field: &str, value: &str) -> Steps<Self::On> {
+        act(
+            self,
+            call("radio", &[field, value]),
+            field,
+            Action::Radio(value.to_owned()),
+        )
+    }
+
+    /// Choose one or several files for the file input matching `field`.
+    ///
+    /// Pass one path, or a list such as `["one.jpg", "two.jpg"]` for an input with the `multiple`
+    /// attribute. A relative path resolves against the application's base path. The input may be
+    /// hidden, as styled file inputs often are.
+    #[track_caller]
+    fn attach(self, field: &str, paths: impl IntoValues) -> Steps<Self::On> {
+        let base = &self.application().config().app.base_path;
+        let paths: Vec<String> = paths
+            .into_values()
+            .into_iter()
+            .map(|path| base.join(path).display().to_string())
+            .collect();
+
+        act(
+            self,
+            format!("attach({field:?}, {paths:?})"),
+            field,
+            Action::Attach(paths),
+        )
+    }
+
+    /// Focus the element matching `selector` and press one or several keys.
+    ///
+    /// A key is a character such as `"a"`, a name such as `"Enter"`, or a chord such as
+    /// `"Control+a"`. After the last key, the step waits for any navigation that the keys started.
+    #[track_caller]
+    fn keys(self, selector: &str, keys: impl IntoValues) -> Steps<Self::On> {
+        let keys = keys.into_values();
+
+        act(
+            self,
+            format!("keys({selector:?}, {keys:?})"),
+            selector,
+            Action::Keys(keys),
+        )
+    }
+
+    /// Move the mouse over the element matching `selector`.
+    #[track_caller]
+    fn hover(self, selector: &str) -> Steps<Self::On> {
+        act(self, call("hover", &[selector]), selector, Action::Hover)
+    }
+
+    /// Drag the element matching `from` onto the element matching `to`.
+    #[track_caller]
+    fn drag(self, from: &str, to: &str) -> Steps<Self::On> {
+        act(self, call("drag", &[from, to]), from, Action::Drag(to.to_owned()))
+    }
+
+    /// Run JavaScript in the page once, and ignore its value.
+    ///
+    /// The script may be an expression, a function, a body that starts with `return`, or several
+    /// statements. When the value is a promise, the step waits for it to resolve. To read the
+    /// script's value, use [`Page::script`](super::Page::script).
+    ///
+    /// ```no_run
+    /// # use laravel::testing::prelude::*;
+    /// # async fn test(page: laravel::testing::Page) {
+    /// page.execute("window.scrollTo(0, 0)").click("Load more").await;
+    /// # }
+    /// ```
+    #[track_caller]
+    fn execute(self, script: &str) -> Steps<Self::On> {
+        then(self, call("execute", &[script]), Kind::Execute(script.to_owned()))
+    }
+
+    /// Open another URL in the page.
+    ///
+    /// A path, or a URL on `APP_URL`'s origin, opens on the test's server, as with
+    /// [`Application::visit`](crate::foundation::Application::visit).
+    #[track_caller]
+    fn navigate(self, url: impl AsRef<str>) -> Steps<Self::On> {
+        let url = url.as_ref();
+
+        then(self, call("navigate", &[url]), Kind::Navigate(url.to_owned()))
+    }
+
+    /// Go back to the previous page in the browser's history, and wait for it.
+    #[track_caller]
+    fn back(self) -> Steps<Self::On> {
+        then(self, "back()".to_owned(), Kind::Back)
+    }
+
+    /// Go forward to the next page in the browser's history, and wait for it.
+    #[track_caller]
+    fn forward(self) -> Steps<Self::On> {
+        then(self, "forward()".to_owned(), Kind::Forward)
+    }
+
+    /// Reload the page.
+    #[track_caller]
+    fn refresh(self) -> Steps<Self::On> {
+        then(self, "refresh()".to_owned(), Kind::Refresh)
+    }
+
+    /// Resize the browser's viewport to `width` by `height` pixels.
+    #[track_caller]
+    fn resize(self, width: u32, height: u32) -> Steps<Self::On> {
+        then(self, format!("resize({width}, {height})"), Kind::Resize(width, height))
+    }
+}
+
+impl<T: StepsInternals> InteractsWithBrowser for T {}

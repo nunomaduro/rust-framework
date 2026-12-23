@@ -1,0 +1,573 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use laravel::Application;
+use laravel::axum::response::Html;
+use laravel::routing::Params;
+use laravel::session::Session;
+use laravel::testing::InteractsWithBrowser;
+
+use crate::browser_support::{browse, failure, routes};
+
+async fn test_path() -> Html<&'static str> {
+    Html("Test Path Page")
+}
+
+async fn test_slug(Params(slug): Params<String>) -> Html<String> {
+    Html(format!("Test Path Page {slug}"))
+}
+
+fn pages() -> Application {
+    routes(|route| {
+        route.get("/test-url", || async { Html("Test URL Page") });
+        route.get("/login", || async { Html("Login Page") });
+        route.get("/test-path", test_path);
+        route.get("/test-path/{slug}", test_slug);
+        route.get("/test/nested/path", || async { Html("Test Nested Path Page") });
+        route.get("/test-query", || async { Html("Test Query Page") });
+        route.get("/test-fragment", || async {
+            Html(r#"<div id="content">Test Fragment Page</div><script>window.location.hash = "section1-subsection";</script>"#)
+        });
+        route.get("/users/{id}/edit", || async { Html("Edit user") });
+    })
+}
+
+async fn origin(page: &laravel::testing::Page) -> String {
+    page.script("location.origin").await
+}
+
+#[test]
+fn may_assert_the_current_url_in_full_by_path_and_with_wildcards() {
+    browse(pages(), async |app: Application| {
+        let page = app.visit("/test-url?ignored=1#and-this").await;
+        let origin = origin(&page).await;
+        assert!(origin.starts_with("http://127.0.0.1:"), "{origin}");
+        page.assert_url_is(&format!("{origin}/test-url"))
+            .assert_url_is("/test-url")
+            .assert_url_is("*://*/test-url")
+            .assert_url_is("http://127.0.0.1:*/test-*")
+            .await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected the path to be `/wrong-path`, but it's `/login`")]
+fn may_fail_when_asserting_a_url_path_that_does_not_match() {
+    browse(pages(), async |app: Application| {
+        app.visit("/login").assert_url_is("/wrong-path").await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected the URL to be `*://*/wrong-path`, but it's `http://127.0.0.1:")]
+fn may_fail_when_asserting_a_wildcard_url_that_does_not_match() {
+    browse(pages(), async |app: Application| {
+        app.visit("/login").assert_url_is("*://*/wrong-path").await;
+    });
+}
+
+#[test]
+fn may_fail_when_asserting_a_full_url_that_does_not_match() {
+    browse(pages(), async |app: Application| {
+        let page = app.visit("/test-url").await;
+        let expected = format!("{}/wrong-url", origin(&page).await);
+        let (message, _) = failure(async move {
+            page.assert_url_is(&expected).await;
+        })
+        .await;
+        assert!(
+            message.contains("/wrong-url`, but it's `http://127.0.0.1:"),
+            "{message}"
+        );
+        assert!(message.contains("/test-url`"), "{message}");
+    });
+}
+
+#[test]
+fn url_returns_the_current_url_after_a_click() {
+    browse(
+        routes(|route| {
+            route.get("/link", || async { Html(r#"<a href="/test-url">Test URL</a>"#) });
+            route.get("/test-url", || async { Html("Test URL Page") });
+        }),
+        async |app: Application| {
+            let page = app.visit("/link").await;
+            page.click("Test URL").assert_path_is("/test-url").await;
+            let origin = origin(&page).await;
+            assert_eq!(page.url().await, format!("{origin}/test-url"));
+        },
+    );
+}
+
+#[test]
+fn urls_on_the_app_url_go_to_the_tests_server_and_keep_the_session() {
+    let app = Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_envs([("APP_URL", "https://example.com")])
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.get("/visits", |session: Session| async move {
+                    let visits = session.get::<u32>("visits").unwrap_or(0) + 1;
+                    session.put("visits", visits);
+
+                    format!("Visit {visits}")
+                });
+            });
+        })
+        .create();
+
+    browse(app, async |app: Application| {
+        app.visit("https://example.com/visits")
+            .assert_host_is("127.0.0.1")
+            .assert_see("Visit 1")
+            .navigate("https://example.com/visits")
+            .assert_host_is("127.0.0.1")
+            .assert_see("Visit 2")
+            .await;
+    });
+}
+
+#[test]
+fn may_assert_the_scheme_host_and_port() {
+    browse(pages(), async |app: Application| {
+        let page = app.visit("/test-url").await;
+        let origin = origin(&page).await;
+        let port: u16 = origin.rsplit(':').next().unwrap().parse().unwrap();
+        assert_ne!(port, 9999);
+        page.assert_scheme_is("http")
+            .assert_scheme_is_not("https")
+            .assert_host_is("127.0.0.1")
+            .assert_host_is_not("wrong-host.com")
+            .assert_port_is(port)
+            .assert_port_is_not(9999)
+            .await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected the scheme to be `https`, but it's `http`")]
+fn may_fail_when_asserting_the_scheme_but_it_differs() {
+    browse(pages(), async |app: Application| {
+        app.visit("/test-url").assert_scheme_is("https").await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected the scheme not to be `http`, but it is")]
+fn may_fail_when_asserting_the_scheme_is_not_but_it_is() {
+    browse(pages(), async |app: Application| {
+        app.visit("/test-url").assert_scheme_is_not("http").await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected the host to be `wrong-host.com`, but it's `127.0.0.1`")]
+fn may_fail_when_asserting_the_host_but_it_differs() {
+    browse(pages(), async |app: Application| {
+        app.visit("/test-url").assert_host_is("wrong-host.com").await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected the host not to be `127.0.0.1`, but it is")]
+fn may_fail_when_asserting_the_host_is_not_but_it_is() {
+    browse(pages(), async |app: Application| {
+        app.visit("/test-url").assert_host_is_not("127.0.0.1").await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected the port to be `9999`, but it's `")]
+fn may_fail_when_asserting_the_port_but_it_differs() {
+    browse(pages(), async |app: Application| {
+        app.visit("/test-url").assert_port_is(9999).await;
+    });
+}
+
+#[test]
+fn may_fail_when_asserting_the_port_is_not_but_it_is() {
+    browse(pages(), async |app: Application| {
+        let page = app.visit("/test-url").await;
+        let port: u16 = origin(&page).await.rsplit(':').next().unwrap().parse().unwrap();
+        let expected = format!("expected the port not to be `{port}`, but it is");
+        let (message, _) = failure(async move {
+            page.assert_port_is_not(port).await;
+        })
+        .await;
+        assert!(message.contains(&expected), "{message}");
+    });
+}
+
+#[test]
+fn may_assert_the_path() {
+    browse(pages(), async |app: Application| {
+        app.visit("/test/nested/path")
+            .assert_path_is("/test/nested/path")
+            .assert_path_is("/test/*/path")
+            .assert_path_is_not("/wrong-path")
+            .assert_path_begins_with("/test")
+            .assert_path_ends_with("/path")
+            .assert_path_contains("nested")
+            .navigate(format!("/users/{}/edit", 42))
+            .assert_path_is("/users/*/edit")
+            .await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected the path to be `/wrong-path`, but it's `/test-path`")]
+fn may_fail_when_asserting_the_path_but_it_differs() {
+    browse(pages(), async |app: Application| {
+        app.visit("/test-path").assert_path_is("/wrong-path").await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected the path not to be `/test-path`, but it is")]
+fn may_fail_when_asserting_the_path_is_not_but_it_is() {
+    browse(pages(), async |app: Application| {
+        app.visit("/test-path").assert_path_is_not("/test-path").await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected the path to begin with `/wrong`, but it's `/test/nested/path`")]
+fn may_fail_when_asserting_the_path_begins_with_but_it_does_not() {
+    browse(pages(), async |app: Application| {
+        app.visit("/test/nested/path").assert_path_begins_with("/wrong").await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected the path to end with `/wrong`, but it's `/test/nested/path`")]
+fn may_fail_when_asserting_the_path_ends_with_but_it_does_not() {
+    browse(pages(), async |app: Application| {
+        app.visit("/test/nested/path").assert_path_ends_with("/wrong").await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected the path to contain `wrong`, but it's `/test/nested/path`")]
+fn may_fail_when_asserting_the_path_contains_but_it_does_not() {
+    browse(pages(), async |app: Application| {
+        app.visit("/test/nested/path").assert_path_contains("wrong").await;
+    });
+}
+
+#[test]
+fn may_assert_the_path_matches_a_route_with_or_without_parameters() {
+    browse(pages(), async |app: Application| {
+        app.visit("/test-path")
+            .assert_route(test_path, ())
+            .navigate("/test-path/example")
+            .assert_route(test_slug, "example")
+            .await;
+    });
+}
+
+#[test]
+#[should_panic(
+    expected = "the browser step `assert_route(\"/test-path\")` failed: expected the path to be `/test-path`, but it's `/login`"
+)]
+fn may_fail_when_asserting_a_route_but_the_path_differs() {
+    browse(pages(), async |app: Application| {
+        app.visit("/login").assert_route(test_path, ()).await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected the path to be `/test-path/example`, but it's `/test-path/wrong-slug`")]
+fn may_fail_when_asserting_a_route_with_the_wrong_parameters() {
+    browse(pages(), async |app: Application| {
+        app.visit("/test-path/wrong-slug")
+            .assert_route(test_slug, "example")
+            .await;
+    });
+}
+
+#[test]
+fn may_assert_the_query_string() {
+    browse(pages(), async |app: Application| {
+        app.visit("/test-query?param=value&empty=")
+            .assert_query_string_present("param")
+            .assert_query_string_has("param", "value")
+            .assert_query_string_has("empty", "")
+            .assert_query_string_missing("missing")
+            .await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected the query string to have `missing`, but the URL is `http://127.0.0.1:")]
+fn may_fail_when_asserting_a_query_string_parameter_is_present_but_it_is_not() {
+    browse(pages(), async |app: Application| {
+        app.visit("/test-query?param=value")
+            .assert_query_string_present("missing")
+            .await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected the query string's `param` to be `wrong`, but it's `value`")]
+fn may_fail_when_asserting_a_query_string_value_but_it_differs() {
+    browse(pages(), async |app: Application| {
+        app.visit("/test-query?param=value")
+            .assert_query_string_has("param", "wrong")
+            .await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected the query string not to have `param`, but the URL is `http://127.0.0.1:")]
+fn may_fail_when_asserting_a_query_string_parameter_is_missing_but_it_is_not() {
+    browse(pages(), async |app: Application| {
+        app.visit("/test-query?param=value")
+            .assert_query_string_missing("param")
+            .await;
+    });
+}
+
+#[test]
+fn may_assert_the_fragment() {
+    browse(pages(), async |app: Application| {
+        app.visit("/test-fragment")
+            .assert_fragment_is("section1-subsection")
+            .assert_fragment_is("section1-*")
+            .assert_fragment_begins_with("section1")
+            .assert_fragment_is_not("wrong-section")
+            .await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected the fragment to be `wrong-section`, but it's `section1-subsection`")]
+fn may_fail_when_asserting_the_fragment_but_it_differs() {
+    browse(pages(), async |app: Application| {
+        app.visit("/test-fragment").assert_fragment_is("wrong-section").await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected the fragment to begin with `wrong`, but it's `section1-subsection`")]
+fn may_fail_when_asserting_the_fragment_begins_with_but_it_does_not() {
+    browse(pages(), async |app: Application| {
+        app.visit("/test-fragment").assert_fragment_begins_with("wrong").await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected the fragment not to be `section1-subsection`, but it is")]
+fn may_fail_when_asserting_the_fragment_is_not_but_it_is() {
+    browse(pages(), async |app: Application| {
+        app.visit("/test-fragment")
+            .assert_fragment_is_not("section1-subsection")
+            .await;
+    });
+}
+
+#[test]
+fn may_navigate_back_and_forward() {
+    browse(
+        routes(|route| {
+            route.get("/page-a", || async { Html("page 1") });
+            route.get("/page-b", || async { Html("page 2") });
+        }),
+        async |app: Application| {
+            app.visit("/page-a")
+                .assert_see("page 1")
+                .navigate("/page-b")
+                .assert_see("page 2")
+                .back()
+                .assert_see("page 1")
+                .assert_path_is("/page-a")
+                .forward()
+                .assert_see("page 2")
+                .assert_path_is("/page-b")
+                .await;
+        },
+    );
+}
+
+#[test]
+fn may_navigate_back_and_forward_across_origins() {
+    browse(
+        routes(|route| {
+            route.get("/page-a", || async { Html("page 1") });
+        }),
+        async |app: Application| {
+            app.visit("/page-a")
+                .navigate("data:text/html,<title>Away</title><h1>Elsewhere</h1>")
+                .assert_title("Away")
+                .back()
+                .assert_see("page 1")
+                .assert_path_is("/page-a")
+                .forward()
+                .assert_title("Away")
+                .back()
+                .assert_path_is("/page-a")
+                .await;
+        },
+    );
+}
+
+#[test]
+fn back_and_forward_stay_on_the_first_and_last_pages() {
+    browse(
+        routes(|route| {
+            route.get("/page-a", || async { Html("page 1") });
+        }),
+        async |app: Application| {
+            let page = app.visit("/page-a").await;
+            let started = std::time::Instant::now();
+            page.back()
+                .assert_path_is("/page-a")
+                .forward()
+                .assert_path_is("/page-a")
+                .await;
+            assert!(started.elapsed().as_secs_f64() < 2.0, "took {:?}", started.elapsed());
+
+            page.navigate("data:text/html,<title>Away</title>")
+                .back()
+                .assert_path_is("/page-a")
+                .back()
+                .assert_path_is("/page-a")
+                .assert_see("page 1")
+                .forward()
+                .assert_title("Away")
+                .await;
+        },
+    );
+}
+
+#[test]
+fn goes_back_and_forward_as_soon_as_the_page_is_ready() {
+    browse(
+        routes(|route| {
+            route.get("/page-a", || async {
+                Html(r#"<a href="/page-b">Next</a><button onclick="this.textContent = 'Clicked'">Click</button>"#)
+            });
+            route.get("/page-b", || async { Html("page 2") });
+        }),
+        async |app: Application| {
+            let page = app.visit("/page-a").await;
+            page.click("Next").assert_see("page 2").await;
+
+            // The page that `back` restores from the back-forward cache isn't still navigating...
+            let started = std::time::Instant::now();
+            page.back()
+                .click("Click")
+                .assert_see("Clicked")
+                .forward()
+                .assert_path_is("/page-b")
+                .await;
+            let elapsed = started.elapsed();
+            assert!(
+                elapsed.as_secs_f64() < 2.0,
+                "back, a click and forward took {elapsed:?}"
+            );
+        },
+    );
+}
+
+#[test]
+fn may_refresh_the_page() {
+    let loads = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&loads);
+    browse(
+        routes(move |route| {
+            route.get("/page", move || {
+                let loads = Arc::clone(&counted);
+                async move { Html(format!("<h1>Page {}</h1>", loads.fetch_add(1, Ordering::SeqCst) + 1)) }
+            });
+        }),
+        async |app: Application| {
+            app.visit("/page")
+                .assert_see("Page 1")
+                .refresh()
+                .assert_see("Page 2")
+                .await;
+        },
+    );
+    assert_eq!(loads.load(Ordering::SeqCst), 2);
+}
+
+fn slow_pages(loads: &Arc<[AtomicUsize; 3]>) -> Application {
+    let loads = Arc::clone(loads);
+    routes(move |route| {
+        for (index, path) in ["/page-a", "/page-b", "/page-c"].into_iter().enumerate() {
+            let loads = Arc::clone(&loads);
+            route.get(path, move || {
+                let loads = Arc::clone(&loads);
+                async move {
+                    let load = loads[index].fetch_add(1, Ordering::SeqCst) + 1;
+                    if load > 1 || index == 1 {
+                        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                    }
+                    (
+                        [("cache-control", "no-store")],
+                        Html(format!(r#"<p id="page">{path} {load}</p>"#)),
+                    )
+                }
+            });
+        }
+    })
+}
+
+#[test]
+fn navigates_and_refreshes_only_once_when_the_page_is_slow() {
+    let loads = Arc::new([AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0)]);
+    let counted = Arc::clone(&loads);
+    browse(slow_pages(&loads), async move |app: Application| {
+        let page = app.visit("/page-a").await;
+        page.navigate("/page-b").await;
+        assert_eq!(page.text("#page").await, "/page-b 1");
+        assert_eq!(counted[1].load(Ordering::SeqCst), 1);
+
+        page.refresh().await;
+        assert_eq!(page.text("#page").await, "/page-b 2");
+        assert_eq!(counted[1].load(Ordering::SeqCst), 2);
+    });
+}
+
+#[test]
+fn goes_back_and_forward_only_once_when_the_page_is_slow() {
+    let loads = Arc::new([AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0)]);
+    let counted = Arc::clone(&loads);
+    browse(slow_pages(&loads), async move |app: Application| {
+        let page = app.visit("/page-a").await;
+        page.navigate("/page-b").navigate("/page-c").back().await;
+        assert_eq!(page.text("#page").await, "/page-b 2");
+        page.back().await;
+        assert_eq!(page.text("#page").await, "/page-a 2");
+        page.forward().await;
+        assert_eq!(page.text("#page").await, "/page-b 3");
+        let loads: Vec<usize> = counted.iter().map(|load| load.load(Ordering::SeqCst)).collect();
+        assert_eq!(loads, [2, 3, 1]);
+        assert_eq!(page.script::<String>("location.pathname").await, "/page-b");
+    });
+}
+
+#[test]
+fn may_assert_a_full_url_that_ends_in_a_slash() {
+    browse(
+        routes(|route| {
+            route.get("/", || async { Html("Home") });
+            route.get("/about", || async { Html("About") });
+        }),
+        async |app: Application| {
+            let page = app.visit("/").await;
+            let home = page.url().await;
+            page.assert_url_is(&home)
+                .assert_url_is(home.trim_end_matches('/'))
+                .assert_url_is("http://127.0.0.1:*/")
+                .navigate("/about")
+                .await;
+
+            let (message, _) = failure(page.assert_url_is("http://127.0.0.1:*/")).await;
+            assert!(
+                message.contains("expected the URL to be `http://127.0.0.1:*/`"),
+                "{message}"
+            );
+        },
+    );
+}

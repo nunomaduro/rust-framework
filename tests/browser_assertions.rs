@@ -1,0 +1,1330 @@
+use laravel::Application;
+use laravel::axum::response::Html;
+use laravel::testing::InteractsWithBrowser;
+
+use crate::browser_support::{browse, failure, html, routes};
+
+const TITLED: &str = "<html><head><title>Test Title Page</title></head><body>Hello World</body></html>";
+
+#[test]
+fn may_assert_the_page_title_and_what_it_contains() {
+    browse(html(TITLED), async |app: Application| {
+        app.visit("/")
+            .assert_title("Test Title Page")
+            .assert_title_contains("Title")
+            .await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected the page title to be `Wrong Title`, but it's `Test Title Page`")]
+fn may_fail_when_asserting_a_wrong_page_title() {
+    browse(html(TITLED), async |app: Application| {
+        app.visit("/").assert_title("Wrong Title").await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected the page title to contain `Wrong`, but it's `Test Title Page`")]
+fn may_fail_when_asserting_the_page_title_contains_wrong_text() {
+    browse(html(TITLED), async |app: Application| {
+        app.visit("/").assert_title_contains("Wrong").await;
+    });
+}
+
+#[test]
+fn may_see_text_on_a_page_regardless_of_case_and_whitespace() {
+    browse(
+        html("<p>Hello   <b>World</b></p><p hidden>Secret</p>"),
+        async |app: Application| {
+            app.visit("/")
+                .assert_see("Hello World")
+                .assert_see("hello world")
+                .assert_dont_see("Hello Universe")
+                .assert_dont_see("Secret")
+                .await;
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "expected to see `Hello Universe`, but it isn't on the page or isn't visible")]
+fn may_fail_when_seeing_text_that_is_not_on_the_page() {
+    browse(html("Hello World"), async |app: Application| {
+        app.visit("/").assert_see("Hello Universe").await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected to see `Secret`, but it isn't on the page or isn't visible")]
+fn may_fail_when_seeing_text_that_is_hidden() {
+    browse(
+        html(r#"<p style="display: none">Secret</p>"#),
+        async |app: Application| {
+            app.visit("/").assert_see("Secret").await;
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "expected not to see `Hello World`, but it's on the page")]
+fn may_fail_when_asserting_text_is_not_on_a_page_but_it_is() {
+    browse(html("Hello World"), async |app: Application| {
+        app.visit("/").assert_dont_see("Hello World").await;
+    });
+}
+
+#[test]
+fn keeps_retrying_until_text_that_appears_later_is_seen() {
+    browse(
+        html(
+            r#"<span id="late"></span>
+            <script>setTimeout(() => document.getElementById("late").textContent = "Hello Later", 1200);</script>"#,
+        ),
+        async |app: Application| {
+            app.visit("/").assert_see("Hello Later").await;
+        },
+    );
+}
+
+#[test]
+fn may_assert_text_is_in_a_selector_or_not() {
+    browse(
+        html(
+            r#"<div id="content">Hello World</div><div data-test="many"><span>Hello</span><span>Hello</span></div><p>Elsewhere</p>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .assert_see_in("#content", "Hello World")
+                .assert_see_in("@many", "Hello")
+                .assert_dont_see_in("#content", "Hello Universe")
+                .assert_dont_see_in("#content", "Elsewhere")
+                .await;
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "expected to see `Hello Universe` in `#content`, but it isn't there or isn't visible")]
+fn may_fail_when_asserting_text_is_in_a_selector_but_it_is_not() {
+    browse(
+        html(r#"<div id="content">Hello World</div>"#),
+        async |app: Application| {
+            app.visit("/").assert_see_in("#content", "Hello Universe").await;
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "expected to see `Hello` in `@content`, but it isn't there or isn't visible")]
+fn may_fail_when_the_text_in_a_selector_is_hidden() {
+    browse(
+        html(r#"<div data-test="content"><span hidden>Hello</span><span hidden>Hello</span></div>"#),
+        async |app: Application| {
+            app.visit("/").assert_see_in("@content", "Hello").await;
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "expected not to see `Hello World` in `#content`, but it's there")]
+fn may_fail_when_asserting_text_is_not_in_a_selector_but_it_is() {
+    browse(
+        html(r#"<div id="content">Hello World</div>"#),
+        async |app: Application| {
+            app.visit("/").assert_dont_see_in("#content", "Hello World").await;
+        },
+    );
+}
+
+#[test]
+fn may_assert_anything_or_nothing_is_in_a_selector() {
+    browse(
+        html(r#"<div id="content">Hello World</div><div id="empty">  </div>"#),
+        async |app: Application| {
+            app.visit("/")
+                .assert_see_anything_in("#content")
+                .assert_see_nothing_in("#empty")
+                .await;
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "expected `#empty` to contain some text, but it's empty")]
+fn may_fail_when_asserting_anything_is_in_an_empty_selector() {
+    browse(html(r#"<div id="empty"></div>"#), async |app: Application| {
+        app.visit("/").assert_see_anything_in("#empty").await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected `#content` to be empty, but it contains `Hello World`")]
+fn may_fail_when_asserting_nothing_is_in_a_selector_with_text() {
+    browse(
+        html(r#"<div id="content">Hello World</div>"#),
+        async |app: Application| {
+            app.visit("/").assert_see_nothing_in("#content").await;
+        },
+    );
+}
+
+#[test]
+#[should_panic(
+    expected = "no element matches `h1`. A selector without CSS punctuation matches an id, a name, or text, not a tag: write `:is(h1)` to use it as CSS"
+)]
+fn a_bare_tag_name_that_matches_nothing_hints_at_css() {
+    browse(html("<h1>Dashboard</h1>"), async |app: Application| {
+        app.visit("/").assert_see_in("h1", "Dashboard").await;
+    });
+}
+
+#[test]
+fn the_hinted_css_selector_finds_the_tag() {
+    browse(html("<h1>Dashboard</h1>"), async |app: Application| {
+        app.visit("/").assert_see_in(":is(h1)", "Dashboard").await;
+    });
+}
+
+#[test]
+fn a_bare_word_that_is_no_tag_gets_no_hint() {
+    browse(html("<h1>Dashboard</h1>"), async |app: Application| {
+        let page = app.visit("/").await;
+        let (message, _) = failure(async move {
+            page.assert_see_in("sidebar", "Dashboard").await;
+        })
+        .await;
+        assert!(message.contains("no element matches `sidebar`"), "{message}");
+        assert!(!message.contains(":is("), "{message}");
+    });
+}
+
+#[test]
+fn may_assert_element_count() {
+    browse(
+        html(r#"<div class="item">Item 1</div><div class="item">Item 2</div><div class="item">Item 3</div>"#),
+        async |app: Application| {
+            app.visit("/")
+                .assert_count(".item", 3)
+                .assert_count(".non-existent", 0)
+                .await;
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "expected 2 elements to match `.item`, but 3 do")]
+fn may_fail_when_asserting_an_incorrect_element_count() {
+    browse(
+        html(r#"<div class="item">Item 1</div><div class="item">Item 2</div><div class="item">Item 3</div>"#),
+        async |app: Application| {
+            app.visit("/").assert_count(".item", 2).await;
+        },
+    );
+}
+
+#[test]
+fn assert_count_waits_for_elements_that_appear_later() {
+    browse(
+        html(
+            r#"<ul></ul><script>setTimeout(() => document.querySelector("ul").innerHTML = "<li>1</li><li>2</li>", 800);</script>"#,
+        ),
+        async |app: Application| {
+            app.visit("/").assert_count("ul > li", 2).await;
+        },
+    );
+}
+
+#[test]
+fn may_assert_source_code_is_present_or_missing() {
+    browse(
+        html(r#"<div id="content"><strong>Hello World</strong></div>"#),
+        async |app: Application| {
+            app.visit("/")
+                .assert_source_has(r#"<div id="content"><strong>Hello World</strong></div>"#)
+                .assert_source_missing(r#"<div id="content">Hello Universe</div>"#)
+                .assert_source_in_has("#content", "<strong>Hello World</strong>")
+                .assert_source_in_missing("#content", "<em>Hello World</em>")
+                .await;
+        },
+    );
+}
+
+#[test]
+#[should_panic(
+    expected = "expected the page source to contain `<div id=\"content\">Hello Universe</div>`, but it doesn't"
+)]
+fn may_fail_when_asserting_source_code_is_present_but_it_is_not() {
+    browse(
+        html(r#"<div id="content">Hello World</div>"#),
+        async |app: Application| {
+            app.visit("/")
+                .assert_source_has(r#"<div id="content">Hello Universe</div>"#)
+                .await;
+        },
+    );
+}
+
+#[test]
+#[should_panic(
+    expected = "expected the page source not to contain `<div id=\"content\">Hello World</div>`, but it does"
+)]
+fn may_fail_when_asserting_source_code_is_missing_but_it_is_not() {
+    browse(
+        html(r#"<div id="content">Hello World</div>"#),
+        async |app: Application| {
+            app.visit("/")
+                .assert_source_missing(r#"<div id="content">Hello World</div>"#)
+                .await;
+        },
+    );
+}
+
+#[test]
+#[should_panic(
+    expected = "expected the source of `#content` to contain `<strong>Hello World</strong>`, but it doesn't"
+)]
+fn may_fail_when_asserting_source_code_is_present_within_a_selector_but_it_is_not() {
+    browse(
+        html(r#"<div id="content">Hello World</div>"#),
+        async |app: Application| {
+            app.visit("/")
+                .assert_source_in_has("#content", "<strong>Hello World</strong>")
+                .await;
+        },
+    );
+}
+
+#[test]
+#[should_panic(
+    expected = "expected the source of `#content` not to contain `<strong>Hello World</strong>`, but it does"
+)]
+fn may_fail_when_asserting_source_code_is_missing_within_a_selector_but_it_is_not() {
+    browse(
+        html(r#"<div id="content"><strong>Hello World</strong></div>"#),
+        async |app: Application| {
+            app.visit("/")
+                .assert_source_in_missing("#content", "<strong>Hello World</strong>")
+                .await;
+        },
+    );
+}
+
+#[test]
+fn may_assert_a_link_is_present_or_not() {
+    browse(html(r#"<a href="/about">About Us</a>"#), async |app: Application| {
+        app.visit("/")
+            .assert_see_link("About Us")
+            .assert_dont_see_link("Contact Us")
+            .await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected to see the link `Contact Us`, but it isn't on the page or isn't visible")]
+fn may_fail_when_asserting_a_link_is_present_but_it_is_not() {
+    browse(html(r#"<a href="/about">About Us</a>"#), async |app: Application| {
+        app.visit("/").assert_see_link("Contact Us").await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected not to see the link `About Us`, but it's on the page")]
+fn may_fail_when_asserting_a_link_is_not_present_but_it_is() {
+    browse(html(r#"<a href="/about">About Us</a>"#), async |app: Application| {
+        app.visit("/").assert_dont_see_link("About Us").await;
+    });
+}
+
+#[test]
+fn link_assertions_only_match_links() {
+    browse(
+        html(
+            r#"<ol><li>Shipping</li><li><a href="/account"><span>Account</span></a></li><li><span role="link">Help</span></li></ol>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .assert_dont_see_link("Shipping")
+                .assert_see_link("Account")
+                .assert_see_link("Help")
+                .await;
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "expected to see the link `Shipping`, but it isn't on the page or isn't visible")]
+fn may_fail_when_asserting_plain_text_is_a_link() {
+    browse(html(r#"<p>Shipping</p>"#), async |app: Application| {
+        app.visit("/").assert_see_link("Shipping").await;
+    });
+}
+
+#[test]
+fn the_content_of_a_closed_details_element_isnt_visible() {
+    browse(
+        html(r#"<details id="more"><summary>More</summary><p id="secret">Hidden until opened</p></details>"#),
+        async |app: Application| {
+            app.visit("/")
+                .assert_see("More")
+                .assert_dont_see("Hidden until opened")
+                .assert_missing("#secret")
+                .click("More")
+                .assert_see("Hidden until opened")
+                .assert_visible("#secret")
+                .await;
+        },
+    );
+}
+
+#[test]
+fn may_assert_element_attributes() {
+    browse(
+        html(
+            r#"<div id="content" class="container main-content" data-role="main" aria-label="Main content">Hello World</div>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .assert_attribute("#content", "id", "content")
+                .assert_attribute("#content", "data-role", "main")
+                .assert_attribute("#content", "aria-label", "Main content")
+                .assert_aria_attribute("#content", "label", "Main content")
+                .assert_data_attribute("#content", "role", "main")
+                .assert_attribute_missing("#content", "title")
+                .assert_attribute_contains("#content", "class", "main-content")
+                .assert_attribute_contains("#content", "class", "container")
+                .assert_attribute_doesnt_contain("#content", "class", "secondary-content")
+                .assert_attribute_doesnt_contain("#content", "title", "any-value")
+                .await;
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "expected `#content` to have `data-role` set to `secondary`, but it's `main`")]
+fn may_fail_when_asserting_an_attribute_value_but_it_differs() {
+    browse(
+        html(r#"<div id="content" data-role="main">Hello World</div>"#),
+        async |app: Application| {
+            app.visit("/")
+                .assert_attribute("#content", "data-role", "secondary")
+                .await;
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "expected `#content` to have `data-role` set to `main`, but it's missing")]
+fn may_fail_when_asserting_an_attribute_value_but_it_is_missing() {
+    browse(
+        html(r#"<div id="content">Hello World</div>"#),
+        async |app: Application| {
+            app.visit("/").assert_data_attribute("#content", "role", "main").await;
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "expected `#content` not to have `data-role`, but it's `main`")]
+fn may_fail_when_asserting_an_attribute_is_missing_but_it_has_it() {
+    browse(
+        html(r#"<div id="content" data-role="main">Hello World</div>"#),
+        async |app: Application| {
+            app.visit("/").assert_attribute_missing("#content", "data-role").await;
+        },
+    );
+}
+
+#[test]
+#[should_panic(
+    expected = "expected `class` of `#content` to contain `secondary-content`, but it's `container main-content`"
+)]
+fn may_fail_when_asserting_an_attribute_contains_a_value_but_it_does_not() {
+    browse(
+        html(r#"<div id="content" class="container main-content">Hello</div>"#),
+        async |app: Application| {
+            app.visit("/")
+                .assert_attribute_contains("#content", "class", "secondary-content")
+                .await;
+        },
+    );
+}
+
+#[test]
+#[should_panic(
+    expected = "expected `class` of `#content` not to contain `main-content`, but it's `container main-content`"
+)]
+fn may_fail_when_asserting_an_attribute_does_not_contain_a_value_but_it_does() {
+    browse(
+        html(r#"<div id="content" class="container main-content">Hello</div>"#),
+        async |app: Application| {
+            app.visit("/")
+                .assert_attribute_doesnt_contain("#content", "class", "main-content")
+                .await;
+        },
+    );
+}
+
+const VISIBILITY: &str =
+    r#"<div id="visible">Visible Element</div><div id="hidden" style="display: none;">Hidden Element</div>"#;
+
+#[test]
+fn may_assert_elements_are_visible_missing_present_or_not() {
+    browse(html(VISIBILITY), async |app: Application| {
+        app.visit("/")
+            .assert_visible("#visible")
+            .assert_present("#visible")
+            .assert_present("#hidden")
+            .assert_missing("#hidden")
+            .assert_missing("#non-existent")
+            .assert_not_present("#non-existent")
+            .await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected `#hidden` to be visible, but it isn't")]
+fn may_fail_when_asserting_an_element_is_visible_but_it_is_not() {
+    browse(html(VISIBILITY), async |app: Application| {
+        app.visit("/").assert_visible("#hidden").await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected `#non-existent` to be on the page, but it isn't")]
+fn may_fail_when_asserting_an_element_is_present_but_it_is_not() {
+    browse(html(VISIBILITY), async |app: Application| {
+        app.visit("/").assert_present("#non-existent").await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected `#visible` not to be on the page, but it is")]
+fn may_fail_when_asserting_an_element_is_not_present_but_it_is() {
+    browse(html(VISIBILITY), async |app: Application| {
+        app.visit("/").assert_not_present("#visible").await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected `#visible` not to be visible, but it is")]
+fn may_fail_when_asserting_an_element_is_missing_but_it_is_visible() {
+    browse(html(VISIBILITY), async |app: Application| {
+        app.visit("/").assert_missing("#visible").await;
+    });
+}
+
+#[test]
+fn may_assert_checkboxes_are_checked_or_not() {
+    browse(
+        html(
+            r#"<input data-test="terms" type="checkbox" name="terms" checked>
+            <input type="checkbox" name="news">
+            <input type="checkbox" name="color" value="red" checked><input type="checkbox" name="color" value="blue">"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .assert_checked("@terms")
+                .assert_not_checked("news")
+                .assert_checked("input[name=color][value=red]")
+                .assert_not_checked("input[name=color][value=blue]")
+                .await;
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "expected `@terms` to be checked, but it isn't")]
+fn may_fail_when_asserting_a_checkbox_is_checked_but_it_is_not() {
+    browse(
+        html(r#"<input data-test="terms" type="checkbox" name="terms">"#),
+        async |app: Application| {
+            app.visit("/").assert_checked("@terms").await;
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "expected `terms` not to be checked, but it is")]
+fn may_fail_when_asserting_a_checkbox_is_not_checked_but_it_is() {
+    browse(
+        html(r#"<input type="checkbox" name="terms" checked>"#),
+        async |app: Application| {
+            app.visit("/").assert_not_checked("terms").await;
+        },
+    );
+}
+
+const LABELLED: &str = r#"<label><input type="checkbox" name="topics" value="birds" checked> Birds</label>
+<label><input type="checkbox" name="topics" value="plants"> Plants</label>
+<label for="city">City</label><input id="city" name="town" value="Lisbon">
+<p id="note">Not a checkbox</p>"#;
+
+#[test]
+fn may_assert_fields_found_by_their_labels_text() {
+    browse(html(LABELLED), async |app: Application| {
+        app.visit("/")
+            .assert_checked("Birds")
+            .assert_not_checked("Plants")
+            .assert_value("City", "Lisbon")
+            .check("Plants")
+            .assert_checked("Plants")
+            .await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected `Birds` not to be checked, but it is")]
+fn may_fail_when_asserting_a_checkbox_found_by_its_label_is_not_checked_but_it_is() {
+    browse(html(LABELLED), async |app: Application| {
+        app.visit("/").assert_not_checked("Birds").await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "`#note` isn't a checkbox or radio button")]
+fn may_fail_when_asserting_that_something_other_than_a_checkbox_is_not_checked() {
+    browse(html(LABELLED), async |app: Application| {
+        app.visit("/").assert_not_checked("#note").await;
+    });
+}
+
+#[test]
+fn may_assert_a_checkbox_is_indeterminate() {
+    browse(
+        html(
+            r#"<input type="checkbox" name="terms" id="terms"><script>document.getElementById("terms").indeterminate = true;</script>"#,
+        ),
+        async |app: Application| {
+            app.visit("/").assert_indeterminate("terms").await;
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "expected `terms` to be indeterminate, but it isn't")]
+fn may_fail_when_asserting_a_checkbox_is_indeterminate_but_it_is_not() {
+    browse(
+        html(r#"<input type="checkbox" name="terms">"#),
+        async |app: Application| {
+            app.visit("/").assert_indeterminate("terms").await;
+        },
+    );
+}
+
+const RADIOS: &str = r#"<input type="radio" name="color" value="red" checked><input type="radio" name="color" value="blue">
+    <input type="radio" data-testid="shade" name="shade" value="light"><input type="radio" data-testid="shade" name="shade" value="dark" checked>
+    <input type="radio" name="size" value="small"><input type="radio" name="size" value="large">"#;
+
+#[test]
+fn may_assert_radio_buttons_are_selected_or_not() {
+    browse(html(RADIOS), async |app: Application| {
+        app.visit("/")
+            .assert_radio_selected("color", "red")
+            .assert_radio_selected("@shade", "dark")
+            .assert_radio_not_selected("size")
+            .await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected the radio button `color` with the value `blue` to be selected, but it isn't")]
+fn may_fail_when_asserting_a_radio_is_selected_but_it_is_not() {
+    browse(html(RADIOS), async |app: Application| {
+        app.visit("/").assert_radio_selected("color", "blue").await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected no radio button in `color` to be selected, but one is")]
+fn may_fail_when_asserting_no_radio_is_selected_but_one_is() {
+    browse(html(RADIOS), async |app: Application| {
+        app.visit("/").assert_radio_not_selected("color").await;
+    });
+}
+
+const COUNTRY: &str = r#"<select name="country" id="country">
+        <option value="us">United States</option>
+        <option value="ca" selected>Canada</option>
+        <option value="mx">Mexico</option>
+    </select>"#;
+
+#[test]
+fn may_assert_a_select_box_has_a_value_selected_or_not() {
+    browse(html(COUNTRY), async |app: Application| {
+        app.visit("/")
+            .assert_selected("country", "ca")
+            .assert_not_selected("country", "us")
+            .assert_not_selected("country", "mx")
+            .await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected `us` to be selected in `country`, but `ca` is")]
+fn may_fail_when_asserting_a_select_box_has_a_value_selected_but_it_does_not() {
+    browse(html(COUNTRY), async |app: Application| {
+        app.visit("/").assert_selected("country", "us").await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected `ca` not to be selected in `country`, but it is")]
+fn may_fail_when_asserting_a_select_box_does_not_have_a_value_selected_but_it_does() {
+    browse(html(COUNTRY), async |app: Application| {
+        app.visit("/").assert_not_selected("country", "ca").await;
+    });
+}
+
+const VALUES: &str = r#"<input id="name" value="John Doe">
+    <textarea id="description">Product description</textarea>
+    <select id="category"><option value="electronics" selected>Electronics</option><option value="books">Books</option></select>"#;
+
+#[test]
+fn may_assert_fields_have_a_value_or_not() {
+    browse(html(VALUES), async |app: Application| {
+        app.visit("/")
+            .assert_value("#name", "John Doe")
+            .assert_value("#description", "Product description")
+            .assert_value("#category", "electronics")
+            .assert_value_is_not("#name", "Jane Doe")
+            .assert_value_is_not("#description", "Another description")
+            .assert_value_is_not("#category", "books")
+            .await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected `#name` to have the value `Jane Doe`, but it has `John Doe`")]
+fn may_fail_when_asserting_a_field_has_a_value_but_it_does_not() {
+    browse(html(VALUES), async |app: Application| {
+        app.visit("/").assert_value("#name", "Jane Doe").await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected `#name` not to have the value `John Doe`, but it does")]
+fn may_fail_when_asserting_a_field_does_not_have_a_value_but_it_does() {
+    browse(html(VALUES), async |app: Application| {
+        app.visit("/").assert_value_is_not("#name", "John Doe").await;
+    });
+}
+
+#[test]
+fn may_assert_fields_and_buttons_are_enabled_or_disabled() {
+    browse(
+        html(
+            r#"<input name="name"><textarea name="description"></textarea><select name="category"></select>
+            <input name="locked" disabled><textarea name="notes" disabled></textarea><select name="tier" disabled></select>
+            <fieldset disabled><input name="inside"></fieldset>
+            <button>Submit</button><input type="submit" value="Save"><input type="button" value="Cancel">
+            <button disabled>Delete</button><input type="submit" value="Archive" disabled><span role="button" aria-disabled="true">Share</span>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .assert_enabled("name")
+                .assert_enabled("description")
+                .assert_enabled("category")
+                .assert_disabled("locked")
+                .assert_disabled("notes")
+                .assert_disabled("tier")
+                .assert_disabled("inside")
+                .assert_button_enabled("Submit")
+                .assert_button_enabled("Save")
+                .assert_button_enabled("Cancel")
+                .assert_button_disabled("Delete")
+                .assert_button_disabled("Archive")
+                .assert_button_disabled("Share")
+                .await;
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "expected `name` to be enabled, but it's disabled")]
+fn may_fail_when_asserting_a_field_is_enabled_but_it_is_disabled() {
+    browse(html(r#"<input name="name" disabled>"#), async |app: Application| {
+        app.visit("/").assert_enabled("name").await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected `name` to be disabled, but it's enabled")]
+fn may_fail_when_asserting_a_field_is_disabled_but_it_is_enabled() {
+    browse(html(r#"<input name="name">"#), async |app: Application| {
+        app.visit("/").assert_disabled("name").await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected `Submit` to be enabled, but it's disabled")]
+fn may_fail_when_asserting_a_button_is_enabled_but_it_is_disabled() {
+    browse(html("<button disabled>Submit</button>"), async |app: Application| {
+        app.visit("/").assert_button_enabled("Submit").await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected `Submit` to be disabled, but it's enabled")]
+fn may_fail_when_asserting_a_button_is_disabled_but_it_is_enabled() {
+    browse(html("<button>Submit</button>"), async |app: Application| {
+        app.visit("/").assert_button_disabled("Submit").await;
+    });
+}
+
+#[test]
+fn assert_button_enabled_waits_for_a_button_that_a_script_enables() {
+    browse(
+        html(
+            r#"<button disabled>Submit</button><script>setTimeout(() => document.querySelector("button").disabled = false, 800);</script>"#,
+        ),
+        async |app: Application| {
+            app.visit("/").assert_button_enabled("Submit").await;
+        },
+    );
+}
+
+#[test]
+fn the_page_source_doesnt_show_the_mark_a_step_leaves_on_its_element() {
+    browse(
+        html(r#"<button type="button" id="toggle">Toggle</button>"#),
+        async |app: Application| {
+            let page = app.visit("/").await;
+            page.click("#toggle")
+                .assert_source_has(r#"<button type="button" id="toggle">Toggle</button>"#)
+                .assert_source_in_has(":is(body)", r#"<button type="button" id="toggle">Toggle</button>"#)
+                .assert_source_in_missing(":is(body)", "data-laravel-browser")
+                .await;
+            assert!(!page.content().await.contains("data-laravel-browser"));
+        },
+    );
+}
+
+#[test]
+fn a_button_assertion_leaves_the_page_unchanged() {
+    browse(
+        html(r#"<button type="button" id="toggle">Toggle</button>"#),
+        async |app: Application| {
+            let page = app.visit("/").await;
+            page.assert_button_enabled("Toggle").await;
+            assert_eq!(page.attribute("#toggle", "data-laravel-browser").await, None);
+        },
+    );
+}
+
+const FOCUS: &str = r#"<input type="text" name="firstname" id="firstname" data-test="firstname" autofocus>
+    <input type="text" name="lastname" id="lastname" data-test="lastname">
+    <button type="button" autofocus>Save changes</button><button type="button">Cancel</button>"#;
+
+#[test]
+fn may_assert_an_element_is_focused_or_not() {
+    browse(
+        html(
+            r#"<input type="text" name="firstname" data-test="firstname" autofocus><input type="text" data-test="lastname">"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .assert_focused("@firstname")
+                .assert_not_focused("@lastname")
+                .await;
+        },
+    );
+}
+
+#[test]
+fn may_assert_an_element_selected_by_text_is_focused() {
+    browse(
+        html(r#"<button type="button" autofocus>Save changes</button><button type="button">Cancel</button>"#),
+        async |app: Application| {
+            app.visit("/")
+                .assert_focused("Save changes")
+                .assert_not_focused("Cancel")
+                .await;
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "expected `@lastname` to be focused, but it isn't")]
+fn may_fail_when_asserting_an_element_is_focused_but_it_is_not() {
+    browse(html(FOCUS), async |app: Application| {
+        app.visit("/").assert_focused("@lastname").await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected `@firstname` not to be focused, but it is")]
+fn may_fail_when_asserting_an_element_is_not_focused_but_it_is() {
+    browse(
+        html(r#"<input type="text" name="firstname" data-test="firstname" autofocus>"#),
+        async |app: Application| {
+            app.visit("/").assert_not_focused("@firstname").await;
+        },
+    );
+}
+
+#[test]
+fn may_assert_javascript_expressions_evaluate_to_values() {
+    browse(
+        html(
+            r#"<div id="content" data-count="42" data-value="2.5">Hello World</div>
+            <ul id="list"><li>Item 1</li><li>Item 2</li><li>Item 3</li></ul>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .assert_script("document.querySelector('#content').textContent === 'Hello World'", true)
+                .assert_script("document.querySelector('#content').textContent", "Hello World")
+                .assert_script(
+                    "parseInt(document.querySelector('#content').getAttribute('data-count'))",
+                    42,
+                )
+                .assert_script(
+                    "parseFloat(document.querySelector('#content').getAttribute('data-value'))",
+                    2.5,
+                )
+                .assert_script("document.querySelector('#non-existent')", ())
+                .assert_script(
+                    "\n    Array.from(document.querySelectorAll('#list li')).map(el => el.textContent)\n",
+                    ["Item 1", "Item 2", "Item 3"],
+                )
+                .assert_script("() => document.title", "")
+                .assert_script("return 1 + 1", 2)
+                .await;
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "expected the script to return `true`, but it returned `false`")]
+fn may_fail_when_a_javascript_expression_evaluates_to_false() {
+    browse(
+        html(r#"<div id="content">Hello World</div>"#),
+        async |app: Application| {
+            app.visit("/")
+                .assert_script(
+                    "document.querySelector('#content').textContent === 'Hello Universe'",
+                    true,
+                )
+                .await;
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "expected the script to return `\"Hello Universe\"`, but it returned `\"Hello World\"`")]
+fn may_fail_when_a_javascript_expression_does_not_evaluate_to_the_expected_value() {
+    browse(
+        html(r#"<div id="content">Hello World</div>"#),
+        async |app: Application| {
+            app.visit("/")
+                .assert_script("document.querySelector('#content').textContent", "Hello Universe")
+                .await;
+        },
+    );
+}
+
+#[test]
+fn asserts_that_a_clean_page_has_no_console_logs_or_javascript_errors() {
+    browse(html("<div>Clean</div>"), async |app: Application| {
+        app.visit("/")
+            .assert_see("Clean")
+            .assert_no_console_logs()
+            .assert_no_javascript_errors()
+            .await;
+    });
+}
+
+#[test]
+fn assert_no_console_logs_fails_on_a_new_tab_that_logs() {
+    browse(
+        routes(|route| {
+            route.get("/", || async { Html(r#"<a href="/log" target="_blank">Open</a>"#) });
+            route.get("/log", || async {
+                Html(r#"<script>console.log("Hello from the new tab");</script><div>Logged</div>"#)
+            });
+        }),
+        async |app: Application| {
+            let page = app.visit("/").click("Open").assert_see("Logged").await;
+            let (message, _) = failure(page.assert_no_console_logs()).await;
+            assert!(message.contains("Hello from the new tab"), "{message}");
+        },
+    );
+}
+
+#[test]
+fn assert_no_console_logs_fails_on_a_page_that_logs() {
+    browse(
+        html(r#"<script>console.log("Hello, World!");</script><div>Logged</div>"#),
+        async |app: Application| {
+            let page = app.visit("/").await;
+            page.assert_see("Logged").await;
+            let (message, elapsed) = failure(async move {
+                page.assert_no_console_logs().await;
+            })
+            .await;
+            assert!(
+                message.contains(
+                    "the browser step `assert_no_console_logs()` failed: expected no console messages, but found 1:"
+                ),
+                "{message}"
+            );
+            assert!(message.contains("Hello, World!"), "{message}");
+            assert!(elapsed.as_secs_f64() < 4.0, "the assertion took {elapsed:?}");
+        },
+    );
+}
+
+#[test]
+fn assert_no_console_logs_keeps_logs_across_navigation() {
+    browse(
+        routes(|route| {
+            route.get("/first", || async {
+                Html(r#"<script>console.log("Hello from first page");</script><div>first</div>"#)
+            });
+            route.get("/second", || async { Html("<div>second</div>") });
+        }),
+        async |app: Application| {
+            let page = app.visit("/first").await;
+            page.navigate("/second").assert_see("second").await;
+            let (message, _) = failure(async move {
+                page.assert_no_console_logs().await;
+            })
+            .await;
+            assert!(message.contains("but found 1:"), "{message}");
+            assert!(message.contains("Hello from first page"), "{message}");
+        },
+    );
+}
+
+#[test]
+fn assert_no_javascript_errors_fails_on_a_page_that_throws() {
+    browse(
+        html("<script>wqd,s;</script><div>Thrown</div>"),
+        async |app: Application| {
+            let page = app.visit("/").await;
+            page.assert_see("Thrown").await;
+            let (message, elapsed) = failure(async move {
+                page.assert_no_javascript_errors().await;
+            })
+            .await;
+            assert!(
+                message.contains(
+                    "the browser step `assert_no_javascript_errors()` failed: expected no JavaScript errors, but found 1:"
+                ),
+                "{message}"
+            );
+            assert!(message.contains("wqd is not defined"), "{message}");
+            assert!(elapsed.as_secs_f64() < 4.0, "the assertion took {elapsed:?}");
+        },
+    );
+}
+
+#[test]
+fn assert_no_javascript_errors_fails_on_an_unhandled_promise_rejection() {
+    browse(
+        html(r#"<script>Promise.reject(new Error("Unhandled promise rejection"));</script><div>Rejected</div>"#),
+        async |app: Application| {
+            let page = app.visit("/").await;
+            page.assert_see("Rejected").await;
+            let (message, _) = failure(async move {
+                page.assert_no_javascript_errors().await;
+            })
+            .await;
+            assert!(message.contains("but found 1:"), "{message}");
+            assert!(message.contains("Unhandled promise rejection"), "{message}");
+        },
+    );
+}
+
+#[test]
+fn assert_no_javascript_errors_keeps_errors_across_navigation() {
+    browse(
+        routes(|route| {
+            route.get("/first", || async { Html("<script>wqd,s;</script><div>first</div>") });
+            route.get("/second", || async { Html("<div>second</div>") });
+        }),
+        async |app: Application| {
+            let page = app.visit("/first").await;
+            page.navigate("/second").assert_see("second").await;
+            let (message, _) = failure(async move {
+                page.assert_no_javascript_errors().await;
+            })
+            .await;
+            assert!(message.contains("but found 1:"), "{message}");
+            assert!(message.contains("wqd is not defined"), "{message}");
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "expected no JavaScript errors, but found 1:")]
+fn assert_no_javascript_errors_fails_on_a_thrown_error() {
+    browse(
+        html(r#"<div><h1>Smoke Test</h1><script>throw new Error("This is a JavaScript error.");</script></div>"#),
+        async |app: Application| {
+            app.visit("/")
+                .assert_see("Smoke Test")
+                .assert_no_javascript_errors()
+                .await;
+        },
+    );
+}
+
+#[test]
+fn enabled_and_disabled_assertions_check_the_field_a_label_names() {
+    browse(
+        html(r#"<label for="nick">Nick</label><input id="nick" disabled><label>Email <input></label>"#),
+        async |app: Application| {
+            let page = app.visit("/").assert_disabled("Nick").assert_enabled("Email").await;
+            let (message, _) = crate::browser_support::failure(page.assert_enabled("Nick")).await;
+
+            assert!(
+                message.contains("expected `Nick` to be enabled, but it's disabled"),
+                "{message}"
+            );
+        },
+    );
+}
+
+#[test]
+fn a_control_is_disabled_when_an_element_around_it_says_so() {
+    browse(
+        html(
+            r#"<div role="group" aria-disabled="true">
+                <button id="inside">Inside</button>
+                <div aria-disabled="false"><button id="exception">Exception</button></div>
+            </div>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .assert_disabled("inside")
+                .assert_button_disabled("Inside")
+                .assert_enabled("exception")
+                .await;
+        },
+    );
+}
+
+#[test]
+fn text_and_elements_in_an_open_shadow_root_are_seen() {
+    browse(
+        html(
+            r#"<div id="host"><template shadowrootmode="open"><p data-test="words">Shadow words</p><slot></slot></template><b>Slotted words</b></div>"#,
+        ),
+        async |app: Application| {
+            let page = app
+                .visit("/")
+                .assert_see("Shadow words")
+                .assert_see("Slotted words")
+                .assert_see_in("#host", "Shadow words")
+                .assert_visible("@words")
+                .assert_count("@words", 1)
+                .await;
+            let (message, _) = crate::browser_support::failure(page.assert_dont_see("Shadow words")).await;
+
+            assert!(message.contains("expected not to see `Shadow words`"), "{message}");
+        },
+    );
+}
+
+#[test]
+fn an_element_without_a_box_of_its_own_is_as_visible_as_its_content() {
+    browse(
+        html(
+            r#"<style>.contents { display: contents; }</style>
+            <div id="shown" class="contents">Shown words</div>
+            <div id="nested" class="contents"><p>Nested words</p></div>
+            <div id="empty" class="contents"></div>
+            <div style="visibility: hidden"><div id="invisible" class="contents">Invisible words</div></div>
+            <div style="display: none"><div id="hidden" class="contents">Hidden words</div></div>
+            <div id="host" class="contents"><template shadowrootmode="open">Root words<slot></slot></template></div>"#,
+        ),
+        async |app: Application| {
+            let page = app
+                .visit("/")
+                .assert_see("Shown words")
+                .assert_visible("#shown")
+                .assert_visible("#nested")
+                .assert_visible("#host")
+                .assert_missing("#empty")
+                .assert_missing("#invisible")
+                .assert_missing("#hidden")
+                .assert_dont_see("Invisible words")
+                .assert_dont_see("Hidden words")
+                .await;
+            let (message, _) = crate::browser_support::failure(page.assert_dont_see("Shown words")).await;
+
+            assert!(message.contains("expected not to see `Shown words`"), "{message}");
+        },
+    );
+}
+
+#[test]
+fn checked_assertions_read_custom_checkboxes_switches_and_radios() {
+    browse(
+        html(
+            r#"<button role="checkbox" aria-checked="false" id="terms" onclick="this.ariaChecked = this.ariaChecked !== 'true'">Terms</button>
+            <button role="switch" aria-checked="true" id="alerts">Alerts</button>
+            <button role="checkbox" aria-checked="mixed" id="all">All</button>
+            <button role="radio" aria-checked="true" name="size" value="s">S</button>
+            <button role="radio" aria-checked="false" name="size" value="m">M</button>
+            <button role="radio" aria-checked="false" name="color" value="red">Red</button>"#,
+        ),
+        async |app: Application| {
+            let page = app
+                .visit("/")
+                .assert_not_checked("terms")
+                .check("terms")
+                .assert_checked("terms")
+                .uncheck("terms")
+                .assert_not_checked("terms")
+                .assert_checked("alerts")
+                .assert_indeterminate("all")
+                .assert_radio_selected("size", "s")
+                .assert_radio_not_selected("color")
+                .await;
+
+            for steps in [
+                page.assert_checked("terms"),
+                page.assert_not_checked("alerts"),
+                page.assert_radio_selected("size", "m"),
+                page.assert_radio_not_selected("size"),
+            ] {
+                let (message, _) = crate::browser_support::failure(steps).await;
+
+                assert!(message.contains("expected"), "{message}");
+            }
+        },
+    );
+}
+
+#[test]
+fn focus_assertions_check_the_field_a_label_names() {
+    browse(
+        html(
+            r#"<label for="nick">Nick</label><input id="nick"><label for="email">Email</label><input id="email">
+            <label>Terms <span id="help" tabindex="0">Help</span><input type="checkbox"></label>"#,
+        ),
+        async |app: Application| {
+            let page = app
+                .visit("/")
+                .execute("nick.focus()")
+                .assert_focused("Nick")
+                .assert_not_focused("Email")
+                .await;
+            let (message, _) = failure(page.assert_not_focused("Nick")).await;
+            assert!(
+                message.contains("expected `Nick` not to be focused, but it is"),
+                "{message}"
+            );
+
+            page.execute("help.focus()").assert_focused("#help").await;
+        },
+    );
+}
+
+#[test]
+fn may_fail_when_asserting_a_radio_found_by_its_label_is_not_selected_but_it_is() {
+    browse(
+        html(
+            r#"<label><input type="radio" name="color" value="red" checked> Red</label>
+            <label><input type="radio" name="color" value="blue"> Blue</label>"#,
+        ),
+        async |app: Application| {
+            let page = app.visit("/").assert_radio_not_selected("Blue").await;
+            let (message, _) = failure(page.assert_radio_not_selected("Red")).await;
+
+            assert!(
+                message.contains("expected no radio button in `Red` to be selected, but one is"),
+                "{message}"
+            );
+        },
+    );
+}
+
+#[test]
+fn selected_assertions_check_every_option_of_a_multiple_select_box() {
+    browse(
+        html(
+            r#"<select id="roles" multiple>
+                <option value="admin">Admin</option><option value="editor" selected>Editor</option><option value="author" selected>Author</option>
+            </select>
+            <select id="tags" multiple><option value="new">New</option></select>"#,
+        ),
+        async |app: Application| {
+            let page = app
+                .visit("/")
+                .assert_selected("roles", "editor")
+                .assert_selected("roles", "author")
+                .assert_not_selected("roles", "admin")
+                .assert_not_selected("tags", "new")
+                .await;
+
+            for (steps, expected) in [
+                (
+                    page.assert_not_selected("roles", "author"),
+                    "expected `author` not to be selected in `roles`, but it is",
+                ),
+                (
+                    page.assert_selected("roles", "admin"),
+                    "expected `admin` to be selected in `roles`, but `editor`, `author` are",
+                ),
+                (
+                    page.assert_selected("tags", "new"),
+                    "expected `new` to be selected in `tags`, but nothing is",
+                ),
+            ] {
+                let (message, _) = failure(steps).await;
+
+                assert!(message.contains(expected), "{message}");
+            }
+        },
+    );
+}
+
+#[test]
+fn text_assertions_leave_out_hidden_text_inside_a_visible_element() {
+    browse(
+        html(
+            r#"<p id="attribute">Total <span hidden>x</span>due</p>
+            <p>Paid <span style="display: none">x</span>today</p>
+            <p>Sent <span style="visibility: hidden">x</span>back</p>
+            <p>Kept <span style="display: contents">right</span> here</p>
+            <div style="visibility: hidden">Concealed <b style="visibility: visible">Revealed</b></div>
+            <details><summary>More</summary>Folded words <i>and others</i></details>"#,
+        ),
+        async |app: Application| {
+            let page = app
+                .visit("/")
+                .assert_see("Total due")
+                .assert_see_in("#attribute", "Total due")
+                .assert_see("Paid today")
+                .assert_see("Sent back")
+                .assert_see("Kept right here")
+                .assert_see("Revealed")
+                .assert_see("More")
+                .assert_dont_see("xdue")
+                .assert_dont_see("xtoday")
+                .assert_dont_see("xback")
+                .assert_dont_see("Concealed")
+                .assert_dont_see("Folded words")
+                .await;
+
+            let (message, _) = failure(page.assert_dont_see("Total due")).await;
+            assert!(message.contains("expected not to see `Total due`"), "{message}");
+
+            let (message, _) = failure(page.assert_see("xdue")).await;
+            assert!(message.contains("expected to see `xdue`"), "{message}");
+
+            let (message, _) = failure(page.assert_dont_see_in("#attribute", "xdue")).await;
+            assert!(
+                message.contains("expected not to see `xdue` in `#attribute`"),
+                "{message}"
+            );
+
+            page.execute("document.querySelector('details').open = true")
+                .assert_see("Folded words and others")
+                .await;
+        },
+    );
+}
