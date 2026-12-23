@@ -1297,6 +1297,9 @@ These steps use the mouse and the keyboard:
 | Method | What it does |
 | --- | --- |
 | `click(selector)`, `right_click(selector)` | Clicks the element with the left or right mouse button |
+| `middle_click(selector)` | Clicks the element with the middle mouse button, which opens a link in a new tab |
+| `double_click(selector)` | Clicks the element twice in a row |
+| `click_at(selector, x, y)` | Clicks a position in the element, in pixels from its top left corner, such as a point on a map |
 | `press(button)` | Clicks a button or link, such as by its label |
 | `hover(selector)` | Moves the mouse over the element |
 | `drag(from, to)` | Drags one element onto another |

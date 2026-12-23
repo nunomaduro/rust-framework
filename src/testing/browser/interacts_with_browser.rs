@@ -622,10 +622,55 @@ pub trait InteractsWithBrowser: StepsInternals {
         act(self, call("click", &[selector]), selector, Action::Click)
     }
 
+    /// Click the element matching `selector` twice in a row, as a double click.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::prelude::*;
+    /// # async fn test(page: laravel::testing::Page) {
+    /// page.double_click("#title").fill("title", "Hello World").await;
+    /// # }
+    /// ```
+    #[track_caller]
+    fn double_click(self, selector: &str) -> Steps<Self::On> {
+        act(self, call("double_click", &[selector]), selector, Action::DoubleClick)
+    }
+
     /// Click the element matching `selector` with the right mouse button.
     #[track_caller]
     fn right_click(self, selector: &str) -> Steps<Self::On> {
         act(self, call("right_click", &[selector]), selector, Action::RightClick)
+    }
+
+    /// Click the element matching `selector` with the middle mouse button, which opens a link in a
+    /// new tab.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::prelude::*;
+    /// # async fn test(page: laravel::testing::Page) {
+    /// page.middle_click("Open report").assert_tab_count(2).await;
+    /// # }
+    /// ```
+    #[track_caller]
+    fn middle_click(self, selector: &str) -> Steps<Self::On> {
+        act(self, call("middle_click", &[selector]), selector, Action::MiddleClick)
+    }
+
+    /// Click the element matching `selector` at a position, in pixels from its top left corner.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::prelude::*;
+    /// # async fn test(page: laravel::testing::Page) {
+    /// page.click_at("#map", 40, 120).assert_see("Lisbon").await;
+    /// # }
+    /// ```
+    #[track_caller]
+    fn click_at(self, selector: &str, x: u32, y: u32) -> Steps<Self::On> {
+        act(
+            self,
+            format!("click_at({selector:?}, {x}, {y})"),
+            selector,
+            Action::ClickAt(x, y),
+        )
     }
 
     /// Click the button or link matching `button`, such as its label.
