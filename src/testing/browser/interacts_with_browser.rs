@@ -808,6 +808,8 @@ pub trait InteractsWithBrowser: StepsInternals {
     }
 
     /// Resize the browser's viewport to `width` by `height` pixels.
+    ///
+    /// Tabs that open later in the visit get this size too.
     #[track_caller]
     fn resize(self, width: u32, height: u32) -> Steps<Self::On> {
         then(self, format!("resize({width}, {height})"), Kind::Resize(width, height))

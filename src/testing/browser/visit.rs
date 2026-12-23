@@ -48,6 +48,7 @@ pub(super) struct Visit {
 struct State {
     tabs: Vec<Tab>,
     current: String,
+    size: Option<Value>,
     console: Vec<String>,
     errors: Vec<String>,
 }
@@ -69,6 +70,14 @@ impl Visit {
 
     pub(super) fn switch_to(&self, id: &str) {
         id.clone_into(&mut self.state().current);
+    }
+
+    pub(super) fn size(&self) -> Option<Value> {
+        self.state().size.clone()
+    }
+
+    pub(super) fn set_size(&self, size: Value) {
+        self.state().size = Some(size);
     }
 
     pub(super) fn console(&self) -> Vec<String> {
