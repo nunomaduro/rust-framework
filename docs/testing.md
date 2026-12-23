@@ -1308,7 +1308,7 @@ These steps control the browser:
 | --- | --- |
 | `navigate(url)` | Opens another URL |
 | `back()`, `forward()`, `refresh()` | Moves through the browser's history, or reloads the page |
-| `resize(width, height)` | Resizes the page, such as to test your layout at the size of a phone |
+| `resize(width, height)` | Resizes the page and the tabs that open later, such as to test your layout at the size of a phone |
 | `execute(script)` | Runs JavaScript on the page and ignores its value |
 
 <a name="dialogs"></a>

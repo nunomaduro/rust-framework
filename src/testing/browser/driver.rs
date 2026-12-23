@@ -250,6 +250,7 @@ impl Driver {
         let tab = self.tab()?;
         let size = json!({ "width": width, "height": height, "deviceScaleFactor": 0, "mobile": false });
         self.call(&tab, "Emulation.setDeviceMetricsOverride", &size).await?;
+        self.visit.set_size(size);
 
         // The page reads `outerWidth` and `outerHeight` from the window...
         let window = self

@@ -1536,6 +1536,31 @@ fn may_set_the_viewport_size() {
 }
 
 #[test]
+fn a_new_tab_opens_at_the_size_of_the_visit() {
+    let app = routes(|route| {
+        route.get("/", || async {
+            Html(
+                r#"<button onclick="window.open('/tab')">Open</button>
+                <a href="/tab" target="_blank" rel="noopener">Link</a>"#,
+            )
+        });
+        route.get("/tab", || async {
+            Html("<script>const size = [innerWidth, innerHeight];</script>")
+        });
+    });
+    browse(app, async |app: Application| {
+        app.visit("/")
+            .resize(375, 812)
+            .press("Open")
+            .assert_script("size", [375, 812])
+            .switch_to_tab(0)
+            .click("Link")
+            .assert_script("size", [375, 812])
+            .await;
+    });
+}
+
+#[test]
 fn resizing_keeps_the_pixel_ratio_of_the_browser() {
     const ARGUMENTS: &str = "--force-device-scale-factor=2";
 

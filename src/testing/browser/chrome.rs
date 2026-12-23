@@ -345,6 +345,9 @@ impl Chrome {
             return;
         };
 
+        if let Some(size) = visit.size() {
+            self.notify(Some(session), "Emulation.setDeviceMetricsOverride", &size);
+        }
         for (method, params) in [
             ("Inspector.enable", json!({})),
             ("Page.enable", json!({})),
