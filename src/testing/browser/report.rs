@@ -42,12 +42,13 @@ impl Page {
             }
         }
 
-        let reported = self
+        let mut reported: Vec<String> = self
             .context
             .reports()
             .iter()
             .map(|error| format!("{error:#}"))
             .collect();
+        reported.dedup();
         for (heading, items) in [
             ("Console messages", driver.console_messages()),
             ("JavaScript errors", driver.javascript_errors()),

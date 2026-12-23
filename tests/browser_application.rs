@@ -630,6 +630,30 @@ fn a_failed_step_reports_errors_the_application_reported() {
 }
 
 #[test]
+fn a_failed_step_names_a_missing_vite_manifest() {
+    let directory = TempDir::new("vite-manifest");
+    let app = Application::configure()
+        .for_testing(&directory)
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.get("/", || async { laravel::view::vite(["resources/js/app.ts"]) });
+            });
+        })
+        .create();
+    browse(app, async |app: Application| {
+        let page = app.visit("/").refresh().await;
+        let (message, _) = failure(page.assert_see("Welcome")).await;
+        assert_eq!(
+            message
+                .matches("manifest.json` is missing: run `npm run build`")
+                .count(),
+            1,
+            "{message}"
+        );
+    });
+}
+
+#[test]
 fn a_server_error_shows_no_debug_details() {
     let app = routes(|route| {
         route.get("/broken", || async {
