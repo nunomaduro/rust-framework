@@ -1148,6 +1148,31 @@ fn assert_no_broken_images_names_every_image_that_does_not_load() {
 }
 
 #[test]
+fn assert_no_smoke_fails_on_a_broken_image_a_javascript_error_or_a_console_log() {
+    browse(
+        routes(|route| {
+            route.get("/", || async { Html("<p>Clean</p>") });
+            route.get("/image", || async { Html(r#"<img src="/missing.png">"#) });
+            route.get("/error", || async { Html("<script>throw new Error('Boom')</script>") });
+            route.get("/log", || async { Html("<script>console.log('Hello')</script>") });
+        }),
+        async |app: Application| {
+            app.visit("/").assert_no_smoke().await;
+
+            for (path, expected) in [
+                ("/image", "expected every image to load"),
+                ("/error", "expected no JavaScript errors, but found 1:"),
+                ("/log", "expected no console messages, but found 1:"),
+            ] {
+                let (message, _) = failure(app.visit(path).assert_no_smoke()).await;
+                assert!(message.contains(expected), "{message}");
+                assert!(message.contains("browser_assertions.rs:"), "{message}");
+            }
+        },
+    );
+}
+
+#[test]
 fn enabled_and_disabled_assertions_check_the_field_a_label_names() {
     browse(
         html(r#"<label for="nick">Nick</label><input id="nick" disabled><label>Email <input></label>"#),

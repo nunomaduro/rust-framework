@@ -341,6 +341,21 @@ pub trait InteractsWithBrowser: StepsInternals {
         then(self, "assert_no_console_logs()".to_owned(), Kind::ConsoleLogs)
     }
 
+    /// Assert that the page has no broken images, JavaScript errors, or console messages.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::prelude::*;
+    /// # async fn test(app: Application) {
+    /// app.visit("/").assert_see("Welcome").assert_no_smoke().await;
+    /// # }
+    /// ```
+    #[track_caller]
+    fn assert_no_smoke(self) -> Steps<Self::On> {
+        self.assert_no_broken_images()
+            .assert_no_javascript_errors()
+            .assert_no_console_logs()
+    }
+
     /// Assert that a JavaScript `confirm` or `prompt` dialog that says `message` is open.
     #[track_caller]
     fn assert_dialog_opened(self, message: &str) -> Steps<Self::On> {

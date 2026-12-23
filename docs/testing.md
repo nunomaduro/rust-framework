@@ -1529,6 +1529,12 @@ app.visit("/")
 
 These two assertions check only what has happened so far and don't wait, so place them after an assertion that waits for the page to finish its work.
 
+To make both checks at once, and to check that every image on the page loads, use `assert_no_smoke`:
+
+```rust
+app.visit("/").assert_see("Welcome").assert_no_smoke().await;
+```
+
 <a name="failures-and-debugging"></a>
 ### Failures and debugging
 
