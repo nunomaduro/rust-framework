@@ -405,16 +405,24 @@ impl Driver {
     }
 
     pub(super) async fn execute(&self, source: &str) -> Result<(), Failure> {
-        match self.script(source).await {
+        match self.run(source, false).await {
             Err(failure) if failure == TAB_CLOSED => Ok(()),
             result => result.map(drop),
         }
     }
 
     pub(super) async fn script(&self, source: &str) -> Result<Value, Failure> {
+        let result = self.run(source, true).await?;
+
+        Ok(result["value"].clone())
+    }
+
+    async fn run(&self, source: &str, by_value: bool) -> Result<Value, Failure> {
         let source = source.trim();
         if source == "return" || source.starts_with("return ") {
-            return self.eval(&format!("(async () => {{ {source}\n}})()")).await;
+            return self
+                .evaluate(&format!("(async () => {{ {source}\n}})()"), by_value)
+                .await;
         }
 
         // Rename the syntax errors a script throws as it runs, so any other means that nothing ran...
@@ -430,9 +438,9 @@ impl Driver {
             source.trim_end_matches(';')
         );
 
-        match self.eval(&expression).await {
+        match self.evaluate(&expression, by_value).await {
             Err(failure) if failure.starts_with("the script failed: SyntaxError") => {
-                self.eval(&format!("{{ {source}\n}}")).await
+                self.evaluate(&format!("{{ {source}\n}}"), by_value).await
             }
             result => result,
         }
