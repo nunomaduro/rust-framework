@@ -357,13 +357,16 @@ async (name, args) => {
   const withoutMarks = (html) => html.replace(/ data-laravel-browser="\d+"/g, '');
 
   const check = (passes, message) => (passes ? null : fail(message));
+  // The page is `interactive` before its `defer` and module scripts run, and a step could come before their listeners...
+  const checkReady = () =>
+    check(document.readyState === 'complete' || window.__laravelBrowserReady === document, 'the page is still loading');
 
   const operations = {
     ready: () => null,
     // Wait two timer turns, so a navigation from a zero-delay timer has begun...
     settled: async () => {
       await new Promise((resolve) => setTimeout(() => setTimeout(resolve, 0), 0));
-      check(document.readyState !== 'loading', 'the page is still loading');
+      checkReady();
       return state.navigating ? state.since : null;
     },
     downloaded: () => {
@@ -388,7 +391,7 @@ async (name, args) => {
       return [canGo, left];
     },
     traversed: (canGo, left) => {
-      check(document.readyState !== 'loading', 'the page is still loading');
+      checkReady();
       if (state.left !== left) return true;
       return fail(state.navigating ? 'the page is still loading' : "the browser didn't move through its history");
     },

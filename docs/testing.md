@@ -1285,7 +1285,7 @@ page.click("Add to cart").assert_see_in("#cart", "1 item").await;
 page.click("Checkout").assert_path_is("/checkout").await;
 ```
 
-When a click or a key press takes the browser to another page, Laravel also waits for that page before it runs the next step. Steps such as `click` and `press` run only once, so a slow page never receives the same click twice.
+When a click or a key press takes the browser to another page, Laravel also waits for that page and its scripts before it runs the next step. Steps such as `click` and `press` run only once, so a slow page never receives the same click twice.
 
 <a name="interacting-with-the-page"></a>
 ### Interacting with the page

@@ -2099,6 +2099,45 @@ fn a_click_on_an_element_that_ignores_the_mouse_fails() {
     );
 }
 
+/// A page has its elements before it runs its `defer` and module scripts, as Vite's are.
+#[test]
+fn a_step_after_a_navigation_waits_for_the_scripts_of_the_page() {
+    browse(
+        routes(|route| {
+            route.get("/", || async {
+                Html(r#"<a href="/edit">Edit</a><form action="/edit"><input name="title"></form>"#)
+            });
+            route.get("/edit", || async {
+                let page = r#"<script type="module" src="/edit.js"></script>
+                    <input id="body"><button id="save">Save</button><p id="state"></p><a href="/">Home</a>"#;
+                ([("cache-control", "no-store")], Html(page))
+            });
+            route.get("/edit.js", || async {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                let script = "document.getElementById('body').value = 'Saved';
+                    document.getElementById('save').onclick = () => (document.getElementById('state').textContent = 'Done');";
+                ([("content-type", "text/javascript"), ("cache-control", "no-store")], script)
+            });
+        }),
+        async |app: Application| {
+            let page = app.visit("/").click("Edit").await;
+            page.append("body", " text")
+                .assert_value("body", "Saved text")
+                .press("Save")
+                .assert_see("Done")
+                .await;
+
+            page.click("Home")
+                .keys("title", "Enter")
+                .press("Save")
+                .assert_see("Done")
+                .await;
+
+            page.click("Home").back().press("Save").assert_see("Done").await;
+        },
+    );
+}
+
 #[test]
 fn a_click_waits_for_what_covers_its_element_to_go_away() {
     browse(
