@@ -1,0 +1,170 @@
+//! Tests of what a browser test does when Chrome, a page, or the test itself gives out.
+
+use std::io::Read as _;
+use std::net::TcpListener;
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+
+use laravel::Application;
+use laravel::axum::response::Html;
+use laravel::testing::InteractsWithBrowser;
+
+use crate::browser_support::{browse, failure, html, routes};
+
+/// Set in a child process, whose only Chrome a test can kill without harm to the other tests.
+const CHILD: &str = "LARAVEL_BROWSER_CRASH_CHILD";
+
+fn child(test: &str, value: &str) -> Child {
+    Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &format!("browser_crashes::{test}")])
+        .env(CHILD, value)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+fn kill_chrome() {
+    let parent = std::process::id();
+    let status = if cfg!(windows) {
+        let script = format!(
+            "Get-CimInstance Win32_Process -Filter \"ParentProcessId={parent} AND Name LIKE 'chrome%'\" | ForEach-Object {{ Stop-Process -Force $_.ProcessId }}"
+        );
+        Command::new("powershell")
+            .args(["-NoProfile", "-Command", &script])
+            .status()
+    } else {
+        // With a window, Chrome is the child of the shell that watches it...
+        Command::new("sh")
+            .args(["-c", r#"pkill -KILL -P "$0,$(pgrep -d, -P "$0")""#, &parent.to_string()])
+            .status()
+    };
+
+    assert!(status.unwrap().success());
+}
+
+#[test]
+fn a_crashed_tab_fails_its_test_and_no_other_visit() {
+    browse(html("<p>Hello</p>"), async |app: Application| {
+        let other = app.visit("/").await;
+        let page = app.visit("/").await;
+        failure(page.navigate("chrome://crash")).await;
+
+        let (message, elapsed) = failure(page.assert_see("Hello")).await;
+        assert!(
+            message.contains("`assert_see(\"Hello\")` failed: the tab crashed"),
+            "{message}"
+        );
+        assert!(elapsed < Duration::from_secs(3), "took {elapsed:?}");
+
+        other.assert_see("Hello").await;
+        app.visit("/").assert_see("Hello").await;
+    });
+}
+
+#[test]
+fn a_killed_chrome_fails_its_test_and_the_next_one_starts_another() {
+    if std::env::var_os(CHILD).is_none() {
+        let output = child("a_killed_chrome_fails_its_test_and_the_next_one_starts_another", "")
+            .wait_with_output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{stdout}");
+
+        return;
+    }
+
+    browse(html("<p>Hello</p>"), async |app: Application| {
+        let page = app.visit("/").await;
+        let waiting = failure(page.execute("new Promise(() => {})"));
+        let killing = tokio::task::spawn_blocking(|| {
+            std::thread::sleep(Duration::from_millis(300));
+            kill_chrome();
+        });
+        let ((message, elapsed), _) = tokio::join!(waiting, killing);
+        assert!(message.contains("failed: Chrome quit"), "{message}");
+        assert!(elapsed < Duration::from_secs(10), "took {elapsed:?}");
+
+        let (message, elapsed) = failure(page.assert_see("Hello")).await;
+        assert!(message.contains("failed: Chrome quit"), "{message}");
+        assert!(elapsed < Duration::from_secs(3), "took {elapsed:?}");
+    });
+    browse(html("<p>Hello</p>"), async |app: Application| {
+        app.visit("/").assert_see("Hello").await;
+    });
+}
+
+#[test]
+fn chrome_quits_with_a_killed_test() {
+    if let Ok(port) = std::env::var(CHILD) {
+        return browse(html("<p>Hello</p>"), async |app: Application| {
+            app.visit("/")
+                .execute(&format!("void fetch('http://127.0.0.1:{port}/')"))
+                .execute("while (true) {}")
+                .await;
+        });
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let mut child = child("chrome_quits_with_a_killed_test", &port.to_string());
+    listener.set_nonblocking(true).unwrap();
+    let mut chrome = loop {
+        if let Ok((chrome, _)) = listener.accept() {
+            break chrome;
+        }
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "the test ended before its page asked for anything"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    chrome.set_nonblocking(false).unwrap();
+    child.kill().unwrap();
+    child.wait().unwrap();
+
+    // The connection stays open for as long as Chrome runs, since nothing answers its request...
+    chrome.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let mut request = [0; 1024];
+    loop {
+        match chrome.read(&mut request) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => break,
+            Err(error) => panic!("Chrome still runs: {error}"),
+        }
+    }
+}
+
+#[test]
+fn a_page_that_never_loads_fails_its_test() {
+    let app = routes(|route| {
+        route.get("/", || async { Html("<p>Hello</p>") });
+        route.get("/never", || async { std::future::pending::<Html<&str>>().await });
+        route.get("/endless", || async { Html("<script>while (true) {}</script>") });
+    });
+    browse(app, async |app: Application| {
+        let page = app.visit("/").await;
+        let ((never, _), (endless, _)) = tokio::join!(failure(page.navigate("/never")), failure(app.visit("/endless")));
+        for message in [never, endless] {
+            assert!(message.contains("failed: the page didn't load within 15s"), "{message}");
+        }
+
+        app.visit("/").assert_see("Hello").await;
+    });
+}
+
+#[test]
+fn a_script_that_never_ends_fails_its_test() {
+    browse(html("<p>Hello</p>"), async |app: Application| {
+        let page = app.visit("/").await;
+        let (message, elapsed) = failure(page.execute("while (true) {}")).await;
+        assert!(
+            message.contains("failed: Chrome didn't answer `Runtime.evaluate` within 15s"),
+            "{message}"
+        );
+        assert!(elapsed < Duration::from_secs(20), "took {elapsed:?}");
+
+        app.visit("/").assert_see("Hello").await;
+    });
+}
