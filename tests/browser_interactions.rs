@@ -2510,3 +2510,30 @@ fn submit_clicks_the_first_button_that_submits_a_form() {
         },
     );
 }
+
+#[test]
+fn a_page_may_use_the_clipboard() {
+    browse(
+        html(
+            r#"<button onclick="navigator.clipboard.writeText('From the page').then(() => { this.textContent = 'Copied' })">Copy</button>
+            <button onclick="navigator.clipboard.readText().then((text) => { this.textContent = `Read ${text}` })">Read</button>
+            <input name="note" value="From a field"><textarea name="pasted"></textarea>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .press("Copy")
+                .assert_see("Copied")
+                .keys("pasted", "ControlOrMeta+v")
+                .assert_value("pasted", "From the page")
+                .keys("note", ["ControlOrMeta+a", "ControlOrMeta+c"])
+                .press("Read")
+                .assert_see("Read From a field")
+                // The clipboard is all that a visit grants...
+                .assert_script(
+                    "navigator.permissions.query({ name: 'geolocation' }).then(({ state }) => state === 'granted')",
+                    false,
+                )
+                .await;
+        },
+    );
+}

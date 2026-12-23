@@ -59,6 +59,11 @@ impl Driver {
                 json!({ "behavior": "deny", "eventsEnabled": true }),
             )
             .await?;
+        // Set these two alone, since `Browser.grantPermissions` would also deny every other permission...
+        for name in ["clipboard-read", "clipboard-write"] {
+            let granted = json!({ "permission": { "name": name }, "setting": "granted" });
+            driver.browser("Browser.setPermission", granted).await?;
+        }
         driver
             .browser("Target.createTarget", json!({ "url": "about:blank" }))
             .await?;

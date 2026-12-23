@@ -266,3 +266,20 @@ fn a_new_visit_forgets_the_size_of_a_page_the_test_dropped() {
             .await;
     });
 }
+
+#[test]
+fn visits_share_one_clipboard() {
+    browse(html("<p>Hello</p>"), async |app: Application| {
+        let first = app.visit("/").await;
+        let second = app.visit("/").await;
+
+        first.execute("navigator.clipboard.writeText('From the first')").await;
+        second
+            .assert_script("navigator.clipboard.readText()", "From the first")
+            .execute("navigator.clipboard.writeText('From the second')")
+            .await;
+        first
+            .assert_script("navigator.clipboard.readText()", "From the second")
+            .await;
+    });
+}
