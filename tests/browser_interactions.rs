@@ -2042,6 +2042,24 @@ fn a_script_may_end_in_a_semicolon_or_have_several_statements() {
 }
 
 #[test]
+fn may_execute_a_script_whose_value_is_not_json() {
+    browse(html("<title>Home</title>"), async |app: Application| {
+        let page = app.visit("/").await;
+        page.execute("window")
+            .execute("return window")
+            .execute("const page = window; page")
+            .execute("new Promise((resolve) => setTimeout(() => resolve(window.waited = window), 100))")
+            .assert_script("window.waited === window", true)
+            .execute("window.open('/')")
+            .assert_tab_count(2)
+            .await;
+
+        let (message, _) = crate::browser_support::failure(page.execute("Promise.reject(new Error('broke'))")).await;
+        assert!(message.contains("the script failed: Error: broke"), "{message}");
+    });
+}
+
+#[test]
 fn a_script_that_throws_a_syntax_error_runs_only_once() {
     browse(html("<script>window.runs = 0;</script>"), async |app: Application| {
         let page = app.visit("/").await;
