@@ -2637,6 +2637,19 @@ fn a_page_may_use_the_clipboard() {
 }
 
 #[test]
+fn two_clicks_are_not_a_double_click() {
+    browse(
+        html(
+            r#"<b id="cell" onclick="log.textContent += 'click '" ondblclick="log.textContent += 'double'">Cell</b><p id="log"></p>"#,
+        ),
+        async |app: Application| {
+            let page = app.visit("/").click("#cell").click("#cell").await;
+            assert_eq!(page.text("#log").await.trim(), "click click");
+        },
+    );
+}
+
+#[test]
 fn the_text_of_a_label_leaves_out_the_field_it_wraps() {
     browse(
         html(
