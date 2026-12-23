@@ -1535,6 +1535,35 @@ fn may_set_the_viewport_size() {
     );
 }
 
+#[test]
+fn resizing_keeps_the_pixel_ratio_of_the_browser() {
+    const ARGUMENTS: &str = "--force-device-scale-factor=2";
+
+    // Chrome reads its arguments when it starts, so run this test again in a process with its own...
+    if std::env::var("BROWSER_ARGS").as_deref() != Ok(ARGUMENTS) {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "browser_interactions::resizing_keeps_the_pixel_ratio_of_the_browser",
+            ])
+            .env("BROWSER_ARGS", ARGUMENTS)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains("1 passed"), "{stdout}");
+
+        return;
+    }
+
+    browse(html("<p>Hello</p>"), async |app: Application| {
+        app.visit("/")
+            .assert_script("devicePixelRatio", 2)
+            .resize(375, 812)
+            .assert_script("[innerWidth, innerHeight, devicePixelRatio]", [375, 812, 2])
+            .await;
+    });
+}
+
 const DIALOGS: &str = r#"
     <button onclick="out.textContent = String(confirm('Delete it?'))">Delete</button>
     <button onclick="out.textContent = String(prompt('Your name?', 'Guest'))">Rename</button>
