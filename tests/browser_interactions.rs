@@ -1917,6 +1917,69 @@ fn a_frame_of_another_origin_is_out_of_reach() {
     });
 }
 
+#[test]
+fn may_double_click_an_element() {
+    browse(
+        html(
+            r#"<h1 id="title" onclick="log.textContent += 'click '" ondblclick="log.textContent += 'double'">Title</h1><p id="log"></p>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .double_click("Title")
+                .assert_see_in("#log", "click click double")
+                .await;
+        },
+    );
+}
+
+#[test]
+fn a_middle_click_opens_a_link_in_a_new_tab() {
+    browse(
+        routes(|route| {
+            route.get("/", || async { Html(r#"<a href="/report">Open report</a>"#) });
+            route.get("/report", || async { Html("<h1>Report</h1>") });
+        }),
+        async |app: Application| {
+            app.visit("/")
+                .middle_click("Open report")
+                .assert_path_is("/report")
+                .assert_tab_count(2)
+                .switch_to_tab(0)
+                .assert_path_is("/")
+                .await;
+        },
+    );
+}
+
+const MAP: &str = r#"<div id="map" style="width: 3000px; height: 3000px" onclick="log.textContent = `${event.offsetX}, ${event.offsetY}`"></div>
+    <p id="log" style="position: fixed; top: 0; right: 0; pointer-events: none"></p>"#;
+
+#[test]
+fn may_click_at_a_position_in_an_element_larger_than_the_window() {
+    browse(html(MAP), async |app: Application| {
+        app.visit("/")
+            .click_at("#map", 40, 120)
+            .assert_see_in("#log", "40, 120")
+            .click_at("#map", 2900, 2500)
+            .assert_see_in("#log", "2900, 2500")
+            .await;
+    });
+}
+
+#[test]
+fn a_click_at_a_position_outside_the_element_fails() {
+    browse(html(MAP), async |app: Application| {
+        let page = app.visit("/").await;
+        let (message, _) = crate::browser_support::failure(page.click_at("#map", 40, 3005)).await;
+
+        assert!(
+            message.contains("`click_at(\"#map\", 40, 3005)` failed: a click would miss the element"),
+            "{message}"
+        );
+        page.assert_see_nothing_in("#log").await;
+    });
+}
+
 const COVERED: &str = r#"
     <style>#cover { position: fixed; inset: 0; }</style>
     <button id="go" onclick="log.textContent = 'button'" oncontextmenu="log.textContent = 'button'; return false">Go</button>

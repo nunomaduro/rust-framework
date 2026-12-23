@@ -220,6 +220,10 @@ async (name, args) => {
   };
 
   const middle = (box) => [box.x + box.width / 2, box.y + box.height / 2];
+  const pointIn = (element, [x, y]) => {
+    const box = element.getBoundingClientRect();
+    return [box.x + x, box.y + y];
+  };
   const outside = (frame, [x, y]) => {
     const element = frame.frameElement;
     const box = element.getBoundingClientRect();
@@ -259,7 +263,8 @@ async (name, args) => {
     return hit !== null && hit.closest('a, button, label')?.control === element;
   };
   // The center of a wrapped link can fall between its lines, so try each line too...
-  const hitPoint = (element) => {
+  const hitPoint = (element, position) => {
+    if (position) return [pointIn(element, position)].find((point) => reaches(element, point)) ?? null;
     // A styled checkbox or radio button is often hidden, and its label takes the click...
     const labels = isBox(element) ? [...element.labels] : [];
     const lines = [element, ...labels].flatMap((target) => [...target.getClientRects()]).filter((box) => box.width > 0 && box.height > 0).map(middle);
@@ -273,13 +278,13 @@ async (name, args) => {
   const nextFrame = () =>
     Promise.race([new Promise(requestAnimationFrame), new Promise((resolve) => setTimeout(resolve, 100))]);
   // The page can scroll after a step, as Inertia does a frame after it goes back, so wait until the point stays the same...
-  const steadyPoint = async (element) => {
+  const steadyPoint = async (element, position) => {
     const aimed = () => {
-      const point = hitPoint(element);
+      const point = hitPoint(element, position);
       return point === null ? null : onScreen(point);
     };
     for (let frame = 0; ; frame++) {
-      reveal(element);
+      if (!position) reveal(element);
       const before = aimed();
       await nextFrame();
       const after = aimed();
@@ -418,11 +423,11 @@ async (name, args) => {
       getSelection().modify('move', 'forward', 'documentboundary');
       return null;
     },
-    aim: async (selector) => {
+    aim: async (selector, position) => {
       const element = first(selector);
-      const point = await steadyPoint(element);
+      const point = await steadyPoint(element, position);
       if (point === null) {
-        const hit = landsOn(middle(element.getBoundingClientRect()));
+        const hit = landsOn(position ? pointIn(element, position) : middle(element.getBoundingClientRect()));
         fail(`a click would miss the element, ${hit === null ? "since it's outside the window" : `and land on ${tag(hit)} instead`}`);
       }
       return point;

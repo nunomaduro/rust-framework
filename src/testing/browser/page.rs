@@ -364,7 +364,10 @@ impl Page {
 
         match action {
             Action::Click | Action::Press | Action::Radio(_) => driver.click(element, "left").await,
+            Action::DoubleClick => driver.double_click(element).await,
             Action::RightClick => driver.click(element, "right").await,
+            Action::MiddleClick => driver.click(element, "middle").await,
+            Action::ClickAt(x, y) => driver.click_at(element, *x, *y).await,
             Action::Fill(value) => self.fill_field(element, value).await,
             Action::Append(value) => {
                 let current = driver.page("value", &json!([element])).await?;

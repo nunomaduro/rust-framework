@@ -282,6 +282,31 @@ impl Driver {
     pub(super) async fn click(&self, element: &str, button: &str) -> Result<(), Failure> {
         let point = self.aim(element).await?;
 
+        self.click_point(point, button).await
+    }
+
+    pub(super) async fn double_click(&self, element: &str) -> Result<(), Failure> {
+        let point = self.aim(element).await?;
+        let [mut pressed, mut released] = ["mousePressed", "mouseReleased"].map(|kind| mouse(kind, point, "left"));
+        pressed.1["clickCount"] = 2.into();
+        released.1["clickCount"] = 2.into();
+
+        self.click_point(point, "left").await?;
+        self.input(&self.tab()?, &[pressed, released]).await
+    }
+
+    pub(super) async fn click_at(&self, element: &str, x: u32, y: u32) -> Result<(), Failure> {
+        let spot = json!({
+            "objectId": self.handle(element).await?,
+            "rect": { "x": x, "y": y, "width": 1, "height": 1 },
+        });
+        self.call(&self.tab()?, "DOM.scrollIntoViewIfNeeded", &spot).await?;
+        let point = self.page("aim", &json!([element, [x, y]])).await?;
+
+        self.click_point(coordinates(&point), "left").await
+    }
+
+    async fn click_point(&self, point: (f64, f64), button: &str) -> Result<(), Failure> {
         self.input(
             &self.tab()?,
             &[
@@ -302,10 +327,7 @@ impl Driver {
     async fn aim(&self, element: &str) -> Result<(f64, f64), Failure> {
         let point = self.page("aim", &json!([element])).await?;
 
-        Ok((
-            point[0].as_f64().unwrap_or_default(),
-            point[1].as_f64().unwrap_or_default(),
-        ))
+        Ok(coordinates(&point))
     }
 
     pub(super) async fn drag(&self, from: &str, to: &str) -> Result<(), Failure> {
@@ -499,6 +521,13 @@ fn blocked_by(dialog: &Dialog) -> Failure {
     format!(
         "a JavaScript {} {BLOCKED}: {:?}. Answer it with `accept_dialog()` or `dismiss_dialog()`, or `accept_prompt(text)` for a prompt",
         dialog.kind, dialog.message
+    )
+}
+
+fn coordinates(point: &Value) -> (f64, f64) {
+    (
+        point[0].as_f64().unwrap_or_default(),
+        point[1].as_f64().unwrap_or_default(),
     )
 }
 

@@ -6,7 +6,10 @@ use super::keyboard;
 #[derive(Debug)]
 pub(super) enum Action {
     Click,
+    DoubleClick,
     RightClick,
+    MiddleClick,
+    ClickAt(u32, u32),
     Press,
     Radio(String),
     Fill(String),
@@ -36,7 +39,10 @@ impl Action {
     pub(super) const fn needs(&self) -> &'static str {
         match self {
             Self::Click
+            | Self::DoubleClick
             | Self::RightClick
+            | Self::MiddleClick
+            | Self::ClickAt(..)
             | Self::Press
             | Self::Radio(_)
             | Self::Select(_)
@@ -72,7 +78,14 @@ impl Action {
     pub(super) const fn may_navigate(&self) -> bool {
         matches!(
             self,
-            Self::Click | Self::RightClick | Self::Press | Self::Keys(_) | Self::Drag(_)
+            Self::Click
+                | Self::DoubleClick
+                | Self::RightClick
+                | Self::MiddleClick
+                | Self::ClickAt(..)
+                | Self::Press
+                | Self::Keys(_)
+                | Self::Drag(_)
         )
     }
 }
