@@ -153,11 +153,17 @@ impl Chrome {
             .name(format!("chrome-{slot}"))
             .spawn(move || reader.read(events, child))?;
 
-        // Pause each new tab, so its visit hears everything that the first page does...
+        // Pause each new tab, so its visit hears everything that the first page does. A worker isn't a
+        // tab, and one that paused would never start...
         chrome.notify(
             None,
             "Target.setAutoAttach",
-            &json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true }),
+            &json!({
+                "autoAttach": true,
+                "waitForDebuggerOnStart": true,
+                "flatten": true,
+                "filter": [{ "type": "page" }],
+            }),
         );
 
         Ok(chrome)
@@ -329,7 +335,6 @@ impl Chrome {
             let mut connection = self.connection();
             let visit = target["browserContextId"]
                 .as_str()
-                .filter(|_| target["type"] == "page")
                 .and_then(|context| connection.visits.get(context).cloned());
             if let Some(visit) = &visit {
                 connection.sessions.insert(session.to_owned(), Arc::clone(visit));
@@ -338,7 +343,7 @@ impl Chrome {
         };
 
         let Some(visit) = visit else {
-            // This is a worker, or a tab of a visit that just ended...
+            // This is a tab of a visit that just ended...
             self.notify(Some(session), "Runtime.runIfWaitingForDebugger", &json!({}));
             self.notify(None, "Target.detachFromTarget", &json!({ "sessionId": session }));
 
