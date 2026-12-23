@@ -773,6 +773,46 @@ fn may_fail_when_asserting_a_button_is_disabled_but_it_is_enabled() {
 }
 
 #[test]
+fn button_assertions_check_the_visible_button() {
+    browse(
+        html(
+            r#"<dialog><button disabled>Delete</button><button>Archive</button></dialog>
+            <dialog open><button>Delete</button><button disabled>Archive</button></dialog>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .assert_button_enabled("Delete")
+                .assert_button_disabled("Archive")
+                .await;
+        },
+    );
+}
+
+#[test]
+fn button_assertions_check_the_first_button_when_none_is_visible() {
+    browse(
+        html(
+            r"<dialog><button disabled>Delete</button><button>Archive</button></dialog>
+            <dialog><button>Delete</button><button disabled>Archive</button></dialog>",
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .assert_button_disabled("Delete")
+                .assert_button_enabled("Archive")
+                .await;
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "no element matches `Delete`")]
+fn button_assertions_fail_when_no_button_matches() {
+    browse(html("<button>Save</button>"), async |app: Application| {
+        app.visit("/").assert_button_enabled("Delete").await;
+    });
+}
+
+#[test]
 fn assert_button_enabled_waits_for_a_button_that_a_script_enables() {
     browse(
         html(

@@ -248,6 +248,118 @@ fn a_click_leaves_the_scroll_alone_when_its_element_is_reachable() {
     });
 }
 
+/// Boxes in a page that scrolls by itself in the two frames after the driver first aims, as Inertia
+/// does a frame after a history step. Each event records the scroll it happened at, so input that
+/// comes before the page scrolls fails the test even when it hits.
+const SCROLLS_AFTER_AIM: &str = r#"<style>
+    #box { padding: 300px 0 2000px; }
+    #box div { width: 100px; height: 50px; }
+</style>
+<div id="box">
+    <div id="source" draggable="true" ondragstart="event.dataTransfer.setData('text/plain', 'source')">Drag me</div>
+    <div id="target" onclick="this.textContent = `clicked at ${scroller.scrollY}`" onmouseenter="this.textContent = `hovered at ${scroller.scrollY}`"
+        ondragover="event.preventDefault()" ondrop="event.preventDefault(); this.textContent = `dropped at ${scroller.scrollY}`">Target</div>
+</div>
+<script>
+    const elementFromPoint = document.elementFromPoint.bind(document);
+    let scroller = window;
+    let scrolled = false;
+    document.elementFromPoint = (x, y) => {
+        if (!scrolled && document.getElementById('target').hasAttribute('data-laravel-browser')) {
+            scrolled = true;
+            requestAnimationFrame(() => {
+                scroller.scrollTo(0, 100);
+                requestAnimationFrame(() => scroller.scrollTo(0, 200));
+            });
+        }
+        return elementFromPoint(x, y);
+    };
+</script>"#;
+
+#[test]
+fn a_click_follows_its_element_when_the_page_scrolls() {
+    browse(html(SCROLLS_AFTER_AIM), async |app: Application| {
+        app.visit("/")
+            .click("#target")
+            .assert_see_in("#target", "clicked at 200")
+            .await;
+    });
+}
+
+#[test]
+fn a_hover_follows_its_element_when_the_page_scrolls() {
+    browse(html(SCROLLS_AFTER_AIM), async |app: Application| {
+        app.visit("/")
+            .hover("#target")
+            .assert_see_in("#target", "hovered at 200")
+            .await;
+    });
+}
+
+#[test]
+fn a_drag_follows_its_element_when_the_page_scrolls() {
+    browse(html(SCROLLS_AFTER_AIM), async |app: Application| {
+        app.visit("/")
+            .drag("#source", "#target")
+            .assert_see_in("#target", "dropped at 200")
+            .await;
+    });
+}
+
+#[test]
+fn a_click_in_a_frame_follows_its_element_when_the_page_around_the_frame_scrolls() {
+    let app = routes(|route| {
+        route.get("/", || async {
+            Html(
+                r#"<iframe id="frame" src="/frame" style="width: 400px; height: 600px"></iframe><div style="height: 2000px"></div>"#,
+            )
+        });
+        route.get("/frame", || async { Html(SCROLLS_AFTER_AIM) });
+    });
+    browse(app, async |app: Application| {
+        app.visit("/")
+            .within_frame("#frame", |frame| {
+                frame
+                    .execute("void (scroller = parent)")
+                    .click("#target")
+                    .assert_see_in("#target", "clicked at 200")
+            })
+            .await;
+    });
+}
+
+#[test]
+fn a_click_on_an_element_that_never_stops_moving_does_not_hang() {
+    browse(
+        html(
+            r#"<button style="position: absolute; left: 0; width: 600px; height: 300px" onclick="this.textContent = 'clicked'">Go</button>
+            <script>
+                const move = (frame) => {
+                    document.querySelector('button').style.left = `${frame % 50}px`;
+                    requestAnimationFrame(() => move(frame + 1));
+                };
+                move(0);
+            </script>"#,
+        ),
+        async |app: Application| {
+            app.visit("/").click("Go").assert_see("clicked").await;
+        },
+    );
+}
+
+#[test]
+fn a_click_does_not_need_an_animation_frame() {
+    browse(
+        html(
+            r#"<script>window.requestAnimationFrame = () => 0;</script>
+            <button onclick="this.textContent = 'clicked'">Go</button>"#,
+        ),
+        async |app: Application| {
+            app.visit("/").click("Go").assert_see("clicked").await;
+        },
+    );
+}
+
 #[test]
 fn fill_sets_inputs_that_typing_cannot_fill() {
     browse(
