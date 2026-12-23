@@ -79,6 +79,9 @@ impl PendingPage {
 
     /// Visit the page with a cookie that has a plain-text value.
     ///
+    /// The browser sends the cookie to the page's host, or to `SESSION_DOMAIN` and its subdomains when
+    /// the host is one of them.
+    ///
     /// The application reads the given value whether or not its middleware decrypts cookies, as with
     /// [`TestRequest::cookie`](crate::testing::TestRequest::cookie).
     pub fn cookie(mut self, name: &str, value: impl AsRef<str>) -> Self {
@@ -105,11 +108,11 @@ impl PendingPage {
             page.context.login(login);
         }
         for (name, value) in &self.cookies {
-            if let Err(failure) = page.context.cookie(name, value).await {
+            if let Err(failure) = page.context.cookie(name, value, &self.url).await {
                 page.fail(&title, location, failure).await;
             }
         }
-        if let Err(failure) = page.context.driver.open(&page.context.resolve(&self.url)).await {
+        if let Err(failure) = page.context.open(&self.url).await {
             page.fail(&title, location, failure).await;
         }
 

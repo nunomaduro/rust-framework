@@ -272,16 +272,8 @@ impl Driver {
         Ok(())
     }
 
-    pub(super) async fn set_cookie(
-        &self,
-        name: &str,
-        value: &str,
-        origin: &str,
-        is_hidden: bool,
-    ) -> Result<(), Failure> {
-        let cookie = json!({ "name": name, "value": value, "url": origin, "httpOnly": is_hidden });
-
-        self.browser("Storage.setCookies", json!({ "cookies": [cookie] }))
+    pub(super) async fn set_cookies(&self, cookies: &[Value]) -> Result<(), Failure> {
+        self.browser("Storage.setCookies", json!({ "cookies": cookies }))
             .await
             .map(drop)
     }

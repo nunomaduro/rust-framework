@@ -300,6 +300,91 @@ fn two_visits_stay_signed_in_as_their_own_users() {
     });
 }
 
+/// A dashboard on each tenant's domain, which reports an error when it's asked for a report.
+fn tenant_dashboards(session_domain: Option<&'static str>, users: Vec<User>) -> Application {
+    configure()
+        .with_envs([("APP_URL", "http://app.localhost")])
+        .with_envs(session_domain.map(|domain| ("SESSION_DOMAIN", domain)))
+        .with_services(|services| {
+            services.instance(Users(Mutex::new(users)));
+        })
+        .with_auth(|auth, _| {
+            auth.session::<Users>().discover(env!("CARGO_CRATE_NAME"));
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.domain("{account}.app.localhost").group(|route| {
+                    route
+                        .get(
+                            "/dashboard",
+                            |Params(account): Params<String>, user: Authenticated<User>| async move {
+                                Html(format!("<p>{} at {account}</p>", user.email))
+                            },
+                        )
+                        .middleware(Authenticate);
+                    route.get("/report", |Params(account): Params<String>| async move {
+                        Err::<Html<&str>, _>(laravel::Error::msg(format!("{account} is unbalanced")))
+                    });
+                });
+                route.get("/login", show_login);
+            });
+        })
+        .create()
+}
+
+#[test]
+fn acting_as_signs_the_user_in_to_the_first_host_unless_hosts_share_the_session() {
+    for (session_domain, at_beta) in [(None, "Log in"), (Some("app.localhost"), "taylor@laravel.com at beta")] {
+        browse(
+            tenant_dashboards(session_domain, vec![taylor()]),
+            async |app: Application| {
+                app.visit("http://acme.app.localhost/dashboard")
+                    .acting_as(&taylor())
+                    .assert_see("taylor@laravel.com at acme")
+                    .refresh()
+                    .assert_see("taylor@laravel.com at acme")
+                    .navigate("http://beta.app.localhost/dashboard")
+                    .assert_see(at_beta)
+                    .await;
+            },
+        );
+    }
+}
+
+#[test]
+fn two_visits_stay_apart_on_every_host() {
+    let abigail = User {
+        id: 2,
+        email: "abigail@laravel.com".to_owned(),
+        ..taylor()
+    };
+    let app = tenant_dashboards(None, vec![taylor(), abigail.clone()]);
+    browse(app, async |app: Application| {
+        let first = app
+            .visit("http://acme.app.localhost/dashboard")
+            .acting_as(&taylor())
+            .await;
+        let second = app
+            .visit("http://beta.app.localhost/dashboard")
+            .acting_as(&abigail)
+            .await;
+        first.refresh().assert_see("taylor@laravel.com at acme").await;
+        second.refresh().assert_see("abigail@laravel.com at beta").await;
+
+        // A script goes to a host that neither visit opened before...
+        first
+            .execute("location.host = location.host.replace('acme', 'gamma')")
+            .await;
+        first.navigate("http://gamma.app.localhost/report").await;
+        let ((first, _), (second, _)) = tokio::join!(
+            failure(first.assert_title("Missing")),
+            failure(second.assert_title("Missing"))
+        );
+        assert!(first.contains("gamma is unbalanced"), "{first}");
+        assert!(!second.contains("is unbalanced"), "{second}");
+    });
+}
+
 #[test]
 fn a_guest_is_sent_to_the_login_page() {
     let app = configure()
