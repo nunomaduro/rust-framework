@@ -1549,7 +1549,7 @@ Screenshot: /home/taylor/.laravel/browser-tests/screenshots/auth--users_can_log_
 at tests/auth.rs:14:10
 ```
 
-The output also includes any messages in the browser's console, any JavaScript errors, and any errors your application reported while it served the page. If a page uses `vite` before you've built your assets, the output names the missing manifest and tells you to run `npm run build`.
+The output also includes any messages in the browser's console, any JavaScript errors, and any errors your application reported while it served the page. If a page uses `vite` before you've built your assets, and Vite isn't running, the output names the missing manifest and tells you to run `npm run build`.
 
 When your application fails with a server error, the browser shows the error page your users would see, even if `APP_DEBUG` is on.
 
@@ -1578,6 +1578,8 @@ Browser tests run with `cargo test`, alongside your other tests. Laravel runs on
 ```shell
 BROWSER_MAX_SESSIONS=2 cargo test
 ```
+
+If your pages use `vite`, run `npm run build` before your tests. While `npm run dev` is running, they use Vite's development server instead.
 
 If you'd like `cargo test` to stay fast, or to work on machines without Chrome, you may keep your browser tests out of it. Place them in `tests/browser.rs`, and add a test target with `test = false` to your `Cargo.toml`:
 

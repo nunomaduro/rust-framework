@@ -654,6 +654,53 @@ fn a_failed_step_names_a_missing_vite_manifest() {
 }
 
 #[test]
+fn pages_use_the_built_assets_unless_vite_is_running() {
+    let directory = TempDir::with_files(
+        "vite-hot",
+        &[
+            (
+                "public/build/.vite/manifest.json",
+                r#"{"resources/js/app.js": {"file": "assets/app.js"}}"#,
+            ),
+            ("public/build/assets/app.js", "document.body.append('Built')"),
+        ],
+    );
+    let app = Application::configure()
+        .for_testing(&directory)
+        .with_env("APP_DEBUG", "true")
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.get("/", || async { laravel::view::vite(["resources/js/app.js"]) });
+            });
+        })
+        .create();
+    browse(app, async |app: Application| {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        directory.write("public/hot", &format!("http://{address}"));
+        let page = app.visit("/").assert_see("Built").await;
+
+        let vite = laravel::axum::Router::new().fallback(|| async {
+            (
+                [
+                    ("access-control-allow-origin", "*"),
+                    ("content-type", "text/javascript"),
+                ],
+                "document.body.append('Hot')",
+            )
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        directory.write("public/hot", &format!("http://{}", listener.local_addr().unwrap()));
+        tokio::spawn(laravel::axum::serve(listener, vite).into_future());
+        page.refresh()
+            .assert_see("Hot")
+            .assert_script("document.documentElement.outerHTML.includes('/_laravel/reload')", false)
+            .await;
+    });
+}
+
+#[test]
 fn a_server_error_shows_no_debug_details() {
     let app = routes(|route| {
         route.get("/broken", || async {
