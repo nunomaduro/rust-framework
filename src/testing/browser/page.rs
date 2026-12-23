@@ -232,6 +232,7 @@ impl Page {
 
                 Ok(())
             }
+            Kind::Offline(is_offline) => driver.set_offline(*is_offline).await,
             Kind::NetworkIdle => {
                 let started = Instant::now();
 

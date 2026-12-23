@@ -1367,6 +1367,7 @@ These steps control the browser:
 | `back()`, `forward()`, `refresh()` | Moves through the browser's history, or reloads the page. `back` on the first page and `forward` on the last one do nothing |
 | `resize(width, height)` | Resizes the page and the tabs that open later, such as to test your layout at the size of a phone |
 | `execute(script)` | Runs JavaScript on the page and ignores its value |
+| `offline()`, `online()` | Disconnects the visit's tabs and their workers from the network, or connects them again |
 | `wait(duration)` | Waits for a length of time, such as `2.seconds()` |
 | `wait_for_network_idle()` | Waits until the page has sent and received nothing for 500 milliseconds, and fails after 5 seconds |
 

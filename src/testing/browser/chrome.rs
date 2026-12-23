@@ -59,6 +59,10 @@ pub(super) const TAB_CRASHED: &str = "the tab crashed";
 const QUIT: &str = "Chrome quit";
 const UNANSWERED: &str = "Chrome didn't answer";
 
+pub(super) fn network(is_offline: bool) -> Value {
+    json!({ "offline": is_offline, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1 })
+}
+
 pub(super) fn is_unanswered(failure: &str) -> bool {
     failure == TAB_CRASHED || failure.starts_with(QUIT) || failure.starts_with(UNANSWERED)
 }
@@ -302,7 +306,11 @@ impl Chrome {
 
         let params = &message["params"];
         match (message["sessionId"].as_str(), message["method"].as_str()) {
-            (None, Some("Target.attachedToTarget")) => self.attach(params),
+            (None, Some("Target.attachedToTarget")) if params["targetInfo"]["type"] == "page" => self.attach(params),
+            // A worker goes offline only when its own network is enabled...
+            (_, Some("Target.attachedToTarget")) => {
+                self.notify(params["sessionId"].as_str(), "Network.enable", &json!({}));
+            }
             (None, Some("Target.detachedFromTarget")) => self.detach(params),
             (None, Some("Browser.downloadWillBegin")) => {
                 let visits: Vec<_> = self.connection().visits.values().cloned().collect();
@@ -355,12 +363,24 @@ impl Chrome {
         if let Some(size) = visit.size() {
             self.notify(Some(session), "Emulation.setDeviceMetricsOverride", &size);
         }
+        if visit.is_offline() {
+            self.notify(Some(session), "Network.emulateNetworkConditions", &network(true));
+        }
         for (method, params) in [
             ("Inspector.enable", json!({})),
             ("Page.enable", json!({})),
             ("Page.setLifecycleEventsEnabled", json!({ "enabled": true })),
             ("Runtime.enable", json!({})),
             ("Network.enable", json!({})),
+            (
+                "Target.setAutoAttach",
+                json!({
+                    "autoAttach": true,
+                    "waitForDebuggerOnStart": false,
+                    "flatten": true,
+                    "filter": [{ "type": "worker" }],
+                }),
+            ),
             (
                 "Page.addScriptToEvaluateOnNewDocument",
                 json!({ "source": START_SCRIPT, "runImmediately": true }),

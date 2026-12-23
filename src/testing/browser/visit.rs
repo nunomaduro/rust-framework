@@ -53,6 +53,7 @@ struct State {
     tabs: Vec<Tab>,
     current: String,
     size: Option<Value>,
+    is_offline: bool,
     console: Vec<String>,
     errors: Vec<String>,
 }
@@ -82,6 +83,18 @@ impl Visit {
 
     pub(super) fn set_size(&self, size: Value) {
         self.state().size = Some(size);
+    }
+
+    pub(super) fn is_offline(&self) -> bool {
+        self.state().is_offline
+    }
+
+    /// Record whether the visit is offline, and return the sessions of its open tabs.
+    pub(super) fn set_offline(&self, is_offline: bool) -> Vec<String> {
+        let mut state = self.state();
+        state.is_offline = is_offline;
+
+        state.tabs.iter().map(|tab| tab.session.clone()).collect()
     }
 
     pub(super) fn console(&self) -> Vec<String> {

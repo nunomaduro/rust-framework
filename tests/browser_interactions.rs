@@ -2127,6 +2127,111 @@ fn waiting_for_an_idle_network_names_the_request_that_does_not_finish() {
     );
 }
 
+const CONNECTION: &str = r#"<p id="connection"></p><p id="log"></p><button onclick="ping()">Ping</button><a href="about:blank" target="_blank">Open</a>
+    <script>
+        const show = () => connection.textContent = navigator.onLine ? 'connected' : 'disconnected';
+        addEventListener('online', show);
+        addEventListener('offline', show);
+        show();
+        const ping = () => fetch('/ping').then(() => log.textContent = 'reached', () => log.textContent = 'failed');
+    </script>"#;
+
+#[test]
+fn may_go_offline_and_back_online() {
+    browse(html(CONNECTION), async |app: Application| {
+        app.visit("/")
+            .assert_see_in("#connection", "connected")
+            .offline()
+            .assert_see_in("#connection", "disconnected")
+            .click("Ping")
+            .assert_see_in("#log", "failed")
+            .online()
+            .assert_dont_see_in("#connection", "disconnected")
+            .click("Ping")
+            .assert_see_in("#log", "reached")
+            .await;
+    });
+}
+
+#[test]
+fn a_web_worker_goes_offline_with_its_page() {
+    browse(
+        html(
+            r#"<button onclick="worker.postMessage(location.origin)">Ping</button><p id="log"></p>
+            <script>
+                const ping = "onmessage = ({ data }) => fetch(data).then(() => postMessage('reached'), () => postMessage('failed'))";
+                const worker = new Worker(URL.createObjectURL(new Blob([ping])));
+                worker.onmessage = ({ data }) => log.textContent = data;
+            </script>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .click("Ping")
+                .assert_see_in("#log", "reached")
+                .offline()
+                .click("Ping")
+                .assert_see_in("#log", "failed")
+                .online()
+                .click("Ping")
+                .assert_see_in("#log", "reached")
+                .await;
+        },
+    );
+}
+
+#[test]
+fn a_service_worker_shows_its_offline_page() {
+    let app = routes(|route| {
+        route.get("/", || async {
+            Html(
+                r#"<h1 id="title">Home</h1><p id="log"></p>
+                <script>
+                    navigator.serviceWorker.oncontrollerchange = () => log.textContent = 'ready';
+                    navigator.serviceWorker.register('/worker.js');
+                </script>"#,
+            )
+        });
+        route.get("/worker.js", || async {
+            (
+                [("content-type", "text/javascript")],
+                r#"const page = () => new Response('<h1 id="title">Offline</h1>', { headers: { 'content-type': 'text/html' } });
+                onactivate = (event) => event.waitUntil(clients.claim());
+                onfetch = (event) => event.respondWith(fetch(event.request).catch(page));"#,
+            )
+        });
+    });
+    browse(app, async |app: Application| {
+        app.visit("/")
+            .assert_see_in("#log", "ready")
+            .offline()
+            .navigate("/")
+            .assert_see_in("#title", "Offline")
+            .online()
+            .navigate("/")
+            .assert_see_in("#title", "Home")
+            .await;
+    });
+}
+
+#[test]
+fn every_tab_of_a_visit_goes_offline() {
+    browse(html(CONNECTION), async |app: Application| {
+        let other = app.visit("/").await;
+        app.visit("/")
+            .click("Open")
+            .offline()
+            .switch_to_tab(0)
+            .click("Ping")
+            .assert_see_in("#log", "failed")
+            .click("Open")
+            .assert_tab_count(3)
+            .assert_script("navigator.onLine", false)
+            .await;
+
+        other.click("Ping").assert_see_in("#log", "reached").await;
+    });
+}
+
 const COVERED: &str = r#"
     <style>#cover { position: fixed; inset: 0; }</style>
     <button id="go" onclick="log.textContent = 'button'" oncontextmenu="log.textContent = 'button'; return false">Go</button>

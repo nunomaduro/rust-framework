@@ -1009,6 +1009,30 @@ pub trait InteractsWithBrowser: StepsInternals {
     fn wait_for_network_idle(self) -> Steps<Self::On> {
         then(self, "wait_for_network_idle()".to_owned(), Kind::NetworkIdle)
     }
+
+    /// Disconnect the visit's tabs and their workers from the network, including the tabs that open later.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::prelude::*;
+    /// # async fn test(app: Application) {
+    /// app.visit("/notes")
+    ///     .offline()
+    ///     .assert_see("You're offline")
+    ///     .online()
+    ///     .assert_dont_see("You're offline")
+    ///     .await;
+    /// # }
+    /// ```
+    #[track_caller]
+    fn offline(self) -> Steps<Self::On> {
+        then(self, "offline()".to_owned(), Kind::Offline(true))
+    }
+
+    /// Connect the visit's tabs and their workers to the network again, after [`offline`](Self::offline).
+    #[track_caller]
+    fn online(self) -> Steps<Self::On> {
+        then(self, "online()".to_owned(), Kind::Offline(false))
+    }
 }
 
 impl<T: StepsInternals> InteractsWithBrowser for T {}

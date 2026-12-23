@@ -151,6 +151,7 @@ pub(super) enum Kind {
     TabCount(usize),
     Wait(Duration),
     NetworkIdle,
+    Offline(bool),
 }
 
 #[derive(Debug)]
