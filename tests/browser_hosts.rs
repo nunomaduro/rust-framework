@@ -9,11 +9,12 @@ use laravel::session::Session;
 use laravel::testing::InteractsWithBrowser;
 use rstest::rstest;
 use rustls::ServerConfig;
+use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio_rustls::TlsAcceptor;
 
-use crate::browser_support::{browse, configure};
+use crate::browser_support::{browse, configure, failure};
 
 async fn show(request: Request) -> Html<String> {
     let theme = request.cookie("theme").unwrap_or_default();
@@ -192,15 +193,12 @@ fn application_pages_can_use_the_clipboard_as_soon_as_they_open() {
     });
 }
 
-/// Serve one page over HTTPS, with a certificate that no authority signed.
-async fn serve_another_site() -> u16 {
-    let certificate = CertificateDer::from_slice(include_bytes!("../src/testing/browser/certificate.der"));
-    let key = include_bytes!("../src/testing/browser/certificate.key.der").as_slice();
+async fn serve_another_site(certificate: CertificateDer<'static>, key: PrivateKeyDer<'static>) -> u16 {
     let config = ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_no_client_auth()
-        .with_single_cert(vec![certificate], PrivateKeyDer::try_from(key).unwrap())
+        .with_single_cert(vec![certificate], key)
         .unwrap();
     let acceptor = TlsAcceptor::from(Arc::new(config));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -226,19 +224,25 @@ async fn serve_another_site() -> u16 {
 }
 
 #[test]
-fn another_https_site_needs_no_trusted_certificate() {
+fn the_browser_rejects_another_sites_untrusted_certificate() {
     browse(shop("https://shop.test", "null"), async |app: Application| {
-        let port = serve_another_site().await;
-        app.visit(format!("https://localhost:{port}/"))
-            .assert_see("Another site")
-            .await;
+        let certificate = CertificateDer::from_pem_file("crates/reverb/src/reverb/testdata/localhost.pem").unwrap();
+        let key = PrivateKeyDer::from_pem_file("crates/reverb/src/reverb/testdata/localhost-key.pem").unwrap();
+        let port = serve_another_site(certificate, key).await;
+
+        let page = app.visit("/").assert_see("https://shop.test/").await;
+        let (message, _) = failure(page.navigate(format!("https://localhost:{port}/"))).await;
+        assert!(message.contains("net::ERR_CERT_AUTHORITY_INVALID"), "{message}");
     });
 }
 
 #[test]
 fn another_site_on_the_same_host_does_not_get_the_applications_clipboard_permission() {
     browse(shop("https://localhost", "null"), async |app: Application| {
-        let port = serve_another_site().await;
+        let certificate = CertificateDer::from_slice(include_bytes!("../src/testing/browser/certificate.der"));
+        let key =
+            PrivateKeyDer::try_from(include_bytes!("../src/testing/browser/certificate.key.der").as_slice()).unwrap();
+        let port = serve_another_site(certificate, key).await;
         let permission = "navigator.permissions.query({name: 'clipboard-read'}).then(p => p.state === 'granted')";
 
         app.visit("/")

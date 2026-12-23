@@ -1177,7 +1177,7 @@ page.navigate("/contact").assert_see("Contact us").await;
 The browser's requests reach the same application your test runs in. You may create models with factories, use [fakes](#fakes), [swap services](#swapping-services), and [travel through time](#time-travel) as you do in your other tests, and the pages you visit will reflect it. This includes the rows your test creates when you use [`refresh_database`](#refreshing-the-database), even though they're never committed.
 
 > [!NOTE]
-> Your test answers every request to `APP_URL`, over `http` and `https`, so you don't need to start a server or install a certificate. If your JavaScript contains your application's full URL, use the same host and port in `APP_URL`. Requests to other servers, such as Vite or a CDN, reach the real ones, and the browser ignores errors in their certificates.
+> Your test answers every request to `APP_URL`, over `http` and `https`, so you don't need to start a server or install a certificate. If your JavaScript contains your application's full URL, use the same host and port in `APP_URL`. Requests to other servers, such as Vite or a CDN, reach the real ones. Chrome checks HTTPS certificates as usual, except for certificates that use Laravel's test key.
 
 <a name="browser-domains"></a>
 #### Domains and subdomains

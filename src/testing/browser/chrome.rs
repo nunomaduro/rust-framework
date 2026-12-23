@@ -23,8 +23,8 @@ const ARGUMENTS: [&str; 20] = [
     // Keep the clicks and keys that reach a page before it first paints...
     "--allow-pre-commit-input",
     "--window-size=1280,720",
-    // Accept the certificate that serves an `https` application...
-    "--ignore-certificate-errors",
+    // Only skip certificate checks for the SHA-256 SPKI fingerprint of `certificate.der`...
+    "--ignore-certificate-errors-spki-list=OnSxjPKXfZ+Pq7YggcZjbvMU2SsfsOTr5KlUC4NvGXc=",
     "--no-first-run",
     "--no-default-browser-check",
     "--disable-background-networking",

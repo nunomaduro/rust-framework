@@ -37,7 +37,7 @@ pub(super) struct Proxy {
 impl Proxy {
     pub(super) fn new(site: Site, router: axum::Router, driver: Weak<Driver>) -> Self {
         crate::tls::install_crypto_provider();
-        // Chrome ignores certificate errors, so the certificate may name any host...
+        // Chrome trusts this test key for any host the application serves...
         let certificate = CertificateDer::from_slice(include_bytes!("certificate.der"));
         let key = PrivateKeyDer::try_from(include_bytes!("certificate.key.der").as_slice()).expect("the key is valid");
         let tls = ServerConfig::builder()
