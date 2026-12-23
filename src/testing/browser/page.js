@@ -199,16 +199,24 @@ async (name, args) => {
 
   const controlOf = (element) => (element.matches(controls) ? element : (element.closest('label')?.control ?? element));
 
-  const usable = (selector, value, need, target) => {
-    let found = matching(selector, value);
-    if (target === 'field') found = found.map(controlOf);
+  const targets = (selector, value, target) => {
+    const found = matching(selector, value);
+    if (target === 'field') return found.map(controlOf);
     if (target === 'button') {
       const pressable = found.map((element) => element.closest(buttons)).filter((element) => element !== null);
-      if (pressable.length > 0) found = pressable;
+      if (pressable.length > 0) return pressable;
     }
+    return found;
+  };
+  const usable = (selector, value, need, target) => {
+    const found = targets(selector, value, target);
     const [isUsable, wanted] = actionable[need];
     const [subject, verb] = found.length === 1 ? ['the element', "isn't"] : [`none of the ${found.length} elements`, 'is'];
     return found.find(isUsable) ?? fail(`${subject} matching ${describe(selector, value)} ${verb} ${wanted}`);
+  };
+  const shownButton = (button) => {
+    const found = targets(button, null, 'button');
+    return found.find(hasBox) ?? found[0];
   };
 
   const middle = (box) => [box.x + box.width / 2, box.y + box.height / 2];
@@ -260,6 +268,23 @@ async (name, args) => {
   // Leave the scroll alone when a click already reaches the element...
   const reveal = (element) => {
     if (hitPoint(element) === null) element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+  };
+  // A hidden tab may never run an animation frame...
+  const nextFrame = () =>
+    Promise.race([new Promise(requestAnimationFrame), new Promise((resolve) => setTimeout(resolve, 100))]);
+  // The page can scroll after a step, as Inertia does a frame after it goes back, so wait until the point stays the same...
+  const steadyPoint = async (element) => {
+    const aimed = () => {
+      const point = hitPoint(element);
+      return point === null ? null : onScreen(point);
+    };
+    for (let frame = 0; ; frame++) {
+      reveal(element);
+      const before = aimed();
+      await nextFrame();
+      const after = aimed();
+      if (String(before) === String(after) || frame === 30) return after;
+    }
   };
   const tag = (element) => `\`<${element.localName}${element.id ? `#${element.id}` : ''}>\``;
   const field = (selector) => controlOf(first(selector));
@@ -393,15 +418,14 @@ async (name, args) => {
       getSelection().modify('move', 'forward', 'documentboundary');
       return null;
     },
-    aim: (selector) => {
+    aim: async (selector) => {
       const element = first(selector);
-      reveal(element);
-      const point = hitPoint(element);
+      const point = await steadyPoint(element);
       if (point === null) {
         const hit = landsOn(middle(element.getBoundingClientRect()));
         fail(`a click would miss the element, ${hit === null ? "since it's outside the window" : `and land on ${tag(hit)} instead`}`);
       }
-      return onScreen(point);
+      return point;
     },
 
     see: (text) =>
@@ -477,9 +501,9 @@ async (name, args) => {
     enabled: (selector) => check(!isDisabled(field(selector)), `expected ${describe(selector)} to be enabled, but it's disabled`),
     disabled: (selector) => check(isDisabled(field(selector)), `expected ${describe(selector)} to be disabled, but it's enabled`),
     buttonEnabled: (button) =>
-      check(!isDisabled(usable(button, null, 'attached', 'button')), `expected ${describe(button)} to be enabled, but it's disabled`),
+      check(!isDisabled(shownButton(button)), `expected ${describe(button)} to be enabled, but it's disabled`),
     buttonDisabled: (button) =>
-      check(isDisabled(usable(button, null, 'attached', 'button')), `expected ${describe(button)} to be disabled, but it's enabled`),
+      check(isDisabled(shownButton(button)), `expected ${describe(button)} to be disabled, but it's enabled`),
     focused: (selector) => check(find(selector).some(isFocused), `expected ${describe(selector)} to be focused, but it isn't`),
     notFocused: (selector) => check(!find(selector).some(isFocused), `expected ${describe(selector)} not to be focused, but it is`),
   };
