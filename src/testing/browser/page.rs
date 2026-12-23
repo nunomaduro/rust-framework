@@ -221,6 +221,8 @@ impl Page {
 
                 Ok(())
             }
+            Kind::HoldKey(key) => driver.hold(key).await,
+            Kind::ReleaseKey => driver.release().await,
             Kind::SwitchTab(index) => self.switch_tab(*index, deadline).await,
             Kind::TabCount(expected) => retry(deadline, || async { self.expect_tabs(*expected) }).await,
         }

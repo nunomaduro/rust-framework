@@ -31,7 +31,7 @@ impl Action {
                 Some(path) => Err(format!("the file `{path}` doesn't exist")),
                 None => Ok(()),
             },
-            Self::Keys(keys) => keys.iter().try_for_each(|key| keyboard::press(key).map(drop)),
+            Self::Keys(keys) => keys.iter().try_for_each(|key| keyboard::press(key, 0).map(drop)),
             _ => Ok(()),
         }
     }

@@ -144,6 +144,8 @@ pub(super) enum Kind {
     AnswerDialog(Answer),
     EnterFrame(String),
     LeaveFrame,
+    HoldKey(String),
+    ReleaseKey,
     SwitchTab(usize),
     TabCount(usize),
 }
