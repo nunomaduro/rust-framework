@@ -24,7 +24,6 @@ pub(super) struct Driver {
     chrome: Arc<Chrome>,
     visit: Arc<Visit>,
     context: String,
-    frames: Mutex<Vec<String>>,
     held: Mutex<Vec<Key>>,
     offline_workers: Mutex<Vec<String>>,
 }
@@ -55,7 +54,6 @@ impl Driver {
             chrome: Arc::clone(chrome),
             visit,
             context,
-            frames: Mutex::default(),
             held: Mutex::default(),
             offline_workers: Mutex::default(),
         };
@@ -230,34 +228,6 @@ impl Driver {
             .call(Some(&tab.session), "Page.handleJavaScriptDialog", &answer)
             .await
             .map(drop)
-    }
-
-    fn frames(&self) -> MutexGuard<'_, Vec<String>> {
-        self.frames.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    pub(super) fn is_in_frame(&self) -> bool {
-        !self.frames().is_empty()
-    }
-
-    pub(super) async fn enter_frame(&self, element: &str) -> Result<(), Failure> {
-        let node = self
-            .call(
-                &self.tab()?,
-                "DOM.describeNode",
-                &json!({ "objectId": self.handle(element).await? }),
-            )
-            .await?;
-        let Some(frame) = node["node"]["frameId"].as_str() else {
-            return Err("the frame is still loading".to_owned());
-        };
-        self.frames().push(frame.to_owned());
-
-        Ok(())
-    }
-
-    pub(super) fn leave_frame(&self) {
-        self.frames().pop();
     }
 
     pub(super) fn tabs(&self) -> Vec<String> {
@@ -614,19 +584,12 @@ impl Driver {
 
     async fn evaluate(&self, script: &str, by_value: bool) -> Result<Value, Failure> {
         let tab = self.tab()?;
-        let mut params = json!({
+        let params = json!({
             "expression": script,
             "awaitPromise": true,
             "returnByValue": by_value,
             "userGesture": true,
         });
-        let frame = self.frames().last().cloned();
-        if let Some(frame) = frame {
-            let Some(context) = tab.contexts.get(&frame) else {
-                return Err("the frame is still loading".to_owned());
-            };
-            params["contextId"] = (*context).into();
-        }
 
         let reply = self.call(&tab, "Runtime.evaluate", &params).await?;
         if !reply["exceptionDetails"].is_null() {

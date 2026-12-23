@@ -2,7 +2,7 @@
 async (name, args) => {
   // A page's own `const history`, `class Event`, or fake timer hides the browser's, which `start.js` keeps...
   const {
-    AbortController, CSS, Date, Element, Error, Event, HTMLDetailsElement, HTMLIFrameElement, HTMLInputElement,
+    AbortController, CSS, Date, Element, Error, Event, HTMLDetailsElement, HTMLInputElement,
     HTMLLabelElement, HTMLSelectElement, HTMLSlotElement, HTMLTextAreaElement, Map, Math, Node, Number, Object,
     Promise, Reflect, Set, String, Text, XMLSerializer, addEventListener, getComputedStyle, getSelection, history,
     navigation, parseFloat, requestAnimationFrame, setTimeout,
@@ -269,18 +269,8 @@ async (name, args) => {
     const box = call(element, 'getBoundingClientRect');
     return [box.x + x, box.y + y];
   };
-  const outside = (frame, [x, y]) => {
-    const element = frame.frameElement;
-    const box = element.getBoundingClientRect();
-    const style = frame.parent.getComputedStyle(element);
-    return [x + box.x + element.clientLeft + parseFloat(style.paddingLeft), y + box.y + element.clientTop + parseFloat(style.paddingTop)];
-  };
-  const onScreen = (point) => {
-    for (let frame = window; frame.frameElement !== null; frame = frame.parent) point = outside(frame, point);
-    return point;
-  };
-  const elementAt = (page, [x, y]) => {
-    let hit = page.elementFromPoint(x, y);
+  const elementAt = ([x, y]) => {
+    let hit = document.elementFromPoint(x, y);
     for (let inner = hit; inner && read(inner, 'shadowRoot'); ) {
       inner = read(inner, 'shadowRoot').elementFromPoint(x, y);
       if (inner === null || inner === hit) break;
@@ -289,21 +279,12 @@ async (name, args) => {
     return hit;
   };
   const parentOf = (element) => read(element, 'assignedSlot') ?? read(element, 'parentElement') ?? call(element, 'getRootNode').host ?? null;
-  const landsOn = (point) => {
-    let around = point;
-    for (let frame = window; frame.frameElement !== null; frame = frame.parent) {
-      around = outside(frame, around);
-      const above = elementAt(frame.parent.document, around);
-      if (above !== frame.frameElement) return above;
-    }
-    return elementAt(document, point);
-  };
   const reaches = (element, point) => {
     const [x, y] = point;
     if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) return false;
     // A click anywhere on a button counts as one on the label or icon inside it...
     const target = call(element, 'matches', controls) ? element : (call(element, 'closest', 'a, button, label, [role=button]') ?? element);
-    const hit = landsOn(point);
+    const hit = elementAt(point);
     for (let above = hit && aroundTextOf(hit); above !== null; above = parentOf(above)) if (above === target) return true;
     return hit !== null && call(hit, 'closest', 'a, button, label')?.control === element;
   };
@@ -324,15 +305,11 @@ async (name, args) => {
     Promise.race([new Promise(requestAnimationFrame), new Promise((resolve) => setTimeout(resolve, 100))]);
   // The page can scroll after a step, as Inertia does a frame after it goes back, so wait until the point stays the same...
   const steadyPoint = async (element, position) => {
-    const aimed = () => {
-      const point = hitPoint(element, position);
-      return point === null ? null : onScreen(point);
-    };
     for (let frame = 0; ; frame++) {
       if (!position) reveal(element);
-      const before = aimed();
+      const before = hitPoint(element, position);
       await nextFrame();
-      const after = aimed();
+      const after = hitPoint(element, position);
       if (String(before) === String(after) || frame === 30) return after;
     }
   };
@@ -399,18 +376,6 @@ async (name, args) => {
       const element = usable(selector, value, need, target);
       if (need !== 'attached') reveal(element);
       return mark(element, keep);
-    },
-    frame: (selector) => {
-      const element = first(selector);
-      if (!(element instanceof HTMLIFrameElement)) fail(`${describe(selector)} isn't an iframe`);
-      const inside = element.contentDocument;
-      if (inside === null) {
-        fail(`the frame ${describe(selector)} shows a page of another origin, or is sandboxed, and a test can only reach inside a page of its own origin`);
-      }
-      const source = element.getAttribute('src') ?? '';
-      const blank = inside.URL === 'about:blank' && !['', 'about:blank'].includes(source) && !element.hasAttribute('srcdoc');
-      check(inside.readyState === 'complete' && !blank, `the frame ${describe(selector)} is still loading`);
-      return mark(element, true);
     },
     // Only a script can find an element in a shadow root, so the driver takes it from here...
     hold: (selector) => {
@@ -491,7 +456,7 @@ async (name, args) => {
       const element = first(selector);
       const point = await steadyPoint(element, position);
       if (point === null) {
-        const hit = landsOn(position ? pointIn(element, position) : middle(call(element, 'getBoundingClientRect')));
+        const hit = elementAt(position ? pointIn(element, position) : middle(call(element, 'getBoundingClientRect')));
         fail(`a click would miss the element, ${hit === null ? "since it's outside the window" : `and land on ${tag(hit)} instead`}`);
       }
       return point;

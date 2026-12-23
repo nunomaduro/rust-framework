@@ -27,7 +27,6 @@ pub(super) struct Tab {
     opener: Option<String>,
     pub(super) document: String,
     loaded: String,
-    pub(super) contexts: HashMap<String, i64>,
     pub(super) dialog: Option<Dialog>,
     pub(super) has_crashed: bool,
     pub(super) downloaded_at: Option<f64>,
@@ -199,18 +198,6 @@ impl Visit {
             }
             "Page.javascriptDialogClosed" => tab.dialog = None,
             "Inspector.targetCrashed" => tab.has_crashed = true,
-            "Runtime.executionContextCreated" => {
-                let context = &params["context"];
-                if context["auxData"]["isDefault"] == true
-                    && let Some(id) = context["id"].as_i64()
-                {
-                    tab.contexts.insert(text(&context["auxData"]["frameId"]), id);
-                }
-            }
-            "Runtime.executionContextDestroyed" => {
-                tab.contexts.retain(|_, id| params["executionContextId"] != *id);
-            }
-            "Runtime.executionContextsCleared" => tab.contexts.clear(),
             "Runtime.consoleAPICalled" => {
                 let values: Vec<String> = params["args"].as_array().into_iter().flatten().map(shown).collect();
                 console.push(format!("[{}] {}", text(&params["type"]), values.join(" ")));

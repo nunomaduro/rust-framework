@@ -212,17 +212,6 @@ impl Page {
             Kind::Resize(width, height) => driver.resize(*width, *height).await,
             Kind::DialogOpened(message) => retry(deadline, || async { self.expect_dialog(message) }).await,
             Kind::AnswerDialog(answer) => self.answer_dialog(answer, deadline).await,
-            Kind::EnterFrame(selector) => {
-                let args = json!([selector]);
-                let frame = retry(deadline, || driver.page("frame", &args)).await?;
-
-                driver.enter_frame(frame.as_str().unwrap_or_default()).await
-            }
-            Kind::LeaveFrame => {
-                driver.leave_frame();
-
-                Ok(())
-            }
             Kind::HoldKey(key) => driver.hold(key).await,
             Kind::ReleaseKey => driver.release().await,
             Kind::SwitchTab(index) => self.switch_tab(*index, deadline).await,
@@ -308,10 +297,6 @@ impl Page {
 
     async fn switch_tab(&self, index: usize, deadline: Instant) -> Result<(), Failure> {
         let driver = &self.context.driver;
-        if driver.is_in_frame() {
-            return Err("the test is inside a frame: switch tabs after `within_frame`'s steps".to_owned());
-        }
-
         let id = retry(deadline, || async {
             let tabs = driver.tabs();
 

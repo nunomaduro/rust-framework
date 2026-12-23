@@ -157,11 +157,10 @@ fn act<P: StepsInternals>(page: P, title: String, selector: &str, action: Action
 /// A JavaScript `confirm` or `prompt` dialog blocks the page until a step answers it. `alert`
 /// dialogs close by themselves.
 ///
-/// # Tabs and frames
+/// # Tabs
 ///
 /// When a click opens a tab or window, the steps that follow run in it. To return to another tab,
-/// use [`switch_to_tab`](Self::switch_to_tab). To run steps inside an iframe, use
-/// [`within_frame`](Self::within_frame).
+/// use [`switch_to_tab`](Self::switch_to_tab).
 ///
 /// # Panics
 ///
@@ -452,29 +451,6 @@ pub trait InteractsWithBrowser: StepsInternals {
     #[track_caller]
     fn assert_tab_count(self, count: usize) -> Steps<Self::On> {
         then(self, format!("assert_tab_count({count})"), Kind::TabCount(count))
-    }
-
-    /// Run `steps` inside the iframe matching `selector`, once its page has loaded.
-    ///
-    /// The steps find elements, check text, and run scripts in the frame's page, which must have the
-    /// same origin as the page around it. To reach an iframe inside another iframe, call
-    /// `within_frame` again on the frame.
-    ///
-    /// ```no_run
-    /// # use laravel::testing::prelude::*;
-    /// # async fn test(app: Application) {
-    /// app.visit("/checkout")
-    ///     .within_frame("#payment", |frame| frame.fill("card", "4242 4242 4242 4242").press("Pay"))
-    ///     .assert_see("Paid")
-    ///     .await;
-    /// # }
-    /// ```
-    #[track_caller]
-    fn within_frame(self, selector: &str, steps: impl FnOnce(Steps<Self::On>) -> Steps<Self::On>) -> Steps<Self::On> {
-        let title = call("within_frame", &[selector]);
-        let inside = steps(then(self, title.clone(), Kind::EnterFrame(selector.to_owned())));
-
-        then(inside, format!("the end of {title}"), Kind::LeaveFrame)
     }
 
     /// Assert that the page's URL, without its query string and fragment, is `url`.

@@ -143,10 +143,10 @@ fn tabs_stay_with_their_visit() {
 }
 
 #[test]
-fn dialogs_and_frames_stay_with_their_visit() {
+fn dialogs_stay_with_their_visit() {
     browse(
         html(
-            r#"<p>Outside</p><iframe id="frame" srcdoc="<p>Inside</p>"></iframe>
+            r#"<p>Outside</p>
             <button onclick="this.textContent = confirm('Sure?') ? 'Yes' : 'No'">Ask</button>"#,
         ),
         async |app: Application| {
@@ -154,10 +154,7 @@ fn dialogs_and_frames_stay_with_their_visit() {
             let second = app.visit("/").await;
 
             first.press("Ask").assert_dialog_opened("Sure?").await;
-            second
-                .within_frame("#frame", |frame| frame.assert_see("Inside"))
-                .assert_see("Outside")
-                .await;
+            second.assert_see("Outside").await;
             first.accept_dialog().assert_see("Yes").await;
             second.assert_see("Ask").await;
         },

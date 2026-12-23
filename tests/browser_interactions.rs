@@ -258,19 +258,18 @@ const SCROLLS_AFTER_AIM: &str = r#"<style>
 </style>
 <div id="box">
     <div id="source" draggable="true" ondragstart="event.dataTransfer.setData('text/plain', 'source')">Drag me</div>
-    <div id="target" onclick="this.textContent = `clicked at ${scroller.scrollY}`" onmouseenter="this.textContent = `hovered at ${scroller.scrollY}`"
-        ondragover="event.preventDefault()" ondrop="event.preventDefault(); this.textContent = `dropped at ${scroller.scrollY}`">Target</div>
+    <div id="target" onclick="this.textContent = `clicked at ${window.scrollY}`" onmouseenter="this.textContent = `hovered at ${window.scrollY}`"
+        ondragover="event.preventDefault()" ondrop="event.preventDefault(); this.textContent = `dropped at ${window.scrollY}`">Target</div>
 </div>
 <script>
     const elementFromPoint = document.elementFromPoint.bind(document);
-    let scroller = window;
     let scrolled = false;
     document.elementFromPoint = (x, y) => {
         if (!scrolled && document.getElementById('target').hasAttribute('data-laravel-browser')) {
             scrolled = true;
             requestAnimationFrame(() => {
-                scroller.scrollTo(0, 100);
-                requestAnimationFrame(() => scroller.scrollTo(0, 200));
+                window.scrollTo(0, 100);
+                requestAnimationFrame(() => window.scrollTo(0, 200));
             });
         }
         return elementFromPoint(x, y);
@@ -303,28 +302,6 @@ fn a_drag_follows_its_element_when_the_page_scrolls() {
         app.visit("/")
             .drag("#source", "#target")
             .assert_see_in("#target", "dropped at 200")
-            .await;
-    });
-}
-
-#[test]
-fn a_click_in_a_frame_follows_its_element_when_the_page_around_the_frame_scrolls() {
-    let app = routes(|route| {
-        route.get("/", || async {
-            Html(
-                r#"<iframe id="frame" src="/frame" style="width: 400px; height: 600px"></iframe><div style="height: 2000px"></div>"#,
-            )
-        });
-        route.get("/frame", || async { Html(SCROLLS_AFTER_AIM) });
-    });
-    browse(app, async |app: Application| {
-        app.visit("/")
-            .within_frame("#frame", |frame| {
-                frame
-                    .execute("void (scroller = parent)")
-                    .click("#target")
-                    .assert_see_in("#target", "clicked at 200")
-            })
             .await;
     });
 }
@@ -1194,12 +1171,9 @@ fn may_drag_an_element_to_another_element_using_element_names() {
 }
 
 #[test]
-fn may_drag_inside_a_frame_and_a_shadow_root() {
+fn may_drag_inside_a_shadow_root() {
     let app = routes(|route| {
         route.get("/", || async {
-            Html(r#"<iframe id="frame" src="/frame" style="margin: 40px; border: 9px solid; padding: 13px; height: 300px"></iframe>"#)
-        });
-        route.get("/frame", || async {
             Html(format!(
                 "<div><template shadowrootmode=\"open\">{SHADOW_DRAG}</template></div>"
             ))
@@ -1207,11 +1181,8 @@ fn may_drag_inside_a_frame_and_a_shadow_root() {
     });
     browse(app, async |app: Application| {
         app.visit("/")
-            .within_frame("#frame", |frame| {
-                frame
-                    .drag("#source", "#target")
-                    .assert_see_in("#target", "Dropped the source")
-            })
+            .drag("#source", "#target")
+            .assert_see_in("#target", "Dropped the source")
             .await;
     });
 }
@@ -1823,121 +1794,6 @@ fn switching_to_a_tab_that_isnt_open_fails() {
     });
 }
 
-// The frame sits below the fold with a border and padding, so a misplaced click lands on the parent page...
-const FRAMES: &str = r#"
-    <div style="height: 900px">The parent page</div>
-    <p id="log">No message.</p>
-    <iframe id="widget" src="/widget" style="margin: 40px; border: 9px solid; padding: 13px; width: 500px; height: 220px"></iframe>
-    <iframe id="inline" srcdoc="<p>Inline words</p><button onclick=&quot;this.textContent = 'Pressed'&quot;>Press me</button>"></iframe>
-    <iframe id="sealed" sandbox srcdoc="<p>Sealed words</p>"></iframe>
-    <script>addEventListener('message', (event) => { log.textContent = event.data; });</script>"#;
-
-const WIDGET: &str = r#"
-    <p>Inside the frame</p>
-    <input name="note">
-    <button onclick="sent.textContent = 'Sent ' + document.querySelector('[name=note]').value; parent.postMessage('Got ' + document.querySelector('[name=note]').value, '*')">Send</button>
-    <p id="sent"></p>
-    <div id="menu" oncontextmenu="event.preventDefault(); this.textContent = 'Menu opened'">Right-click me</div>
-    <label><input type="checkbox" name="agree"> Agree</label>
-    <span id="tip" onmouseover="this.textContent = 'Tip shown'">Hover me</span>"#;
-
-fn frames() -> Application {
-    routes(|route| {
-        route.get("/", || async { Html(FRAMES) });
-        // A policy without `unsafe-eval`, which forbids evaluating strings as scripts...
-        route.get("/widget", || async {
-            (
-                [("content-security-policy", "script-src 'self' 'unsafe-inline'")],
-                Html(WIDGET),
-            )
-        });
-    })
-}
-
-#[test]
-fn steps_within_a_frame_act_in_its_page() {
-    browse(frames(), async |app: Application| {
-        app.visit("/")
-            .assert_dont_see("Inside the frame")
-            .within_frame("#widget", |frame| {
-                frame
-                    .assert_see("Inside the frame")
-                    .assert_dont_see("The parent page")
-                    .fill("note", "hello")
-                    .press("Send")
-                    .assert_see_in("#sent", "Sent hello")
-                    .right_click("#menu")
-                    .assert_see("Menu opened")
-                    .check("agree")
-                    .assert_checked("agree")
-                    .uncheck("agree")
-                    .assert_not_checked("agree")
-                    .hover("#tip")
-                    .assert_see("Tip shown")
-                    .assert_path_is("/widget")
-                    .assert_script("document.querySelector('[name=note]').value", "hello")
-            })
-            .assert_see_in("#log", "Got hello")
-            .assert_path_is("/")
-            .navigate("/")
-            .within_frame("#inline", |frame| {
-                frame.press("Press me").assert_see("Pressed").assert_see("Inline words")
-            })
-            .assert_dont_see("Inline words")
-            .await;
-    });
-}
-
-#[test]
-fn steps_reach_inside_a_frame_of_a_frame() {
-    let app = routes(|route| {
-        route.get("/", || async {
-            Html(r#"<p>Outside</p><iframe id="outer" src="/outer" style="margin: 30px; border: 5px solid; padding: 7px"></iframe>"#)
-        });
-        route.get("/outer", || async {
-            Html(r#"<p>Between</p><iframe id="inner" src="/inner" style="margin: 11px; border: 3px solid; padding: 5px"></iframe>"#)
-        });
-        route.get("/inner", || async {
-            Html(r#"<input name="note"><button onclick="this.textContent = 'Pressed'">Press me</button>"#)
-        });
-    });
-    browse(app, async |app: Application| {
-        app.visit("/")
-            .within_frame("#outer", |outer| {
-                outer
-                    .assert_see("Between")
-                    .within_frame("#inner", |inner| {
-                        inner
-                            .fill("note", "hello")
-                            .assert_value("note", "hello")
-                            .press("Press me")
-                            .assert_see("Pressed")
-                    })
-                    .assert_see("Between")
-                    .assert_dont_see("Pressed")
-            })
-            .assert_see("Outside")
-            .await;
-    });
-}
-
-#[test]
-fn a_frame_of_another_origin_is_out_of_reach() {
-    browse(frames(), async |app: Application| {
-        let page = app.visit("/").await;
-        let (message, _) = crate::browser_support::failure(async move {
-            page.within_frame("#sealed", |frame| frame.assert_see("Sealed words"))
-                .await;
-        })
-        .await;
-
-        assert!(
-            message.contains("`within_frame(\"#sealed\")` failed: the frame `#sealed` shows a page of another origin, or is sandboxed"),
-            "{message}"
-        );
-    });
-}
-
 #[test]
 fn may_double_click_an_element() {
     browse(
@@ -2251,30 +2107,6 @@ fn a_right_click_on_a_covered_element_fails_without_clicking_the_cover() {
         );
         assert_eq!(page.text("#log").await, "nothing");
     });
-}
-
-#[test]
-fn a_click_on_a_covered_element_in_a_frame_fails_without_clicking_the_cover() {
-    browse(
-        routes(|route| {
-            route.get("/", || async {
-                Html(r#"<iframe id="frame" src="/covered" style="width: 400px; height: 300px"></iframe>"#)
-            });
-            route.get("/covered", || async { Html(COVERED) });
-        }),
-        async |app: Application| {
-            let page = app.visit("/").await;
-            let (message, _) =
-                crate::browser_support::failure(page.within_frame("#frame", |frame| frame.click("#go"))).await;
-
-            assert!(message.contains("and land on `<div#cover>` instead"), "{message}");
-
-            let log: String = page
-                .script("top.frames[0].document.querySelector('#log').textContent")
-                .await;
-            assert_eq!(log, "nothing");
-        },
-    );
 }
 
 #[test]

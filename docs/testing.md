@@ -1397,8 +1397,8 @@ app.visit("/posts")
 
 If your test runs any other step while a dialog is open, that step fails with a message that names the dialog. An `alert` closes by itself, so you don't need to answer it, and `assert_dialog_opened` doesn't detect it.
 
-<a name="tabs-and-frames"></a>
-#### Tabs and frames
+<a name="tabs"></a>
+#### Tabs
 
 When a click opens a new tab or window, such as a link with `target="_blank"`, the steps that follow run in the new tab. To return to an earlier tab, call `switch_to_tab` with its position. Tabs count from 0 in the order they opened:
 
@@ -1413,19 +1413,6 @@ app.visit("/invoices")
 ```
 
 If the new tab closes itself, the next step runs in the tab that the browser returns to, which is usually the one that opened it.
-
-Steps and assertions don't look inside a page's iframes. To use a page embedded in an iframe, such as a comment form shared by several pages, pass the iframe's selector and the steps to run inside it to `within_frame`:
-
-```rust
-app.visit("/posts/hello-world")
-    .within_frame("#comments", |frame| {
-        frame.fill("body", "Great post!").press("Send").assert_see("Great post!")
-    })
-    .assert_see("1 comment")
-    .await;
-```
-
-`within_frame` works only with pages that your own application serves, so it can't fill in a form embedded from another site, such as a payment provider's card fields. To reach an iframe inside another iframe, call `within_frame` again on `frame`.
 
 <a name="reading-the-page"></a>
 ### Reading the page

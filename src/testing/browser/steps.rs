@@ -143,8 +143,6 @@ pub(super) enum Kind {
     Resize(u32, u32),
     DialogOpened(String),
     AnswerDialog(Answer),
-    EnterFrame(String),
-    LeaveFrame,
     HoldKey(String),
     ReleaseKey,
     SwitchTab(usize),
