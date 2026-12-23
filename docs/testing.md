@@ -1539,12 +1539,6 @@ the browser step `assert_see("Welcome back")` failed: expected to see `Welcome b
 Page: http://127.0.0.1:41723/login (Log in)
 Screenshot: /home/taylor/.laravel/browser-tests/screenshots/auth--users_can_log_in.png
 
-Accessibility snapshot:
-- heading "Log in" [level=1]
-- textbox "Email": taylor@laravel.com
-- paragraph
-  - StaticText "These credentials do not match our records."
-
 at tests/auth.rs:14:10
 ```
 

@@ -10,7 +10,6 @@ mod pending_page;
 mod report;
 mod server;
 mod slot;
-mod snapshot;
 mod steps;
 mod values;
 mod visit;

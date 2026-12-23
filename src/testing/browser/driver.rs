@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -9,7 +8,6 @@ use serde_json::{Value, json};
 use super::chrome::{Chrome, Failure, TAB_CLOSED, TAB_CRASHED, is_unanswered};
 use super::executable::Executable;
 use super::keyboard;
-use super::snapshot;
 use super::visit::{Dialog, Tab, Visit, thrown};
 
 const LOAD_TIMEOUT: Duration = Duration::from_secs(15);
@@ -382,33 +380,6 @@ impl Driver {
 
         std::fs::write(path, png)
             .map_err(|error| format!("the screenshot `{}` couldn't be written: {error}", path.display()))
-    }
-
-    pub(super) async fn snapshot(&self) -> Result<String, Failure> {
-        let tab = self.tab()?;
-        self.call(&tab, "DOM.enable", &json!({})).await?;
-
-        let current = self.frames().last().cloned();
-        let mut root = None;
-        let mut trees = HashMap::new();
-        for frame in tab.contexts.keys() {
-            let id = json!({ "frameId": frame });
-            let owner = match self.call(&tab, "DOM.getFrameOwner", &id).await {
-                Ok(owner) => owner["backendNodeId"].as_i64(),
-                Err(_) if *frame == tab.id => None,
-                // The page may have removed the frame since...
-                Err(_) => continue,
-            };
-            if current.as_ref() == Some(frame) {
-                root = owner;
-            }
-            let mut tree = self.call(&tab, "Accessibility.getFullAXTree", &id).await?;
-            if let Value::Array(nodes) = tree["nodes"].take() {
-                trees.insert(owner, nodes);
-            }
-        }
-
-        Ok(snapshot::describe(&trees, root))
     }
 
     pub(super) async fn page(&self, operation: &str, args: &Value) -> Result<Value, Failure> {

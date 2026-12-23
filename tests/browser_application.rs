@@ -571,7 +571,7 @@ fn an_attached_file_reaches_the_handler() {
 }
 
 #[test]
-fn a_failed_step_reports_the_step_the_page_and_its_accessibility_tree_after_five_seconds() {
+fn a_failed_step_reports_the_step_and_the_page_after_five_seconds() {
     browse(
         html(
             r#"<html><head><title>Sign in</title></head><body style="height: 3000px"><h1>Sign in</h1><script>console.log("Hello from the page"); console.error("Boom from the page")</script></body></html>"#,
@@ -603,34 +603,10 @@ fn a_failed_step_reports_the_step_the_page_and_its_accessibility_tree_after_five
             // A PNG keeps its height in these bytes...
             let height = u32::from_be_bytes(png[20..24].try_into().unwrap());
             assert!(height >= 3000, "the screenshot is only {height} pixels high");
-            assert!(message.contains("\n\nAccessibility snapshot:\n"), "{message}");
-            assert!(message.contains("heading \"Sign in\""), "{message}");
             assert!(message.contains("browser_application.rs:"), "{message}");
             assert!(
                 elapsed >= Duration::from_millis(4900) && elapsed < Duration::from_secs(9),
                 "the failed assertion took {elapsed:?}, not about 5 seconds"
-            );
-        },
-    );
-}
-
-#[test]
-fn the_snapshot_in_a_failure_report_shows_a_paragraphs_text() {
-    browse(
-        html("<h1>Sign in</h1><p>These credentials do not match our records.</p>"),
-        async |app: Application| {
-            let page = app.visit("/").await;
-            page.assert_see("Sign in").await;
-            let (message, _) = failure(async move {
-                page.assert_see("Welcome back").await;
-            })
-            .await;
-            let (_, snapshot) = message
-                .split_once("\n\nAccessibility snapshot:\n")
-                .unwrap_or_else(|| panic!("no snapshot in {message}"));
-            assert!(
-                snapshot.contains("These credentials do not match our records."),
-                "{message}"
             );
         },
     );
