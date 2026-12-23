@@ -1287,7 +1287,7 @@ These steps fill in forms:
 | `append(field, value)` | Adds to the end of the field's value |
 | `clear(field)` | Empties the field |
 | `select(field, option)` | Selects an option by its value or label, or several with a list such as `["admin", "editor"]` |
-| `check(field)`, `uncheck(field)` | Checks or unchecks a checkbox |
+| `check(field)`, `uncheck(field)` | Checks or unchecks a checkbox, or one of a group with a pair such as `("roles[]", "admin")` |
 | `radio(field, value)` | Selects the radio button with the given value |
 | `attach(field, path)` | Chooses a file, relative to your application's base path, or several with a list such as `["one.jpg", "two.jpg"]` |
 | `submit()` | Clicks the page's first submit button |
@@ -1485,8 +1485,8 @@ app.visit("/posts/hello-world/edit")
 | --- | --- |
 | `assert_value(field, value)`, `assert_value_is_not(field, value)` | That the field has the value, or doesn't |
 | `assert_selected(field, value)`, `assert_not_selected(field, value)` | That a select box has the option with the value selected, or doesn't |
-| `assert_checked(field)`, `assert_not_checked(field)`, `assert_indeterminate(field)` | That a checkbox is checked, unchecked, or indeterminate |
-| `assert_radio_selected(field, value)`, `assert_radio_not_selected(field)` | That the radio button with the value is selected, or that none in the group is |
+| `assert_checked(field)`, `assert_not_checked(field)`, `assert_indeterminate(field)` | That a checkbox is checked, unchecked, or indeterminate, or one of a group with a pair such as `("roles[]", "admin")` |
+| `assert_radio_selected(field, value)`, `assert_radio_not_selected(field)` | That the radio button with the value is selected, or that none in the group is. To check that only one isn't, pass a pair such as `("size", "large")` |
 | `assert_enabled(field)`, `assert_disabled(field)` | That a field is enabled, or disabled |
 | `assert_button_enabled(button)`, `assert_button_disabled(button)` | That a button is enabled, or disabled |
 

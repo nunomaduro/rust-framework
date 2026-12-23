@@ -20,7 +20,7 @@ pub use self::interacts_with_browser::InteractsWithBrowser;
 pub use self::page::Page;
 pub use self::pending_page::PendingPage;
 pub use self::steps::Steps;
-pub use self::values::IntoValues;
+pub use self::values::{IntoField, IntoValues};
 use crate::foundation::Application;
 
 const DIRECTORY: &str = ".laravel/browser-tests";

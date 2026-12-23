@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use super::action::Action;
 use super::comparison::{Comparison, Part};
 use super::steps::{Answer, Kind, Step, Steps, StepsInternals, call};
-use super::values::IntoValues;
+use super::values::{IntoField, IntoValues};
 use crate::routing::{HandlerId, RouteHandler};
 use crate::url::RouteParams;
 
@@ -49,6 +49,19 @@ fn then<P: StepsInternals>(page: P, title: String, kind: Kind) -> Steps<P::On> {
 #[track_caller]
 fn expect<P: StepsInternals>(page: P, title: String, operation: &'static str, args: Value) -> Steps<P::On> {
     then(page, title, Kind::Check { operation, args })
+}
+
+#[track_caller]
+fn expect_field<P: StepsInternals>(
+    page: P,
+    name: &str,
+    field: impl IntoField,
+    operation: &'static str,
+) -> Steps<P::On> {
+    let title = format!("{name}({field:?})");
+    let (field, value) = field.into_field();
+
+    expect(page, title, operation, json!([field, value]))
 }
 
 #[track_caller]
@@ -109,7 +122,7 @@ fn act<P: StepsInternals>(page: P, title: String, selector: &str, action: Action
 ///   such as a button's label.
 ///
 /// For steps and assertions that use a field, the text of a `<label>` stands for its field, except
-/// for a radio button found by its value. Attribute assertions check the `<label>` itself.
+/// for a checkbox or radio button found by its value. Attribute assertions check the `<label>` itself.
 ///
 /// When several elements match, a step uses the first one that it can. For example, a click uses
 /// the first element that is visible and enabled. [`press`](Self::press) prefers buttons and links.
@@ -232,17 +245,42 @@ pub trait InteractsWithBrowser: StepsInternals {
         /// Assert that no link has the text `link`, or matches `link` as CSS or `@name`, visible
         /// or not.
         assert_dont_see_link(link) => "dontSeeLink";
-        /// Assert that the checkbox matching `field`, such as by its label's text, is checked.
-        assert_checked(field) => "checked";
-        /// Assert that the checkbox matching `field`, such as by its label's text, isn't checked.
-        assert_not_checked(field) => "notChecked";
-        /// Assert that the checkbox matching `field` is indeterminate, which is neither checked nor
-        /// unchecked.
-        assert_indeterminate(field) => "indeterminate";
+    }
+
+    /// Assert that the checkbox matching `field`, such as by its label's text, is checked.
+    ///
+    /// To assert one checkbox of a group, pass its value too, as in
+    /// `assert_checked(("roles[]", "admin"))`.
+    #[track_caller]
+    fn assert_checked(self, field: impl IntoField) -> Steps<Self::On> {
+        expect_field(self, "assert_checked", field, "checked")
+    }
+
+    /// Assert that the checkbox matching `field`, such as by its label's text, isn't checked.
+    #[track_caller]
+    fn assert_not_checked(self, field: impl IntoField) -> Steps<Self::On> {
+        expect_field(self, "assert_not_checked", field, "notChecked")
+    }
+
+    /// Assert that the checkbox matching `field` is indeterminate, which is neither checked nor
+    /// unchecked.
+    #[track_caller]
+    fn assert_indeterminate(self, field: impl IntoField) -> Steps<Self::On> {
+        expect_field(self, "assert_indeterminate", field, "indeterminate")
+    }
+
+    /// Assert that no radio button matching `field` is selected.
+    ///
+    /// To assert only the radio button with a value, pass the value too, as in
+    /// `assert_radio_not_selected(("size", "large"))`.
+    #[track_caller]
+    fn assert_radio_not_selected(self, field: impl IntoField) -> Steps<Self::On> {
+        expect_field(self, "assert_radio_not_selected", field, "radioNotSelected")
+    }
+
+    checks! {
         /// Assert that the radio button matching `field` with the value `value` is selected.
         assert_radio_selected(field, value) => "radioSelected";
-        /// Assert that no radio button matching `field` is selected.
-        assert_radio_not_selected(field) => "radioNotSelected";
         /// Assert that the select box matching `field` has the option with the value `value`
         /// selected.
         assert_selected(field, value) => "selected";
@@ -687,17 +725,30 @@ pub trait InteractsWithBrowser: StepsInternals {
 
     /// Check the checkbox matching `field`.
     ///
-    /// To check one checkbox of a group, use a CSS selector, such as
-    /// `input[name="roles[]"][value=admin]`.
+    /// To check one checkbox of a group, pass its value too:
+    ///
+    /// ```no_run
+    /// # use laravel::testing::prelude::*;
+    /// # async fn test(page: laravel::testing::Page) {
+    /// page.check(("roles[]", "admin")).await;
+    /// # }
+    /// ```
     #[track_caller]
-    fn check(self, field: &str) -> Steps<Self::On> {
-        act(self, call("check", &[field]), field, Action::Check)
+    fn check(self, field: impl IntoField) -> Steps<Self::On> {
+        let title = format!("check({field:?})");
+        let (field, value) = field.into_field();
+
+        act(self, title, &field, Action::Check(value))
     }
 
-    /// Uncheck the checkbox matching `field`.
+    /// Uncheck the checkbox matching `field`, or the one with a value, as [`check`](Self::check)
+    /// does.
     #[track_caller]
-    fn uncheck(self, field: &str) -> Steps<Self::On> {
-        act(self, call("uncheck", &[field]), field, Action::Uncheck)
+    fn uncheck(self, field: impl IntoField) -> Steps<Self::On> {
+        let title = format!("uncheck({field:?})");
+        let (field, value) = field.into_field();
+
+        act(self, title, &field, Action::Uncheck(value))
     }
 
     /// Select the radio button matching `field` whose value is `value`.

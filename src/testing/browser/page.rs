@@ -345,6 +345,7 @@ impl Page {
     async fn locate(&self, selector: &str, action: &Action) -> Result<String, Failure> {
         let value = match action {
             Action::Radio(value) => Some(value),
+            Action::Check(value) | Action::Uncheck(value) => value.as_ref(),
             _ => None,
         };
 
@@ -387,8 +388,8 @@ impl Page {
                 Ok(())
             }
             Action::Select(options) => driver.select(element, options).await,
-            Action::Check => driver.set_checked(element, true).await,
-            Action::Uncheck => driver.set_checked(element, false).await,
+            Action::Check(_) => driver.set_checked(element, true).await,
+            Action::Uncheck(_) => driver.set_checked(element, false).await,
             Action::Attach(paths) => driver.upload(element, paths).await,
             Action::Hover => driver.hover(element).await,
             Action::Drag(to) => {
