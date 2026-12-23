@@ -3,10 +3,12 @@ use std::future::{Future, IntoFuture};
 use std::panic::Location;
 use std::pin::Pin;
 
+use ::url::{Host, Url};
 use serde_json::{Map, Value, json};
 
 use super::page::Page;
 use super::server::Browser;
+use super::site::{Site, is_within};
 use super::steps::{Unrun, call};
 use crate::foundation::Application;
 
@@ -26,6 +28,7 @@ use crate::foundation::Application;
 pub struct PendingPage {
     pub(super) application: Application,
     url: String,
+    host: Option<Host>,
     login: Option<Map<String, Value>>,
     cookies: Vec<(String, String)>,
     unrun: Unrun,
@@ -46,6 +49,7 @@ impl PendingPage {
         Self {
             application,
             url: url.to_owned(),
+            host: None,
             login: None,
             cookies: Vec::new(),
             unrun: Unrun::new(call("visit", &[url]), Location::caller()),
@@ -56,7 +60,8 @@ impl PendingPage {
     ///
     /// Laravel logs the user in to the first session that the browser starts, as
     /// [`Auth::login`](crate::auth::Auth::login) does. The user stays signed in through that
-    /// session, so logging out in the browser signs the user out.
+    /// session, so logging out in the browser signs the user out. Each host has its own session,
+    /// unless `SESSION_DOMAIN` covers them.
     ///
     /// # Panics
     ///
@@ -79,13 +84,35 @@ impl PendingPage {
 
     /// Visit the page with a cookie that has a plain-text value.
     ///
-    /// The browser sends the cookie to the page's host, or to `SESSION_DOMAIN` and its subdomains when
-    /// the host is one of them.
+    /// The browser keeps the cookie on the host that the visit opens on, or shares it with every
+    /// host that `SESSION_DOMAIN` covers.
     ///
     /// The application reads the given value whether or not its middleware decrypts cookies, as with
     /// [`TestRequest::cookie`](crate::testing::TestRequest::cookie).
     pub fn cookie(mut self, name: &str, value: impl AsRef<str>) -> Self {
         self.cookies.push((name.to_owned(), value.as_ref().to_owned()));
+        self
+    }
+
+    /// Open the visit's paths on `host` instead of `APP_URL`'s host, with the same scheme and port.
+    ///
+    /// The application answers there too, even when no domain route names the host:
+    ///
+    /// ```no_run
+    /// # use laravel::testing::prelude::*;
+    /// # async fn test(app: Application) {
+    /// app.visit("/users").host("admin.example.com").assert_see("Users").await;
+    /// # }
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics when `host` isn't a host name or an IP address, such as when it has a scheme or port.
+    #[track_caller]
+    pub fn host(mut self, host: &str) -> Self {
+        let host =
+            Host::parse(host).unwrap_or_else(|_| panic!("`{host}` isn't a valid host, such as `admin.example.com`"));
+        self.host = Some(host);
         self
     }
 
@@ -99,25 +126,38 @@ impl PendingPage {
             panic!("{problems}");
         }
 
+        let site = Site::new(&self.application, self.host.as_ref());
+        let url = site.resolve(&self.url);
         let page = Page {
-            context: Browser::new_context(&self.application).await,
+            context: Browser::new_context(&self.application, site).await,
             application: self.application,
         };
 
         if let Some(login) = self.login {
             page.context.login(login);
         }
+        let session_domain = page.application.config().session.domain.as_deref();
+        let domain = session_domain.and_then(|domain| cookie_domain(domain, &url));
         for (name, value) in &self.cookies {
-            if let Err(failure) = page.context.cookie(name, value, &self.url).await {
+            if let Err(failure) = page.context.cookie(name, value, &url, domain.as_deref()).await {
                 page.fail(&title, location, failure).await;
             }
         }
-        if let Err(failure) = page.context.open(&self.url).await {
+        if let Err(failure) = page.context.driver.open(&url).await {
             page.fail(&title, location, failure).await;
         }
 
         page
     }
+}
+
+/// Return the domain that shares a cookie of the page at `url`, when `session_domain` covers its host.
+fn cookie_domain(session_domain: &str, url: &str) -> Option<String> {
+    let domain = session_domain.trim_start_matches('.').to_ascii_lowercase();
+    let url = Url::parse(url).ok()?;
+
+    // Chrome shares the cookie with subdomains only when its domain starts with a dot...
+    is_within(url.domain()?, &domain).then(|| format!(".{domain}"))
 }
 
 impl IntoFuture for PendingPage {

@@ -196,6 +196,7 @@ shlex.workspace = true
 subtle.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tokio-rustls.workspace = true
 tower.workspace = true
 tracing.workspace = true
 tracing-appender.workspace = true

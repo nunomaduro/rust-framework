@@ -496,7 +496,7 @@ pub trait InteractsWithBrowser: StepsInternals {
         assert_scheme_is(scheme) => Scheme Resembles;
         /// Assert that the page's URL scheme isn't `scheme`.
         assert_scheme_is_not(scheme) => Scheme IsNot;
-        /// Assert that the page's host is `host`, such as `127.0.0.1`.
+        /// Assert that the page's host is `host`, such as `example.com`.
         assert_host_is(host) => Host Resembles;
         /// Assert that the page's host isn't `host`.
         assert_host_is_not(host) => Host IsNot;
@@ -936,8 +936,8 @@ pub trait InteractsWithBrowser: StepsInternals {
 
     /// Open another URL in the page.
     ///
-    /// A path, or a URL on one of the application's hosts, opens on the test's server, as with
-    /// [`Application::visit`](crate::foundation::Application::visit).
+    /// A path opens on the host that the visit opened its own paths on, which is `APP_URL`'s
+    /// unless [`host`](super::PendingPage::host) chose another.
     #[track_caller]
     fn navigate(self, url: impl AsRef<str>) -> Steps<Self::On> {
         let url = url.as_ref();

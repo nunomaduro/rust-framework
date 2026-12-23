@@ -263,6 +263,40 @@ fn acting_as_reaches_a_protected_route_and_logging_out_signs_the_user_out() {
 }
 
 #[test]
+fn acting_as_signs_the_user_in_on_the_host_the_visit_opens_on() {
+    let app = configure()
+        .with_env("APP_URL", "http://localhost:8000")
+        .with_services(|services| {
+            services.instance(Users(Mutex::new(vec![taylor()])));
+        })
+        .with_auth(|auth, _| {
+            auth.session::<Users>().discover(env!("CARGO_CRATE_NAME"));
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.get("/login", show_login);
+                route.get("/dashboard", dashboard).middleware(Authenticate);
+            });
+        })
+        .create();
+    browse(app, async |app: Application| {
+        let admin = app
+            .visit("/dashboard")
+            .host("admin.localhost")
+            .acting_as(&taylor())
+            .await;
+        let guest = app.visit("/dashboard").host("admin.localhost").await;
+
+        admin.refresh().assert_see("Hello, taylor@laravel.com").await;
+        guest.assert_path_is("/login").await;
+        admin
+            .navigate("http://localhost:8000/dashboard")
+            .assert_path_is("/login")
+            .await;
+    });
+}
+
+#[test]
 fn two_visits_stay_signed_in_as_their_own_users() {
     let abigail = User {
         id: 2,
@@ -675,8 +709,7 @@ fn a_failed_step_reports_the_step_and_the_page_after_five_seconds() {
                 ),
                 "{message}"
             );
-            assert!(message.contains("\nPage: http://127.0.0.1:"), "{message}");
-            assert!(message.contains("/ (Sign in)"), "{message}");
+            assert!(message.contains("\nPage: http://localhost/ (Sign in)"), "{message}");
             assert!(message.contains("Console messages:"), "{message}");
             assert!(message.contains("[log] Hello from the page"), "{message}");
             assert!(message.contains("[error] Boom from the page"), "{message}");

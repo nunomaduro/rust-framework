@@ -1,3 +1,4 @@
+use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -28,10 +29,10 @@ pub(super) struct Driver {
 }
 
 impl Driver {
-    pub(super) async fn launch(slot: usize, executable: &Executable) -> Result<Self, Failure> {
+    pub(super) async fn launch(slot: usize, executable: &Executable, proxy: SocketAddr) -> Result<Self, Failure> {
         let chrome = Chrome::of_slot(slot, executable)?;
 
-        let opened = Self::open_context(&chrome, executable).await;
+        let opened = Self::open_context(&chrome, executable, proxy).await;
         if opened.is_err() {
             chrome.close();
         }
@@ -39,11 +40,13 @@ impl Driver {
         opened
     }
 
-    async fn open_context(chrome: &Arc<Chrome>, executable: &Executable) -> Result<Self, Failure> {
+    async fn open_context(chrome: &Arc<Chrome>, executable: &Executable, proxy: SocketAddr) -> Result<Self, Failure> {
         let version = chrome.call(None, "Browser.getVersion", &json!({})).await?;
         executable.check_version(&version["product"])?;
 
-        let created = chrome.call(None, "Target.createBrowserContext", &json!({})).await?;
+        // Chrome connects to `localhost` without the proxy, unless the bypass list says otherwise...
+        let proxy = json!({ "proxyServer": format!("socks5://{proxy}"), "proxyBypassList": "<-loopback>" });
+        let created = chrome.call(None, "Target.createBrowserContext", &proxy).await?;
         let context = created["browserContextId"].as_str().unwrap_or_default().to_owned();
         let visit = Arc::new(Visit::default());
         chrome.add_visit(&context, Arc::clone(&visit));
@@ -287,8 +290,19 @@ impl Driver {
         Ok(())
     }
 
-    pub(super) async fn set_cookies(&self, cookies: &[Value]) -> Result<(), Failure> {
-        self.browser("Storage.setCookies", json!({ "cookies": cookies }))
+    pub(super) async fn set_cookie(
+        &self,
+        name: &str,
+        value: &str,
+        url: &str,
+        domain: Option<&str>,
+    ) -> Result<(), Failure> {
+        let mut cookie = json!({ "name": name, "value": value, "url": url, "path": "/" });
+        if let Some(domain) = domain {
+            cookie["domain"] = domain.into();
+        }
+
+        self.browser("Storage.setCookies", json!({ "cookies": [cookie] }))
             .await
             .map(drop)
     }

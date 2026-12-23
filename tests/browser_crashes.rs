@@ -1,8 +1,8 @@
 //! Tests of what a browser test does when Chrome, a page, or the test itself gives out.
 
 use std::io::Read as _;
-use std::net::TcpListener;
-use std::process::{Child, Command, Stdio};
+use std::net::{TcpListener, TcpStream};
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use laravel::Application;
@@ -14,14 +14,15 @@ use crate::browser_support::{browse, failure, html, routes};
 /// Set in a child process, whose only Chrome a test can kill without harm to the other tests.
 const CHILD: &str = "LARAVEL_BROWSER_CRASH_CHILD";
 
-fn child(test: &str, value: &str) -> Child {
-    Command::new(std::env::current_exe().unwrap())
+fn child(test: &str, value: &str) -> Command {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
         .args(["--exact", &format!("browser_crashes::{test}")])
         .env(CHILD, value)
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap()
+        .stderr(Stdio::piped());
+
+    command
 }
 
 fn kill_chrome() {
@@ -66,7 +67,7 @@ fn a_crashed_tab_fails_its_test_and_no_other_visit() {
 fn a_killed_chrome_fails_its_test_and_the_next_one_starts_another() {
     if std::env::var_os(CHILD).is_none() {
         let output = child("a_killed_chrome_fails_its_test_and_the_next_one_starts_another", "")
-            .wait_with_output()
+            .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(output.status.success(), "{stdout}");
@@ -107,32 +108,30 @@ fn chrome_quits_with_a_killed_test() {
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let mut child = child("chrome_quits_with_a_killed_test", &port.to_string());
+    let debugging_port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut child = child("chrome_quits_with_a_killed_test", &port.to_string())
+        .env("BROWSER_ARGS", format!("--remote-debugging-port={debugging_port}"))
+        .spawn()
+        .unwrap();
     listener.set_nonblocking(true).unwrap();
-    let mut chrome = loop {
-        if let Ok((chrome, _)) = listener.accept() {
-            break chrome;
-        }
+    while listener.accept().is_err() {
         assert!(
             child.try_wait().unwrap().is_none(),
             "the test ended before its page asked for anything"
         );
         std::thread::sleep(Duration::from_millis(20));
-    };
-    chrome.set_nonblocking(false).unwrap();
+    }
+    let mut chrome = TcpStream::connect(("127.0.0.1", debugging_port)).unwrap();
     child.kill().unwrap();
     child.wait().unwrap();
 
-    // The connection stays open for as long as Chrome runs, since nothing answers its request...
+    // The connection stays open for as long as Chrome runs, since nothing is sent on it...
     chrome.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-    let mut request = [0; 1024];
-    loop {
-        match chrome.read(&mut request) {
-            Ok(0) => break,
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => break,
-            Err(error) => panic!("Chrome still runs: {error}"),
-        }
+    match chrome.read(&mut [0]) {
+        Ok(0) => {}
+        Ok(_) => panic!("Chrome sent an answer that nothing asked for"),
+        Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => {}
+        Err(error) => panic!("Chrome still runs: {error}"),
     }
 }
 

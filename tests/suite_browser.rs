@@ -8,6 +8,7 @@ mod browser_application;
 mod browser_assertions;
 mod browser_attribute;
 mod browser_crashes;
+mod browser_hosts;
 mod browser_inertia;
 mod browser_interactions;
 mod browser_support;

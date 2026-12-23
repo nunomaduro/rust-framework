@@ -51,7 +51,7 @@ impl fmt::Debug for Page {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("Page")
-            .field("origin", &self.context.host.origin.as_str())
+            .field("origin", &self.context.site.url.origin().ascii_serialization())
             .finish_non_exhaustive()
     }
 }
@@ -205,7 +205,7 @@ impl Page {
             Kind::JavascriptErrors => expect_none("JavaScript errors", &driver.javascript_errors()),
             Kind::ConsoleLogs => expect_none("console messages", &driver.console_messages()),
             Kind::Act { selector, action } => self.act(selector, action, deadline).await,
-            Kind::Navigate(url) => self.context.open(url).await,
+            Kind::Navigate(url) => driver.open(&self.context.site.resolve(url)).await,
             Kind::Back => self.traverse(-1, deadline).await,
             Kind::Forward => self.traverse(1, deadline).await,
             Kind::Refresh => driver.reload().await,

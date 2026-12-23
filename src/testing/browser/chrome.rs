@@ -23,6 +23,8 @@ const ARGUMENTS: [&str; 20] = [
     // Keep the clicks and keys that reach a page before it first paints...
     "--allow-pre-commit-input",
     "--window-size=1280,720",
+    // Accept the certificate that serves an `https` application...
+    "--ignore-certificate-errors",
     "--no-first-run",
     "--no-default-browser-check",
     "--disable-background-networking",
@@ -38,8 +40,6 @@ const ARGUMENTS: [&str; 20] = [
     "--disable-features=Translate,TcpPortRandomizationWin",
     "--disable-smooth-scrolling",
     "--metrics-recording-only",
-    // Any host reaches the test on its server's port, one of `server::PORTS`, and other ports reach the real host...
-    "--host-resolver-rules=MAP *:63??? 127.0.0.1",
     "--password-store=basic",
     "--use-mock-keychain",
 ];

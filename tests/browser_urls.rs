@@ -3,10 +3,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use laravel::Application;
 use laravel::axum::response::Html;
+use laravel::cache;
+use laravel::http::middleware::ValidateSignature;
 use laravel::http::{Redirect, Request};
+use laravel::prelude::*;
+use laravel::queue::{Queueable, job};
 use laravel::routing::Params;
 use laravel::session::Session;
 use laravel::testing::InteractsWithBrowser;
+use rstest::rstest;
 
 use crate::browser_support::{browse, configure, failure, routes};
 
@@ -42,11 +47,11 @@ fn may_assert_the_current_url_in_full_by_path_and_with_wildcards() {
     browse(pages(), async |app: Application| {
         let page = app.visit("/test-url?ignored=1#and-this").await;
         let origin = origin(&page).await;
-        assert!(origin.starts_with("http://127.0.0.1:"), "{origin}");
+        assert_eq!(origin, "http://localhost");
         page.assert_url_is(&format!("{origin}/test-url"))
             .assert_url_is("/test-url")
             .assert_url_is("*://*/test-url")
-            .assert_url_is("http://127.0.0.1:*/test-*")
+            .assert_url_is("http://localhost/test-*")
             .await;
     });
 }
@@ -60,7 +65,7 @@ fn may_fail_when_asserting_a_url_path_that_does_not_match() {
 }
 
 #[test]
-#[should_panic(expected = "expected the URL to be `*://*/wrong-path`, but it's `http://127.0.0.1:")]
+#[should_panic(expected = "expected the URL to be `*://*/wrong-path`, but it's `http://localhost/login`")]
 fn may_fail_when_asserting_a_wildcard_url_that_does_not_match() {
     browse(pages(), async |app: Application| {
         app.visit("/login").assert_url_is("*://*/wrong-path").await;
@@ -77,7 +82,7 @@ fn may_fail_when_asserting_a_full_url_that_does_not_match() {
         })
         .await;
         assert!(
-            message.contains("/wrong-url`, but it's `http://127.0.0.1:"),
+            message.contains("/wrong-url`, but it's `http://localhost/"),
             "{message}"
         );
         assert!(message.contains("/test-url`"), "{message}");
@@ -101,7 +106,7 @@ fn url_returns_the_current_url_after_a_click() {
 }
 
 #[test]
-fn urls_on_the_app_url_go_to_the_tests_server_and_keep_the_session() {
+fn an_https_app_url_keeps_the_session() {
     let app = Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_envs([("APP_URL", "https://example.com")])
@@ -119,10 +124,10 @@ fn urls_on_the_app_url_go_to_the_tests_server_and_keep_the_session() {
 
     browse(app, async |app: Application| {
         app.visit("https://example.com/visits")
-            .assert_host_is("127.0.0.1")
+            .assert_url_is("https://example.com/visits")
             .assert_see("Visit 1")
             .navigate("https://example.com/visits")
-            .assert_host_is("127.0.0.1")
+            .assert_url_is("https://example.com/visits")
             .assert_see("Visit 2")
             .await;
     });
@@ -131,15 +136,12 @@ fn urls_on_the_app_url_go_to_the_tests_server_and_keep_the_session() {
 #[test]
 fn may_assert_the_scheme_host_and_port() {
     browse(pages(), async |app: Application| {
-        let page = app.visit("/test-url").await;
-        let origin = origin(&page).await;
-        let port: u16 = origin.rsplit(':').next().unwrap().parse().unwrap();
-        assert_ne!(port, 9999);
-        page.assert_scheme_is("http")
+        app.visit("/test-url")
+            .assert_scheme_is("http")
             .assert_scheme_is_not("https")
-            .assert_host_is("127.0.0.1")
+            .assert_host_is("localhost")
             .assert_host_is_not("wrong-host.com")
-            .assert_port_is(port)
+            .assert_port_is(80)
             .assert_port_is_not(9999)
             .await;
     });
@@ -162,7 +164,7 @@ fn may_fail_when_asserting_the_scheme_is_not_but_it_is() {
 }
 
 #[test]
-#[should_panic(expected = "expected the host to be `wrong-host.com`, but it's `127.0.0.1`")]
+#[should_panic(expected = "expected the host to be `wrong-host.com`, but it's `localhost`")]
 fn may_fail_when_asserting_the_host_but_it_differs() {
     browse(pages(), async |app: Application| {
         app.visit("/test-url").assert_host_is("wrong-host.com").await;
@@ -170,10 +172,10 @@ fn may_fail_when_asserting_the_host_but_it_differs() {
 }
 
 #[test]
-#[should_panic(expected = "expected the host not to be `127.0.0.1`, but it is")]
+#[should_panic(expected = "expected the host not to be `localhost`, but it is")]
 fn may_fail_when_asserting_the_host_is_not_but_it_is() {
     browse(pages(), async |app: Application| {
-        app.visit("/test-url").assert_host_is_not("127.0.0.1").await;
+        app.visit("/test-url").assert_host_is_not("localhost").await;
     });
 }
 
@@ -186,16 +188,10 @@ fn may_fail_when_asserting_the_port_but_it_differs() {
 }
 
 #[test]
+#[should_panic(expected = "expected the port not to be `80`, but it is")]
 fn may_fail_when_asserting_the_port_is_not_but_it_is() {
     browse(pages(), async |app: Application| {
-        let page = app.visit("/test-url").await;
-        let port: u16 = origin(&page).await.rsplit(':').next().unwrap().parse().unwrap();
-        let expected = format!("expected the port not to be `{port}`, but it is");
-        let (message, _) = failure(async move {
-            page.assert_port_is_not(port).await;
-        })
-        .await;
-        assert!(message.contains(&expected), "{message}");
+        app.visit("/test-url").assert_port_is_not(80).await;
     });
 }
 
@@ -299,7 +295,7 @@ fn may_assert_the_query_string() {
 }
 
 #[test]
-#[should_panic(expected = "expected the query string to have `missing`, but the URL is `http://127.0.0.1:")]
+#[should_panic(expected = "expected the query string to have `missing`, but the URL is `http://localhost/")]
 fn may_fail_when_asserting_a_query_string_parameter_is_present_but_it_is_not() {
     browse(pages(), async |app: Application| {
         app.visit("/test-query?param=value")
@@ -319,7 +315,7 @@ fn may_fail_when_asserting_a_query_string_value_but_it_differs() {
 }
 
 #[test]
-#[should_panic(expected = "expected the query string not to have `param`, but the URL is `http://127.0.0.1:")]
+#[should_panic(expected = "expected the query string not to have `param`, but the URL is `http://localhost/")]
 fn may_fail_when_asserting_a_query_string_parameter_is_missing_but_it_is_not() {
     browse(pages(), async |app: Application| {
         app.visit("/test-query?param=value")
@@ -683,13 +679,13 @@ fn may_assert_a_full_url_that_ends_in_a_slash() {
             let home = page.url().await;
             page.assert_url_is(&home)
                 .assert_url_is(home.trim_end_matches('/'))
-                .assert_url_is("http://127.0.0.1:*/")
+                .assert_url_is("http://localhost/")
                 .navigate("/about")
                 .await;
 
-            let (message, _) = failure(page.assert_url_is("http://127.0.0.1:*/")).await;
+            let (message, _) = failure(page.assert_url_is("http://localhost/")).await;
             assert!(
-                message.contains("expected the URL to be `http://127.0.0.1:*/`"),
+                message.contains("expected the URL to be `http://localhost/`"),
                 "{message}"
             );
         },
@@ -889,9 +885,8 @@ fn a_subdomain_without_a_route_of_its_own_reaches_the_tests_server() {
         app.visit("https://a.b.example.com/")
             .assert_host_is("a.b.example.com")
             .assert_see("Host a.b.example.com")
-            // The application's own site stays on the server's address without a domain route...
             .navigate("https://example.com/")
-            .assert_host_is("127.0.0.1")
+            .assert_host_is("example.com")
             .await;
     });
 }
@@ -920,11 +915,7 @@ fn urls_of_other_sites_open_unchanged() {
                     .await;
             }
             // The names only look like the application's...
-            for url in [
-                "http://evilapp.localhost:1/",
-                "http://app.localhost.invalid/",
-                "https://acme.app.localhost/",
-            ] {
+            for url in ["http://evilapp.localhost:1/", "http://app.localhost.invalid/"] {
                 let (message, _) = failure(app.visit(url)).await;
                 assert!(
                     message.contains("the page couldn't open: net::ERR_"),
@@ -974,5 +965,84 @@ fn a_cookie_belongs_to_the_host_of_the_visit() {
             .click("Leave")
             .assert_see("Theme: dark.")
             .await;
+    });
+}
+
+#[derive(Queueable)]
+struct SendInvitation;
+
+#[job]
+impl SendInvitation {
+    async fn handle(self) -> laravel::Result<()> {
+        cache::put("invitation", laravel::url::to("/invitation"), 1.hours()).await?;
+
+        Ok(())
+    }
+}
+
+async fn send_invitation() -> laravel::Result<Html<String>> {
+    SendInvitation.dispatch().await?;
+    let url = cache::get::<String>("invitation").await?.unwrap_or_default();
+
+    Ok(Html(format!(r#"<a href="{url}">Open the invitation</a>"#)))
+}
+
+async fn signed_invitation() -> &'static str {
+    "You're invited"
+}
+
+fn invitations(app_url: &'static str) -> Application {
+    configure()
+        .with_env("APP_URL", app_url)
+        .with_routing(move |routing, _| {
+            routing.web(move |route| {
+                route.get("/", move || async move {
+                    Html(format!(
+                        "<script>fetch('{app_url}/invitation').then(async (r) => document.body.append(await r.text()))</script>"
+                    ))
+                });
+                route.get("/invitation", || async { "You're invited" });
+                route.get("/redirect", move || async move { Redirect::to(format!("{app_url}/invitation")) });
+                route.get("/send", send_invitation);
+                route.get("/signed", signed_invitation).middleware(ValidateSignature);
+            });
+        })
+        .create()
+}
+
+#[rstest]
+#[case("http://localhost:8000")]
+#[case("http://127.0.0.1:8000")]
+#[case("http://[::1]:8000")]
+#[case("https://shop.test")]
+fn a_fixed_url_in_the_javascript_reaches_the_application(#[case] app_url: &'static str) {
+    browse(invitations(app_url), async |app: Application| {
+        app.visit("/").assert_see("You're invited").await;
+    });
+}
+
+#[rstest]
+#[case("http://localhost:8000")]
+#[case("https://shop.test")]
+fn urls_on_the_app_url_stay_in_the_test(#[case] app_url: &'static str) {
+    browse(invitations(app_url), async |app: Application| {
+        app.visit("/redirect")
+            .assert_url_is(&laravel::url::to("/invitation"))
+            .assert_see("You're invited")
+            .navigate("/send")
+            .click("Open the invitation")
+            .assert_url_is(&laravel::url::to("/invitation"))
+            .assert_see("You're invited")
+            .await;
+    });
+}
+
+#[rstest]
+#[case("http://localhost:8000")]
+#[case("https://shop.test")]
+fn a_signed_url_built_in_the_test_is_valid(#[case] app_url: &'static str) {
+    browse(invitations(app_url), async |app: Application| {
+        let url = laravel::url::signed_route(signed_invitation, ()).unwrap();
+        app.visit(url).assert_see("You're invited").await;
     });
 }

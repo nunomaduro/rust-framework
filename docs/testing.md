@@ -1154,7 +1154,7 @@ BROWSER_ARGS="--force-prefers-reduced-motion --force-device-scale-factor=2" carg
 <a name="visiting-pages"></a>
 ### Visiting pages
 
-To open a page, call `visit` with its path, chain the steps you'd like to run, and await the whole chain. Laravel serves your application on a free local port, opens the page in the browser, and runs the steps in order:
+To open a page, call `visit` with its path, chain the steps you'd like to run, and await the whole chain. Laravel opens the page in the browser at your `APP_URL` and runs the steps in order:
 
 ```rust
 app.visit("/").assert_see("Welcome").await;
@@ -1177,28 +1177,37 @@ page.navigate("/contact").assert_see("Contact us").await;
 The browser's requests reach the same application your test runs in. You may create models with factories, use [fakes](#fakes), [swap services](#swapping-services), and [travel through time](#time-travel) as you do in your other tests, and the pages you visit will reflect it. This includes the rows your test creates when you use [`refresh_database`](#refreshing-the-database), even though they're never committed.
 
 > [!NOTE]
-> URLs that Laravel generates during a request, such as a redirect to a route, lead back to the test's local server. A URL that your application builds from the `app_url` configuration value still uses `APP_URL`, so following it takes the browser away from your test.
+> Your test answers every request to `APP_URL`, over `http` and `https`, so you don't need to start a server or install a certificate. If your JavaScript contains your application's full URL, use the same host and port in `APP_URL`. Requests to other servers, such as Vite or a CDN, reach the real ones, and the browser ignores errors in their certificates.
 
 <a name="browser-domains"></a>
 #### Domains and subdomains
 
-If your application has [domain routes](routing.md#domain-routing), pass the page's full URL to `visit` or `navigate`. A URL reaches your test when it has the scheme and port of your `APP_URL`, and its host is a subdomain of `APP_URL`'s host or matches the domain of a route. For example, when your `APP_URL` is `http://app.localhost`, this test opens two tenants' dashboards:
+Your test also answers on every subdomain of your `APP_URL`, and on the domains of your [domain routes](routing.md#domain-routing). To open one, pass its URL to `visit` or `navigate`. You may leave out the scheme. For example, when your `APP_URL` is `http://app.localhost`, this test opens two tenants' dashboards:
 
 ```rust
-app.visit("http://acme.app.localhost/dashboard")
+app.visit("acme.app.localhost/dashboard")
     .assert_host_is("acme.app.localhost")
     .assert_see("Acme")
-    .navigate("http://globex.app.localhost/dashboard")
+    .navigate("globex.app.localhost/dashboard")
     .assert_see("Globex")
     .await;
 ```
 
-Each host has its own cookies, as in production, so a user logged in on one subdomain is a guest on the next. To share the login between your subdomains, set [`SESSION_DOMAIN`](session.md).
+To open every path of a visit on another host, choose it with `host`. The visit keeps the scheme and port of your `APP_URL`, and the host may be any that your application should answer on:
 
-When your application has domain routes or a `SESSION_DOMAIN`, a path such as `visit("/")` opens on `APP_URL`'s host. Otherwise, it opens on `127.0.0.1`.
+```rust
+app.visit("/dashboard")
+    .host("acme.app.localhost")
+    .assert_see("Acme")
+    .navigate("/settings")
+    .assert_see("Acme's settings")
+    .await;
+```
+
+Each host has its own cookies, as in production, so a user logged in on one subdomain is a guest on the next. To share the login between your subdomains, set [`SESSION_DOMAIN`](session.md#configuration).
 
 > [!NOTE]
-> The test's local server uses HTTP, even when your `APP_URL` starts with `https`. Chrome opens some domains only over HTTPS, such as those that end in `.dev` or `.app`, so your tests can't visit them. Features that browsers limit to secure pages, such as service workers and the clipboard, work on `127.0.0.1` and on hosts that end in `localhost`.
+> Browsers limit some features to secure pages, such as service workers and the clipboard. They work when your `APP_URL` starts with `https`, or when its host is `localhost` or ends in `.localhost`.
 
 <a name="browser-acting-as-a-user"></a>
 #### Acting as a user
@@ -1593,7 +1602,7 @@ When a step fails, the test's output shows which step it was, why it failed, and
 ```text
 the browser step `assert_see("Welcome back")` failed: expected to see `Welcome back`, but it isn't on the page or isn't visible
 
-Page: http://127.0.0.1:41723/login (Log in)
+Page: http://localhost:8000/login (Log in)
 Screenshot: /home/taylor/.laravel/browser-tests/screenshots/auth--users_can_log_in.png
 
 at tests/auth.rs:14:10

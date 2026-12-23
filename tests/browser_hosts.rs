@@ -1,0 +1,200 @@
+//! Tests of an application that answers on more than one host.
+
+use std::sync::Arc;
+
+use laravel::Application;
+use laravel::axum::response::Html;
+use laravel::http::Request;
+use laravel::session::Session;
+use laravel::testing::InteractsWithBrowser;
+use rstest::rstest;
+use rustls::ServerConfig;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio_rustls::TlsAcceptor;
+
+use crate::browser_support::{browse, configure};
+
+async fn show(request: Request) -> Html<String> {
+    let theme = request.cookie("theme").unwrap_or_default();
+
+    Html(format!("<p>{} with theme [{theme}]</p>", request.full_url()))
+}
+
+async fn count_visits(session: Session) -> String {
+    let visits = session.get::<u32>("visits").unwrap_or(0) + 1;
+    session.put("visits", visits);
+
+    format!("Visit {visits}")
+}
+
+fn shop(app_url: &str, session_domain: &str) -> Application {
+    configure()
+        .with_envs([("APP_URL", app_url), ("SESSION_DOMAIN", session_domain)])
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                for domain in ["admin.localhost", "{account}.shop.test"] {
+                    route.domain(domain).group(|route| {
+                        route.get("/dashboard", show);
+                    });
+                }
+                route.get("/", show);
+                route.get("/about", show);
+                route.get("/visits", count_visits);
+            });
+        })
+        .create()
+}
+
+#[rstest]
+#[case("http://localhost:8000", "http://admin.localhost/dashboard")]
+#[case("http://localhost:8000", "http://admin.localhost:8000/dashboard")]
+#[case("https://shop.test", "https://taylor.shop.test/dashboard")]
+fn domain_routes_answer_on_their_hosts(#[case] app_url: &str, #[case] url: &str) {
+    browse(shop(app_url, "null"), async |app: Application| {
+        app.visit("/")
+            .navigate(url)
+            .assert_url_is(url)
+            .assert_see(&format!("{url} with"))
+            .await;
+    });
+}
+
+#[rstest]
+#[case("http://shop.test", "http://admin.shop.test/visits")]
+#[case("https://shop.test", "https://admin.shop.test/visits")]
+fn a_session_domain_shares_each_visits_session_between_hosts(#[case] app_url: &str, #[case] admin_url: &str) {
+    browse(shop(app_url, ".shop.test"), async |app: Application| {
+        let first = app.visit("/visits").assert_see("Visit 1").await;
+        let second = app.visit("/visits").assert_see("Visit 1").await;
+
+        first.navigate(admin_url).assert_see("Visit 2").await;
+        first.navigate("/visits").assert_see("Visit 3").await;
+        second.navigate(admin_url).assert_see("Visit 2").await;
+    });
+}
+
+#[test]
+fn a_visit_opens_on_the_chosen_host() {
+    browse(shop("http://localhost:8000", "null"), async |app: Application| {
+        app.visit("/")
+            .host("blog.example.com")
+            .assert_see("http://blog.example.com:8000/ with")
+            .navigate("/about")
+            .assert_see("http://blog.example.com:8000/about with")
+            .navigate("http://localhost:8000/about")
+            .assert_see("http://localhost:8000/about with")
+            .await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "`http://admin.localhost` isn't a valid host, such as `admin.example.com`")]
+fn a_chosen_host_may_not_be_a_url() {
+    let _ = shop("http://localhost:8000", "null")
+        .visit("/")
+        .host("http://admin.localhost");
+}
+
+#[test]
+fn a_cookie_stays_on_the_host_the_visit_opens_on() {
+    browse(shop("http://localhost:8000", "null"), async |app: Application| {
+        app.visit("http://admin.localhost:8000/dashboard")
+            .cookie("theme", "dark")
+            .assert_see("with theme [dark]")
+            .navigate("/about")
+            .assert_see("with theme []")
+            .await;
+        app.visit("/about")
+            .host("admin.localhost")
+            .cookie("theme", "dark")
+            .assert_see("with theme [dark]")
+            .await;
+    });
+}
+
+#[test]
+fn a_session_domain_shares_a_cookie_between_hosts() {
+    browse(shop("http://shop.test", ".shop.test"), async |app: Application| {
+        app.visit("/about")
+            .cookie("theme", "dark")
+            .assert_see("with theme [dark]")
+            .navigate("http://admin.shop.test/dashboard")
+            .assert_see("with theme [dark]")
+            .await;
+    });
+}
+
+#[test]
+fn a_cookie_reaches_a_host_that_the_session_domain_does_not_cover() {
+    browse(shop("http://localhost:8000", ".shop.test"), async |app: Application| {
+        app.visit("/about")
+            .cookie("theme", "dark")
+            .assert_see("with theme [dark]")
+            .await;
+    });
+}
+
+#[rstest]
+#[case("https://shop.test", "shop.test", "https://shop.test/")]
+#[case(
+    "https://shop.test",
+    "taylor.shop.test/dashboard",
+    "https://taylor.shop.test/dashboard"
+)]
+#[case(
+    "http://localhost:8000",
+    "localhost/about?tab=1",
+    "http://localhost:8000/about?tab=1"
+)]
+#[case("http://localhost:8000", "localhost:8000/about", "http://localhost:8000/about")]
+#[case("http://localhost:8000", "about", "http://localhost:8000/about")]
+#[case("http://about", "/about", "http://about/about")]
+fn a_host_of_the_application_needs_no_scheme(#[case] app_url: &str, #[case] url: &str, #[case] opened: &str) {
+    browse(shop(app_url, "null"), async |app: Application| {
+        app.visit(url).assert_see(&format!("{opened} with")).await;
+    });
+}
+
+/// Serve one page over HTTPS, with a certificate that no authority signed.
+async fn serve_another_site() -> u16 {
+    let certificate = CertificateDer::from_slice(include_bytes!("../src/testing/browser/certificate.der"));
+    let key = include_bytes!("../src/testing/browser/certificate.key.der").as_slice();
+    let config = ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![certificate], PrivateKeyDer::try_from(key).unwrap())
+        .unwrap();
+    let acceptor = TlsAcceptor::from(Arc::new(config));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+
+    tokio::spawn(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let acceptor = acceptor.clone();
+            tokio::spawn(async move {
+                let mut stream = acceptor.accept(stream).await?;
+                let _ = stream.read(&mut [0; 4096]).await?;
+                stream
+                    .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 12\r\nconnection: close\r\n\r\nAnother site")
+                    .await?;
+
+                stream.shutdown().await
+            });
+        }
+    });
+
+    port
+}
+
+#[test]
+fn another_https_site_needs_no_trusted_certificate() {
+    browse(shop("https://shop.test", "null"), async |app: Application| {
+        let port = serve_another_site().await;
+        app.visit(format!("https://localhost:{port}/"))
+            .assert_see("Another site")
+            .await;
+    });
+}
