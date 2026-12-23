@@ -288,6 +288,9 @@ pub trait InteractsWithBrowser: StepsInternals {
         /// `value` selected.
         assert_not_selected(field, value) => "notSelected";
         /// Assert that the input, text area, or select box matching `field` has the value `value`.
+        ///
+        /// The value of a `contenteditable` element is the text that it shows, with a blank line
+        /// between paragraphs.
         assert_value(field, value) => "hasValue";
         /// Assert that the input, text area, or select box matching `field` doesn't have the value
         /// `value`.
@@ -734,6 +737,8 @@ pub trait InteractsWithBrowser: StepsInternals {
     }
 
     /// Add `value` to the end of the value of the field matching `field`.
+    ///
+    /// A `contenteditable` element keeps its formatting.
     #[track_caller]
     fn append(self, field: &str, value: impl AsRef<str>) -> Steps<Self::On> {
         let value = value.as_ref();
@@ -909,12 +914,16 @@ pub trait InteractsWithBrowser: StepsInternals {
     }
 
     /// Go back to the previous page in the browser's history, and wait for it.
+    ///
+    /// On the first page, the step does nothing.
     #[track_caller]
     fn back(self) -> Steps<Self::On> {
         then(self, "back()".to_owned(), Kind::Back)
     }
 
     /// Go forward to the next page in the browser's history, and wait for it.
+    ///
+    /// On the last page, the step does nothing.
     #[track_caller]
     fn forward(self) -> Steps<Self::On> {
         then(self, "forward()".to_owned(), Kind::Forward)

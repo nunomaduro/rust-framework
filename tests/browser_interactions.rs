@@ -2511,6 +2511,65 @@ fn submit_clicks_the_first_button_that_submits_a_form() {
     );
 }
 
+/// An editor whose text has a bold word, a line break, and two paragraphs.
+const EDITOR: &str = r#"<label id="label">Body</label>
+<div id="editor" contenteditable aria-labelledby="label" oninput="inputs++"><p>Hello <b>bold</b></p><p>Second<br>line</p></div>
+<div id="empty" contenteditable style="min-height: 20px"></div>
+<div id="plain" contenteditable="plaintext-only">One</div>
+<p id="fixed">Fixed</p>
+<script>let inputs = 0</script>"#;
+
+#[test]
+fn rich_text_has_a_value_with_its_line_breaks() {
+    browse(html(EDITOR), async |app: Application| {
+        let page = app.visit("/").await;
+        assert_eq!(page.value("#editor").await, "Hello bold\n\nSecond\nline");
+        page.assert_value("empty", "")
+            .assert_value("plain", "One")
+            .assert_value_is_not("plain", "Two")
+            .fill("#editor", "One\nTwo ")
+            // The editor has paragraphs, which a blank line separates...
+            .assert_value("#editor", "One\n\nTwo ")
+            .fill("empty", "One\nTwo ")
+            .assert_value("empty", "One\nTwo ")
+            .clear("#editor")
+            .assert_value("#editor", "")
+            .await;
+
+        let ((differs, _), (is, _), (fixed, _)) = tokio::join!(
+            failure(page.assert_value("plain", "Two")),
+            failure(page.assert_value_is_not("plain", "One")),
+            failure(page.assert_value("#fixed", "Fixed")),
+        );
+        assert!(
+            differs.contains("expected `plain` to have the value `Two`, but it has `One`"),
+            "{differs}"
+        );
+        assert!(is.contains("expected `plain` not to have the value `One`"), "{is}");
+        assert!(fixed.contains("its content isn't editable"), "{fixed}");
+    });
+}
+
+#[test]
+fn may_append_to_rich_text_and_keep_its_formatting() {
+    browse(html(EDITOR), async |app: Application| {
+        app.visit("/")
+            .append("#editor", " again")
+            .assert_value("#editor", "Hello bold\n\nSecond\nline again")
+            .assert_source_in_has("#editor", "<b>bold</b>")
+            .assert_script("inputs", 1)
+            // The caret goes to the end of the paragraph, not of the whole editor...
+            .append("#editor p:first-child", "er")
+            .assert_see_in("#editor p:first-child", "Hello bolder")
+            .append("empty", "First")
+            .append("empty", " words")
+            .assert_value("empty", "First words")
+            .append("plain", " Two")
+            .assert_value("plain", "One Two")
+            .await;
+    });
+}
+
 #[test]
 fn a_page_may_use_the_clipboard() {
     browse(
@@ -2533,6 +2592,59 @@ fn a_page_may_use_the_clipboard() {
                     "navigator.permissions.query({ name: 'geolocation' }).then(({ state }) => state === 'granted')",
                     false,
                 )
+                .await;
+        },
+    );
+}
+
+#[test]
+fn the_text_of_a_label_leaves_out_the_field_it_wraps() {
+    browse(
+        html(
+            r#"<label>Bed <select><option>Double</option><option>Twin</option></select></label>
+            <label>Notes <textarea>Late arrival</textarea></label>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .select("Bed", "Twin")
+                .assert_selected("Bed", "Twin")
+                .append("Notes", " by train")
+                .assert_value("Notes", "Late arrival by train")
+                .await;
+        },
+    );
+}
+
+/// Moving the caret, even to where it is, makes the browser forget a style that was just turned on.
+#[test]
+fn typing_at_the_end_of_rich_text_keeps_a_style_that_was_just_turned_on() {
+    browse(
+        html(
+            r#"<button onmousedown="event.preventDefault()" onclick="document.execCommand('bold')">Bold</button>
+            <div id="editor" contenteditable><p>One</p><p>Two</p></div>
+            <div id="empty" contenteditable><p><br></p></div>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .append("#editor", " ")
+                .press("Bold")
+                .append("#editor", "bold")
+                .press("Bold")
+                .type_in_slowly("#editor", " plain")
+                .assert_script(
+                    "document.getElementById('editor').innerHTML.replace(/&nbsp;/g, ' ')",
+                    "<p>One</p><p>Two <b>bold</b> plain</p>",
+                )
+                .keys("#empty", "Home")
+                .press("Bold")
+                .type_in_slowly("#empty", "bold")
+                .assert_script("document.getElementById('empty').innerHTML", "<p><b>bold</b></p>")
+                // A caret anywhere else still goes to the end...
+                .click("#editor p:first-child")
+                .append("#editor", "!")
+                .keys("#editor", ["Enter", "ArrowUp"])
+                .append("#editor", "End")
+                .assert_value("#editor", "One\n\nTwo bold plain!\n\nEnd")
                 .await;
         },
     );

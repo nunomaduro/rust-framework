@@ -1,5 +1,16 @@
 // Runs one operation of a browser test step, and returns `{ ok: value }` or `{ fail: message }`...
 async (name, args) => {
+  // A page's own `const history`, `class Event`, or fake timer hides the browser's, which `start.js` keeps...
+  const {
+    AbortController, CSS, Date, Element, Error, Event, HTMLDetailsElement, HTMLIFrameElement, HTMLInputElement,
+    HTMLLabelElement, HTMLSelectElement, HTMLSlotElement, HTMLTextAreaElement, Map, Math, Node, Number, Object,
+    Promise, Reflect, Set, String, Text, XMLSerializer, addEventListener, getComputedStyle, getSelection, history,
+    navigation, parseFloat, requestAnimationFrame, setTimeout,
+  } = window.__laravelBrowserGlobals;
+  // A form's fields hide its own properties, such as a field named `children`, so read them from its prototype...
+  const read = (node, property) => Reflect.get(Object.getPrototypeOf(node), property, node);
+  const call = (node, method, ...args) => read(node, method).apply(node, args);
+
   // Only a navigation within the page settles, so any other keeps the flag until the page is replaced...
   const state = (window.__laravelBrowser ??= (() => {
     const state = { navigating: false, since: 0, left: null, held: null, marks: 0 };
@@ -36,15 +47,18 @@ async (name, args) => {
 
   const normalize = (text) => String(text ?? '').replace(/[\s\u200b]+/g, ' ').trim();
   const skipped = 'head, script, style, noscript, template';
-  const isSkipped = (element) => element.matches(skipped);
+  const isSkipped = (element) => call(element, 'matches', skipped);
   const descendants = (root) => [
-    ...(root.shadowRoot ? descendants(root.shadowRoot) : []),
-    ...[...root.querySelectorAll('*')].flatMap((element) => [element, ...(element.shadowRoot ? descendants(element.shadowRoot) : [])]),
+    ...(read(root, 'shadowRoot') ? descendants(read(root, 'shadowRoot')) : []),
+    ...[...call(root, 'querySelectorAll', '*')].flatMap((element) => [element, ...(read(element, 'shadowRoot') ? descendants(read(element, 'shadowRoot')) : [])]),
   ];
   // An element with `visibility: hidden` can contain visible ones, so only its own text is hidden...
-  const isRemoved = (element) => (getComputedStyle(element).display === 'contents' ? !isVisible(element) : !element.checkVisibility());
+  const isRemoved = (element) => (getComputedStyle(element).display === 'contents' ? !isVisible(element) : !call(element, 'checkVisibility'));
   const showsOwnText = (element) =>
     getComputedStyle(element).visibility === 'visible' && !(element instanceof HTMLDetailsElement && !element.open);
+  // A shadow root shows only what its slots take, and a slot shows its own content only when it takes nothing...
+  const isTaken = (text, element) =>
+    text.assignedSlot !== null || !(read(element, 'shadowRoot') || (element instanceof HTMLSlotElement && element.assignedNodes().length > 0));
   const textOf = (element, cache, shown = false) => {
     if (cache.has(element)) return cache.get(element);
     let text = '';
@@ -54,9 +68,12 @@ async (name, args) => {
     } else if (element instanceof HTMLInputElement && ['button', 'submit', 'reset'].includes(element.type)) {
       text = ownText ? element.value : '';
     } else {
-      for (const node of [...element.childNodes, ...(element.shadowRoot?.childNodes ?? [])]) {
-        if (node.nodeType === Node.TEXT_NODE) text += ownText ? node.nodeValue : '';
-        else if (node.nodeType === Node.ELEMENT_NODE && !isSkipped(node)) text += textOf(node, cache, shown);
+      // The options of a select, or what a text area holds, aren't part of the label around it...
+      const labeled = element instanceof HTMLLabelElement ? element.control : null;
+      for (const node of [...read(element, 'childNodes'), ...(read(element, 'shadowRoot')?.childNodes ?? [])]) {
+        if (node === labeled) continue;
+        if (read(node, 'nodeType') === Node.TEXT_NODE) text += ownText && (!shown || read(node, 'parentNode') !== element || isTaken(node, element)) ? node.nodeValue : '';
+        else if (read(node, 'nodeType') === Node.ELEMENT_NODE && !isSkipped(node)) text += textOf(node, cache, shown);
       }
     }
     cache.set(element, text);
@@ -72,8 +89,8 @@ async (name, args) => {
     const found = new Set();
     for (const root of roots) {
       for (const element of [root, ...descendants(root)]) {
-        if (element.closest(skipped) || !matches(textOf(element, cache, shown))) continue;
-        const child = [...element.children, ...(element.shadowRoot?.children ?? [])].some((child) => !isSkipped(child) && matches(textOf(child, cache, shown)));
+        if (call(element, 'closest', skipped) || !matches(textOf(element, cache, shown))) continue;
+        const child = [...read(element, 'children'), ...(read(element, 'shadowRoot')?.children ?? [])].some((child) => !isSkipped(child) && matches(textOf(child, cache, shown)));
         if (!child) found.add(element);
       }
     }
@@ -89,7 +106,7 @@ async (name, args) => {
   const quote = (value) => `"${String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
   const all = (css) => {
     try {
-      const roots = descendants(document).flatMap((element) => element.shadowRoot ?? []);
+      const roots = descendants(document).flatMap((element) => read(element, 'shadowRoot') ?? []);
       return [document, ...roots].flatMap((root) => [...root.querySelectorAll(css)]);
     } catch {
       return fail(`\`${css}\` isn't a valid CSS selector`);
@@ -131,8 +148,8 @@ async (name, args) => {
 
   // Content of a closed `<details>` keeps its box, but `checkVisibility` sees that it's skipped...
   const hasBox = (element) => {
-    const box = element.getBoundingClientRect();
-    return box.width > 0 && box.height > 0 && element.checkVisibility({ visibilityProperty: true });
+    const box = call(element, 'getBoundingClientRect');
+    return box.width > 0 && box.height > 0 && call(element, 'checkVisibility', { visibilityProperty: true });
   };
   const hasShownText = (node) => {
     const range = document.createRange();
@@ -142,7 +159,7 @@ async (name, args) => {
   };
   const contentsOf = (element) => {
     const assigned = element instanceof HTMLSlotElement ? element.assignedNodes() : [];
-    return assigned.length > 0 ? assigned : [...(element.shadowRoot ?? element).childNodes];
+    return assigned.length > 0 ? assigned : [...read(read(element, 'shadowRoot') ?? element, 'childNodes')];
   };
   // An element with `display: contents` has no box, so it's as visible as what it contains...
   const isVisible = (element) =>
@@ -155,19 +172,37 @@ async (name, args) => {
   const controls = 'a[href], button, input, select, textarea, option, optgroup, [contenteditable], [role]';
   const isDisabled = (element) => {
     // A control inherits `aria-disabled` from the closest element that sets it...
-    const aria = element.matches(controls) ? element.closest('[aria-disabled=true], [aria-disabled=false]') : element;
-    if (aria?.getAttribute('aria-disabled') === 'true') return true;
-    if (!['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'OPTION', 'OPTGROUP'].includes(element.nodeName)) return false;
-    if (element.disabled || (element.nodeName === 'OPTION' && element.closest('optgroup[disabled]') !== null)) return true;
-    const fieldset = element.closest('fieldset[disabled]');
-    return fieldset !== null && !fieldset.querySelector(':scope > legend')?.contains(element);
+    const aria = call(element, 'matches', controls) ? call(element, 'closest', '[aria-disabled=true], [aria-disabled=false]') : element;
+    if (aria && call(aria, 'getAttribute', 'aria-disabled') === 'true') return true;
+    return call(element, 'matches', ':disabled');
   };
   // A label stands for its field, but an element inside a label can have the focus itself...
-  const isFocused = (element) => [element, controlOf(element)].some((target) => target.getRootNode().activeElement === target);
-  const inputValue = (element) =>
-    element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement
-      ? element.value
-      : fail(`the element isn't an input, select, or text area, so it has no value`);
+  const isFocused = (element) => [element, controlOf(element)].some((target) => call(target, 'getRootNode').activeElement === target);
+  const isRichText = (element) => read(element, 'isContentEditable') === true;
+  // The browser ends an empty line with a `<br>`, and keeps a space at the end of a line as a no-break one...
+  const richTextOf = (element) => read(element, 'innerText').replace(/\n$/, '').replace(/\u00a0/g, ' ');
+  const isCaretAtEnd = (element) => {
+    const { anchorNode, anchorOffset, isCollapsed } = getSelection();
+    if (!isCollapsed || !call(element, 'contains', anchorNode)) return false;
+    const rest = document.createRange();
+    rest.selectNodeContents(element);
+    rest.setStart(anchorNode, anchorOffset);
+    // An empty line holds a `<br>`, so the last one can follow the caret on its own line...
+    const after = rest.cloneContents();
+    const breaks = after.querySelectorAll('br').length;
+    const last = [...call(element, 'querySelectorAll', 'br')].at(-1);
+    return (
+      after.textContent === '' &&
+      after.querySelector('img, hr, input, video, [contenteditable]') === null &&
+      (breaks === 0 || (breaks === 1 && last.parentNode.contains(anchorNode)))
+    );
+  };
+  const inputValue = (element) => {
+    if ([HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement].some((type) => element instanceof type)) return element.value;
+    return isRichText(element)
+      ? richTextOf(element)
+      : fail("the element isn't an input, select, or text area, and its content isn't editable, so it has no value");
+  };
   const selectedValues = (element) =>
     element instanceof HTMLSelectElement && element.multiple
       ? [...element.selectedOptions].map((option) => option.value)
@@ -192,18 +227,28 @@ async (name, args) => {
     visible: [hasBox, 'visible'],
     enabled: [(element) => hasBox(element) && !isDisabled(element), 'visible and enabled'],
     editable: [
-      (element) => hasBox(element) && !isDisabled(element) && !element.readOnly,
+      (element) => hasBox(element) && !isDisabled(element) && !read(element, 'readOnly'),
       'visible, enabled, and editable',
     ],
   };
 
-  const controlOf = (element) => (element.matches(controls) ? element : (element.closest('label')?.control ?? element));
+  const controlOf = (element) => (call(element, 'matches', controls) ? element : (call(element, 'closest', 'label')?.control ?? element));
+
+  // A component's own text is in a slot, which can be inside a button of its shadow root...
+  const aroundTextOf = (element) =>
+    [...read(element, 'childNodes')].find((node) => node instanceof Text && node.assignedSlot !== null)?.assignedSlot ?? element;
+  const buttonAround = (element) => {
+    for (let around = aroundTextOf(element); around !== null; around = parentOf(around)) {
+      if (call(around, 'matches', buttons)) return around;
+    }
+    return null;
+  };
 
   const targets = (selector, value, target) => {
     const found = matching(selector, value);
     if (target === 'field') return found.map(controlOf);
     if (target === 'button') {
-      const pressable = found.map((element) => element.closest(buttons)).filter((element) => element !== null);
+      const pressable = found.map(buttonAround).filter((element) => element !== null);
       if (pressable.length > 0) return pressable;
     }
     return found;
@@ -221,7 +266,7 @@ async (name, args) => {
 
   const middle = (box) => [box.x + box.width / 2, box.y + box.height / 2];
   const pointIn = (element, [x, y]) => {
-    const box = element.getBoundingClientRect();
+    const box = call(element, 'getBoundingClientRect');
     return [box.x + x, box.y + y];
   };
   const outside = (frame, [x, y]) => {
@@ -236,14 +281,14 @@ async (name, args) => {
   };
   const elementAt = (page, [x, y]) => {
     let hit = page.elementFromPoint(x, y);
-    for (let inner = hit; inner?.shadowRoot; ) {
-      inner = inner.shadowRoot.elementFromPoint(x, y);
+    for (let inner = hit; inner && read(inner, 'shadowRoot'); ) {
+      inner = read(inner, 'shadowRoot').elementFromPoint(x, y);
       if (inner === null || inner === hit) break;
       hit = inner;
     }
     return hit;
   };
-  const parentOf = (element) => element.assignedSlot ?? element.parentElement ?? element.getRootNode().host ?? null;
+  const parentOf = (element) => read(element, 'assignedSlot') ?? read(element, 'parentElement') ?? call(element, 'getRootNode').host ?? null;
   const landsOn = (point) => {
     let around = point;
     for (let frame = window; frame.frameElement !== null; frame = frame.parent) {
@@ -255,24 +300,24 @@ async (name, args) => {
   };
   const reaches = (element, point) => {
     const [x, y] = point;
-    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
+    if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) return false;
     // A click anywhere on a button counts as one on the label or icon inside it...
-    const target = element.matches(controls) ? element : (element.closest('a, button, label, [role=button]') ?? element);
+    const target = call(element, 'matches', controls) ? element : (call(element, 'closest', 'a, button, label, [role=button]') ?? element);
     const hit = landsOn(point);
-    for (let above = hit; above !== null; above = parentOf(above)) if (above === target) return true;
-    return hit !== null && hit.closest('a, button, label')?.control === element;
+    for (let above = hit && aroundTextOf(hit); above !== null; above = parentOf(above)) if (above === target) return true;
+    return hit !== null && call(hit, 'closest', 'a, button, label')?.control === element;
   };
   // The center of a wrapped link can fall between its lines, so try each line too...
   const hitPoint = (element, position) => {
     if (position) return [pointIn(element, position)].find((point) => reaches(element, point)) ?? null;
     // A styled checkbox or radio button is often hidden, and its label takes the click...
     const labels = isBox(element) ? [...element.labels] : [];
-    const lines = [element, ...labels].flatMap((target) => [...target.getClientRects()]).filter((box) => box.width > 0 && box.height > 0).map(middle);
-    return [middle(element.getBoundingClientRect()), ...lines].find((point) => reaches(element, point)) ?? null;
+    const lines = [element, ...labels].flatMap((target) => [...call(target, 'getClientRects')]).filter((box) => box.width > 0 && box.height > 0).map(middle);
+    return [middle(call(element, 'getBoundingClientRect')), ...lines].find((point) => reaches(element, point)) ?? null;
   };
   // Leave the scroll alone when a click already reaches the element...
   const reveal = (element) => {
-    if (hitPoint(element) === null) element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+    if (hitPoint(element) === null) call(element, 'scrollIntoView', { block: 'center', inline: 'center', behavior: 'instant' });
   };
   // A hidden tab may never run an animation frame...
   const nextFrame = () =>
@@ -291,22 +336,22 @@ async (name, args) => {
       if (String(before) === String(after) || frame === 30) return after;
     }
   };
-  const tag = (element) => `\`<${element.localName}${element.id ? `#${element.id}` : ''}>\``;
+  const tag = (element) => `\`<${read(element, 'localName')}${read(element, 'id') ? `#${read(element, 'id')}` : ''}>\``;
   const field = (selector, value) => controlOf(first(selector, value));
   const checkedRoles = ['checkbox', 'radio', 'switch', 'menuitemcheckbox', 'menuitemradio'];
   const isBox = (element) => element instanceof HTMLInputElement && ['checkbox', 'radio'].includes(element.type);
   const isChecked = (element) =>
-    isBox(element) ? element.checked : checkedRoles.includes(element.getAttribute('role')) && element.getAttribute('aria-checked') === 'true';
+    isBox(element) ? element.checked : checkedRoles.includes(call(element, 'getAttribute', 'role')) && call(element, 'getAttribute', 'aria-checked') === 'true';
   const checkable = (selector, value) => {
     const element = field(selector, value);
-    const isCheckable = isBox(element) || checkedRoles.includes(element.getAttribute('role'));
+    const isCheckable = isBox(element) || checkedRoles.includes(call(element, 'getAttribute', 'role'));
     return isCheckable ? element : fail(`${describe(selector, value)} isn't a checkbox or radio button`);
   };
 
   const mark = (element, keep) => {
-    if (!keep) all('[data-laravel-browser]').forEach((marked) => marked.removeAttribute('data-laravel-browser'));
+    if (!keep) all('[data-laravel-browser]').forEach((marked) => call(marked, 'removeAttribute', 'data-laravel-browser'));
     const id = String(++state.marks);
-    element.setAttribute('data-laravel-browser', id);
+    call(element, 'setAttribute', 'data-laravel-browser', id);
     return `[data-laravel-browser="${id}"]`;
   };
   const withoutMarks = (html) => html.replace(/ data-laravel-browser="\d+"/g, '');
@@ -329,17 +374,24 @@ async (name, args) => {
     traverse: (delta) => {
       const canGo = delta < 0 ? navigation.canGoBack : navigation.canGoForward;
       if (!canGo && history.length - navigation.entries().length <= 1) return null;
-      const key = canGo ? navigation.currentEntry.key : null;
       const left = (state.left = Math.random().toString(36).slice(2));
+      // The page can undo or cancel the move at once, as an editor with unsaved changes does, so listen for it...
+      const listening = new AbortController();
+      const moved = () => {
+        state.left = null;
+        listening.abort();
+      };
+      navigation.addEventListener('currententrychange', (event) => event.navigationType === 'traverse' && moved(), { signal: listening.signal });
+      navigation.addEventListener('navigateerror', moved, { signal: listening.signal });
       // Leave after this reply, or the page would lose it...
       setTimeout(() => history.go(delta), 0);
-      return [key, left];
+      return [canGo, left];
     },
-    traversed: (key, left) =>
-      check(
-        (state.left !== left || (key !== null && navigation.currentEntry?.key !== key)) && document.readyState !== 'loading',
-        'the page is still going through its history',
-      ),
+    traversed: (canGo, left) => {
+      check(document.readyState !== 'loading', 'the page is still loading');
+      if (state.left !== left) return true;
+      return fail(state.navigating ? 'the page is still loading' : "the browser didn't move through its history");
+    },
     locate: (selector, value, need, target, keep) => {
       const element = usable(selector, value, need, target);
       if (need !== 'attached') reveal(element);
@@ -366,7 +418,7 @@ async (name, args) => {
     setValue: (selector, value) => {
       const element = first(selector);
       const type = element instanceof HTMLInputElement ? HTMLInputElement : element instanceof HTMLTextAreaElement ? HTMLTextAreaElement : null;
-      if (type === null && !element.isContentEditable) fail("the element isn't an input or text area, and its content isn't editable");
+      if (type === null && !isRichText(element)) fail("the element isn't an input or text area, and its content isn't editable");
       if (value !== '' && ['number', ...untypeable].includes(element.type) && !canHold(element, value)) {
         fail(`\`${value}\` isn't a valid value for an input of the type \`${element.type}\``);
       }
@@ -407,18 +459,27 @@ async (name, args) => {
     },
     isChecked: (selector) => isChecked(checkable(selector)),
     focus: (selector) => {
-      field(selector).focus();
+      call(field(selector), 'focus');
       return null;
     },
-    text: (selector) => first(selector).textContent ?? '',
+    text: (selector) => read(first(selector), 'textContent') ?? '',
     value: (selector) => inputValue(field(selector)),
-    attribute: (selector, attribute) => first(selector).getAttribute(attribute),
+    attribute: (selector, attribute) => call(first(selector), 'getAttribute', attribute),
     url: () => location.href,
-    title: () => document.title,
+    title: () => read(document, 'title'),
     content: () =>
       withoutMarks((document.doctype ? new XMLSerializer().serializeToString(document.doctype) : '') + document.documentElement.outerHTML),
+    isRichText: (selector) => isRichText(first(selector)),
     caretToEnd: (selector) => {
-      first(selector).focus();
+      const element = first(selector);
+      call(element, 'focus');
+      if (isRichText(element)) {
+        // Moving the caret turns off a style that the user just turned on, such as bold...
+        if (isCaretAtEnd(element)) return null;
+        getSelection().selectAllChildren(element);
+        getSelection().collapseToEnd();
+        return null;
+      }
       // Email and number inputs refuse `setSelectionRange`...
       getSelection().modify('move', 'forward', 'documentboundary');
       return null;
@@ -427,7 +488,7 @@ async (name, args) => {
       const element = first(selector);
       const point = await steadyPoint(element, position);
       if (point === null) {
-        const hit = landsOn(position ? pointIn(element, position) : middle(element.getBoundingClientRect()));
+        const hit = landsOn(position ? pointIn(element, position) : middle(call(element, 'getBoundingClientRect')));
         fail(`a click would miss the element, ${hit === null ? "since it's outside the window" : `and land on ${tag(hit)} instead`}`);
       }
       return point;
@@ -442,9 +503,9 @@ async (name, args) => {
     dontSeeIn: (selector, text) =>
       check(byText(matching(selector), text, false).length === 0, `expected not to see \`${text}\` in ${describe(selector)}, but it's there`),
     seeAnythingIn: (selector) =>
-      check(normalize(first(selector).textContent) !== '', `expected ${describe(selector)} to contain some text, but it's empty`),
+      check(normalize(read(first(selector), 'textContent')) !== '', `expected ${describe(selector)} to contain some text, but it's empty`),
     seeNothingIn: (selector) => {
-      const text = normalize(first(selector).textContent);
+      const text = normalize(read(first(selector), 'textContent'));
       return check(text === '', `expected ${describe(selector)} to be empty, but it contains \`${text}\``);
     },
     count: (selector, expected) => {
@@ -454,9 +515,9 @@ async (name, args) => {
     sourceHas: (code) => check(operations.content().includes(code), `expected the page source to contain \`${code}\`, but it doesn't`),
     sourceMissing: (code) => check(!operations.content().includes(code), `expected the page source not to contain \`${code}\`, but it does`),
     sourceInHas: (selector, code) =>
-      check(withoutMarks(first(selector).innerHTML).includes(code), `expected the source of ${describe(selector)} to contain \`${code}\`, but it doesn't`),
+      check(withoutMarks(read(first(selector), 'innerHTML')).includes(code), `expected the source of ${describe(selector)} to contain \`${code}\`, but it doesn't`),
     sourceInMissing: (selector, code) =>
-      check(!withoutMarks(first(selector).innerHTML).includes(code), `expected the source of ${describe(selector)} not to contain \`${code}\`, but it does`),
+      check(!withoutMarks(read(first(selector), 'innerHTML')).includes(code), `expected the source of ${describe(selector)} not to contain \`${code}\`, but it does`),
     seeLink: (link) => check(links(link).some(isVisible), `expected to see the link ${describe(link)}, but it isn't on the page or isn't visible`),
     dontSeeLink: (link) => check(links(link).length === 0, `expected not to see the link ${describe(link)}, but it's on the page`),
     checked: (selector, value) => check(isChecked(checkable(selector, value)), `expected ${describe(selector, value)} to be checked, but it isn't`),
@@ -489,19 +550,19 @@ async (name, args) => {
     valueIsNot: (selector, value) =>
       check(inputValue(field(selector)) !== value, `expected ${describe(selector)} not to have the value \`${value}\`, but it does`),
     hasAttribute: (selector, attribute, value) => {
-      const actual = first(selector).getAttribute(attribute);
+      const actual = call(first(selector), 'getAttribute', attribute);
       return check(actual === value, `expected ${describe(selector)} to have \`${attribute}\` set to \`${value}\`, but it's ${actual === null ? 'missing' : `\`${actual}\``}`);
     },
     attributeMissing: (selector, attribute) => {
-      const actual = first(selector).getAttribute(attribute);
+      const actual = call(first(selector), 'getAttribute', attribute);
       return check(actual === null, `expected ${describe(selector)} not to have \`${attribute}\`, but it's \`${actual}\``);
     },
     attributeContains: (selector, attribute, value) => {
-      const actual = first(selector).getAttribute(attribute);
+      const actual = call(first(selector), 'getAttribute', attribute);
       return check(actual !== null && actual.includes(value), `expected \`${attribute}\` of ${describe(selector)} to contain \`${value}\`, but it's ${actual === null ? 'missing' : `\`${actual}\``}`);
     },
     attributeDoesntContain: (selector, attribute, value) => {
-      const actual = first(selector).getAttribute(attribute);
+      const actual = call(first(selector), 'getAttribute', attribute);
       return check(actual === null || !actual.includes(value), `expected \`${attribute}\` of ${describe(selector)} not to contain \`${value}\`, but it's \`${actual}\``);
     },
     visible: (selector) => check(find(selector).some(isVisible), `expected ${describe(selector)} to be visible, but it isn't`),

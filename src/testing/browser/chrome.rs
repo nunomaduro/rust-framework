@@ -14,7 +14,7 @@ use tokio::sync::oneshot;
 use super::executable::Executable;
 use super::visit::Visit;
 
-const INERTIA_SCRIPT: &str = include_str!("inertia.js");
+const START_SCRIPT: &str = include_str!("start.js");
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
 const LOG_LINES: usize = 10;
 const SHARED_MEMORY_MINIMUM_KB: u64 = 256 * 1024;
@@ -362,7 +362,7 @@ impl Chrome {
             ("Runtime.enable", json!({})),
             (
                 "Page.addScriptToEvaluateOnNewDocument",
-                json!({ "source": INERTIA_SCRIPT, "runImmediately": true }),
+                json!({ "source": START_SCRIPT, "runImmediately": true }),
             ),
             // Let every tab act as the focused one, so visits don't take the focus from each other...
             ("Emulation.setFocusEmulationEnabled", json!({ "enabled": true })),

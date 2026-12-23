@@ -21,6 +21,8 @@ use crate::foundation::Application;
 const TIMEOUT: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 const TYPING_DELAY: Duration = Duration::from_millis(100);
+/// What the page's script answers while a navigation goes on.
+const LOADING: &str = "the page is still loading";
 
 /// A page open in a browser, from awaiting [`Application::visit`].
 ///
@@ -66,7 +68,8 @@ impl Page {
         self.read_string(format!("text({selector:?})"), "text", json!([selector]))
     }
 
-    /// Return the value of the input, text area, or select box matching `selector`.
+    /// Return the value of the input, text area, or select box matching `selector`, or the text that a
+    /// `contenteditable` element shows.
     #[track_caller]
     pub fn value(&self, selector: &str) -> impl Future<Output = String> + Send + '_ {
         self.read_string(format!("value({selector:?})"), "value", json!([selector]))
@@ -371,6 +374,12 @@ impl Page {
             Action::MiddleClick => driver.click(element, "middle").await,
             Action::ClickAt(x, y) => driver.click_at(element, *x, *y).await,
             Action::Fill(value) => self.fill_field(element, value).await,
+            // Rich text keeps its formatting, so add to it instead of replacing it...
+            Action::Append(value) if driver.page("isRichText", &json!([element])).await? == Value::Bool(true) => {
+                driver.page("caretToEnd", &json!([element])).await?;
+
+                driver.insert(value).await
+            }
             Action::Append(value) => {
                 let current = driver.page("value", &json!([element])).await?;
                 let value = format!("{}{value}", current.as_str().unwrap_or_default());
@@ -444,9 +453,13 @@ impl Page {
             return Ok(false);
         }
 
-        let _ = retry(deadline, || driver.page("traversed", &going)).await;
-
-        Ok(going[0].is_null())
+        let stays_on_origin = going[0] == Value::Bool(true);
+        match retry(deadline, || driver.page("traversed", &going)).await {
+            // The next step waits for a slow page or answers a dialog, as after a click. An entry of
+            // another origin may not exist, and the page can't tell...
+            Err(failure) if stays_on_origin && failure != LOADING && driver.dialog().is_none() => Err(failure),
+            _ => Ok(!stays_on_origin),
+        }
     }
 
     async fn settle(&self, deadline: Instant) {

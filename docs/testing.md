@@ -1309,13 +1309,15 @@ These steps fill in forms:
 | --- | --- |
 | `fill(field, value)`, `type_in(field, value)` | Replaces the field's value, including the value of a date, time, color, or range input |
 | `type_in_slowly(field, value)` | Types the value one key at a time after the field's current value, for fields that react to each key, such as a search box |
-| `append(field, value)` | Adds to the end of the field's value |
+| `append(field, value)` | Adds to the end of the field's value, and keeps the formatting of a rich text editor |
 | `clear(field)` | Empties the field |
 | `select(field, option)` | Selects an option by its value or label, or several with a list such as `["admin", "editor"]` |
 | `check(field)`, `uncheck(field)` | Checks or unchecks a checkbox, or one of a group with a pair such as `("roles[]", "admin")` |
 | `radio(field, value)` | Selects the radio button with the given value |
 | `attach(field, path)` | Chooses a file, relative to your application's base path, or several with a list such as `["one.jpg", "two.jpg"]` |
 | `submit()` | Clicks the page's first submit button |
+
+Steps that type, along with `value` and `assert_value`, also work on elements with the `contenteditable` attribute, such as a rich text editor. The value of one is the text the user sees, with a blank line between paragraphs.
 
 These steps use the mouse and the keyboard:
 
@@ -1346,7 +1348,7 @@ These steps control the browser:
 | Method | What it does |
 | --- | --- |
 | `navigate(url)` | Opens another URL |
-| `back()`, `forward()`, `refresh()` | Moves through the browser's history, or reloads the page |
+| `back()`, `forward()`, `refresh()` | Moves through the browser's history, or reloads the page. `back` on the first page and `forward` on the last one do nothing |
 | `resize(width, height)` | Resizes the page and the tabs that open later, such as to test your layout at the size of a phone |
 | `execute(script)` | Runs JavaScript on the page and ignores its value |
 
