@@ -471,6 +471,129 @@ fn goes_back_and_forward_as_soon_as_the_page_is_ready() {
 }
 
 #[test]
+fn a_page_may_name_its_variables_after_browser_globals() {
+    let scripts = [
+        "const navigation = document.querySelector('a')",
+        "const history = []",
+        "const CSS = {}, innerWidth = 0, getComputedStyle = null, setTimeout = null, addEventListener = null;
+        class Node {} class Element {} class Text {} class Event {} class Map {} class Set {}",
+        // Unlike `const` and `class`, these replace the globals on `window`...
+        "var navigation = document.querySelector('a'); var history = []; var Event = {}; var Promise = {};
+        function Map() {} function Node(value) { this.value = value; }",
+        "window.setTimeout = window.requestAnimationFrame = () => 0; window.Date = class { static now() { return 0; } };",
+    ];
+    for script in scripts {
+        let app = routes(move |route| {
+            route.get("/", || async { Html("<p>Home</p>") });
+            route.get("/next", move || async move {
+                Html(format!(
+                    r##"<a href="#more">More</a> <button onclick="this.textContent = 'Clicked'">Click</button>
+                    <script>{script}</script>"##
+                ))
+            });
+        });
+        browse(app, async |app: Application| {
+            app.visit("/")
+                .navigate("/next")
+                .assert_see("More")
+                .press("Click")
+                .assert_see("Clicked")
+                .click("More")
+                .assert_fragment_is("more")
+                .back()
+                .assert_script("location.hash", "")
+                .back()
+                .assert_path_is("/")
+                .assert_see("Home")
+                .forward()
+                .assert_path_is("/next")
+                .await;
+        });
+    }
+}
+
+#[test]
+fn a_history_move_that_never_happens_fails() {
+    browse(
+        routes(|route| {
+            route.get("/", || async { Html("<p>Home</p>") });
+            route.get("/stuck", || async {
+                Html("<script>History.prototype.go = () => {}</script>")
+            });
+        }),
+        async |app: Application| {
+            let page = app.visit("/").navigate("/stuck").await;
+            let (message, _) = failure(page.back()).await;
+            assert!(
+                message.contains("`back()` failed: the browser didn't move through its history"),
+                "{message}"
+            );
+        },
+    );
+}
+
+/// Pages that react to the back button themselves, as an editor with unsaved changes does.
+#[test]
+fn a_page_may_keep_the_user_from_going_back() {
+    const WARN: &str = "document.getElementById('warning').textContent = 'Unsaved changes'";
+
+    browse(
+        routes(|route| {
+            route.get("/undo", || async {
+                Html(format!(
+                    r#"<p id="warning"></p><script>
+                        history.pushState(1, '', '/undo?edit');
+                        addEventListener('popstate', () => {{ if (history.state !== 1) {{ history.go(1); {WARN} }} }});
+                    </script>"#
+                ))
+            });
+            route.get("/cancel", || async {
+                Html(format!(
+                    r#"<p id="warning"></p><script>
+                        history.pushState(1, '', '/cancel?edit');
+                        navigation.addEventListener('navigate', (event) => {{
+                            if (event.navigationType === 'traverse') {{ event.preventDefault(); {WARN} }}
+                        }});
+                    </script>"#
+                ))
+            });
+            route.get("/ask", || async {
+                Html(
+                    r#"<p id="warning"></p><script>
+                        history.pushState(1, '', '/ask?edit');
+                        addEventListener('popstate', () => {
+                            document.getElementById('warning').textContent = confirm('Leave?') ? 'Left' : 'Stayed';
+                        });
+                    </script>"#,
+                )
+            });
+        }),
+        async |app: Application| {
+            for path in ["/undo", "/cancel"] {
+                let page = app.visit(path).assert_query_string_present("edit").await;
+                let started = std::time::Instant::now();
+                page.back()
+                    .assert_see("Unsaved changes")
+                    .assert_query_string_present("edit")
+                    .await;
+                assert!(
+                    started.elapsed().as_secs_f64() < 2.0,
+                    "{path} took {:?}",
+                    started.elapsed()
+                );
+            }
+
+            app.visit("/ask")
+                .back()
+                .assert_dialog_opened("Leave?")
+                .accept_dialog()
+                .assert_see("Left")
+                .await;
+        },
+    );
+}
+
+#[test]
 fn may_refresh_the_page() {
     let loads = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&loads);

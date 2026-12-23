@@ -8,6 +8,9 @@ use super::driver;
 use super::executable::flag;
 use super::page::Page;
 
+/// Read the title from the prototype, since an element named `title` hides the document's own.
+const PAGE: &str = "({ url: location.href, title: Reflect.get(Document.prototype, 'title', document) })";
+
 impl Page {
     pub(super) async fn fail(&self, title: &str, location: &'static Location<'static>, failure: Failure) -> ! {
         let report = self.report(title, &failure).await;
@@ -31,7 +34,7 @@ impl Page {
 
         let mut is_stuck = driver::is_stuck(failure);
         if !is_stuck {
-            match driver.eval("({ url: location.href, title: document.title })").await {
+            match driver.eval(PAGE).await {
                 Ok(page) => {
                     let _ = write!(report, "\nPage: {}", page["url"].as_str().unwrap_or_default());
                     if let Some(title) = page["title"].as_str().filter(|title| !title.is_empty()) {

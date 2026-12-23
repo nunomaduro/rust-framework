@@ -1476,3 +1476,156 @@ fn text_assertions_leave_out_hidden_text_inside_a_visible_element() {
         },
     );
 }
+
+/// A form whose fields are named after the properties and methods that the driver reads from it.
+const NAMES_LIKE_PROPERTIES: &str = r#"<title>Booking</title>
+<form id="booking" data-kind="stay" role="group" onsubmit="event.preventDefault(); document.getElementById('sent').textContent = 'Sent'">
+    <label>Adults <input name="adults" value="2"></label>
+    <label>Children <input name="children" value="1"></label>
+    FIELDS
+    <button>Book</button>
+</form>
+<p id="sent"></p>
+<img name="title" alt="">"#;
+
+#[test]
+fn a_field_named_after_a_property_of_its_form_shadows_nothing() {
+    // The first ones are what a real form might have, and the rest are what else the driver reads...
+    let names = [
+        "id",
+        "action",
+        "submit",
+        "name",
+        "title",
+        "parentElement",
+        "childNodes",
+        "shadowRoot",
+        "closest",
+        "matches",
+        "querySelector",
+        "querySelectorAll",
+        "textContent",
+        "innerHTML",
+        "nodeName",
+        "nodeType",
+        "localName",
+        "getAttribute",
+        "setAttribute",
+        "removeAttribute",
+        "hasAttribute",
+        "getBoundingClientRect",
+        "getClientRects",
+        "getRootNode",
+        "checkVisibility",
+        "scrollIntoView",
+        "focus",
+        "assignedSlot",
+        "readOnly",
+        "isContentEditable",
+        "disabled",
+        "contains",
+        "type",
+    ];
+    let fields: String = names
+        .map(|name| format!(r#"<input type="hidden" name="{name}">"#))
+        .concat();
+    let page = NAMES_LIKE_PROPERTIES.replace("FIELDS", &fields);
+    let app = routes(move |route| {
+        route.get("/", move || {
+            let page = page.clone();
+            async move { Html(page) }
+        });
+    });
+    browse(app, async |app: Application| {
+        let page = app
+            .visit("/")
+            .assert_title("Booking")
+            .assert_see("Adults")
+            .assert_dont_see("Pets")
+            .assert_see_in("#booking", "Children")
+            .assert_dont_see_in("#booking", "Pets")
+            .assert_see_anything_in("#booking")
+            .assert_source_in_has("#booking", "Adults")
+            .assert_visible("#booking")
+            .assert_enabled("#booking")
+            .assert_not_focused("#booking")
+            .assert_data_attribute("#booking", "kind", "stay")
+            .hover("#booking")
+            .assert_value("Children", "1")
+            .fill("children", "3")
+            .assert_value("Children", "3")
+            .press("Book")
+            .assert_see_in("#sent", "Sent")
+            .await;
+
+        assert!(page.text("#booking").await.contains("Adults"));
+        let (message, _) = failure(page.assert_see("Pets")).await;
+        assert!(message.contains(" (Booking)"), "{message}");
+    });
+}
+
+#[test]
+fn a_shadow_root_shows_only_the_text_that_its_slots_take() {
+    browse(
+        html(
+            r#"<div id="none"><template shadowrootmode="open">Root <slot name="other"></slot></template>Not taken</div>
+            <div id="default"><template shadowrootmode="open"><slot>Nothing yet</slot></template></div>
+            <div id="filled"><template shadowrootmode="open"><slot>Replaced</slot></template>Taken</div>
+            <div><template shadowrootmode="open"><div><template shadowrootmode="open"><slot></slot></template><slot></slot></div></template>Taken twice</div>"#,
+        ),
+        async |app: Application| {
+            let page = app
+                .visit("/")
+                .assert_see("Root")
+                .assert_see("Nothing yet")
+                .assert_see("Taken")
+                .assert_see("Taken twice")
+                .assert_dont_see("Not taken")
+                .assert_dont_see("Replaced")
+                .await;
+            let (message, _) = crate::browser_support::failure(page.assert_see_in("#none", "Not taken")).await;
+
+            assert!(message.contains("expected to see `Not taken` in `#none`"), "{message}");
+        },
+    );
+}
+
+#[test]
+fn web_components_are_disabled_as_the_browser_says() {
+    browse(
+        html(
+            r#"<script>
+                customElements.define('ui-field', class extends HTMLElement { static formAssociated = true; });
+                customElements.define('ui-button', class extends HTMLElement {
+                    connectedCallback() {
+                        this.attachShadow({ mode: 'open' }).innerHTML = '<button><slot></slot></button>';
+                        this.shadowRoot.firstChild.disabled = this.hasAttribute('disabled');
+                        this.shadowRoot.firstChild.onclick = () => log.textContent += `${this.textContent};`;
+                    }
+                });
+            </script>
+            <fieldset id="group" disabled><ui-field id="inside"></ui-field></fieldset>
+            <ui-field id="off" disabled></ui-field><ui-field id="on"></ui-field>
+            <ui-button disabled>Delete</ui-button><ui-button disabled><b>Archive</b></ui-button>
+            <ui-button>Save</ui-button><ui-button><b>Publish</b></ui-button><p id="log"></p>"#,
+        ),
+        async |app: Application| {
+            let page = app
+                .visit("/")
+                .assert_disabled("#group")
+                .assert_disabled("inside")
+                .assert_disabled("off")
+                .assert_enabled("on")
+                .assert_button_disabled("Delete")
+                .assert_button_disabled("Archive")
+                .assert_button_enabled("Save")
+                .press("Save")
+                .press("Publish")
+                .assert_see_in("#log", "Save;Publish;")
+                .await;
+            let (message, _) = crate::browser_support::failure(page.press("Delete")).await;
+
+            assert!(message.contains("visible and enabled"), "{message}");
+        },
+    );
+}
