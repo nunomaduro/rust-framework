@@ -506,6 +506,16 @@ async (name, args) => {
       check(isDisabled(shownButton(button)), `expected ${describe(button)} to be disabled, but it's enabled`),
     focused: (selector) => check(find(selector).some(isFocused), `expected ${describe(selector)} to be focused, but it isn't`),
     notFocused: (selector) => check(!find(selector).some(isFocused), `expected ${describe(selector)} not to be focused, but it is`),
+    noBrokenImages: () => {
+      const broken = all('img[src], img[srcset], picture > img').filter((image) => !image.complete || image.naturalWidth === 0);
+      for (const image of broken.filter((image) => image.loading === 'lazy')) {
+        // The browser starts to load a lazy image once it's eager, and goes on when it's lazy again...
+        image.loading = 'eager';
+        image.loading = 'lazy';
+      }
+      const names = broken.map((image) => (image.currentSrc ? `\`${image.currentSrc}\`` : tag(image)));
+      return check(broken.length === 0, `expected every image to load, but ${names.join(', ')} didn't`);
+    },
   };
 
   try {

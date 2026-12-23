@@ -1111,6 +1111,43 @@ fn assert_no_javascript_errors_fails_on_a_thrown_error() {
 }
 
 #[test]
+fn asserts_that_a_page_has_no_broken_images() {
+    browse(
+        html(
+            r#"<img><img id="late" src="/missing.png">
+            <img loading="lazy" style="margin-top: 20000px" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>">
+            <script>setTimeout(() => late.src = document.querySelector('[loading]').src, 300)</script>"#,
+        ),
+        async |app: Application| {
+            app.visit("/").assert_no_broken_images().await;
+        },
+    );
+}
+
+#[test]
+fn assert_no_broken_images_names_every_image_that_does_not_load() {
+    browse(
+        html(
+            r#"<img src="/missing.png"><img id="avatar" src="">
+            <img src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>">
+            <img loading="lazy" style="margin-top: 20000px" src="/lazy.png">"#,
+        ),
+        async |app: Application| {
+            let page = app.visit("/").await;
+            let origin = page.script::<String>("location.origin").await;
+            let (message, _) = failure(page.assert_no_broken_images()).await;
+            assert!(
+                message.contains(&format!(
+                    "expected every image to load, but `{origin}/missing.png`, `<img#avatar>`, `{origin}/lazy.png` didn't"
+                )),
+                "{message}"
+            );
+            page.assert_source_has(r#"loading="lazy""#).await;
+        },
+    );
+}
+
+#[test]
 fn enabled_and_disabled_assertions_check_the_field_a_label_names() {
     browse(
         html(r#"<label for="nick">Nick</label><input id="nick" disabled><label>Email <input></label>"#),
