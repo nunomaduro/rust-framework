@@ -20,6 +20,7 @@ use crate::cookie::PlaintextCookies;
 use crate::errors::{Handled, HideErrorDetails, RecordReports};
 use crate::foundation::Application;
 use crate::session::SessionSeed;
+use crate::view::BrowserTest;
 
 const VISIT_COOKIE: &str = "laravel_browser_visit";
 
@@ -58,6 +59,7 @@ impl Browser {
 
         let browser = Arc::new(Self::default());
         application.services().insert(Arc::clone(&browser));
+        application.services().insert(Arc::new(BrowserTest));
 
         browser
     }

@@ -622,6 +622,11 @@ fn nonce_in(context: &Context) -> Option<String> {
         .clone()
 }
 
+/// The service that marks an application whose test opened a browser.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct BrowserTest;
+
 /// Returns the `<script>` and `<link>` tags for Vite entry points, such as
 /// `vite(["resources/js/app.ts"])`. In templates, the helper is `vite(..)`.
 ///
@@ -645,6 +650,14 @@ where
     let context = Context::expect("laravel::view::vite()");
     let nonce = nonce_in(&context);
     let assets = assets_for(&context, nonce.as_deref());
+
+    let is_browser_test = context.services().built::<BrowserTest>().is_some();
+    if is_browser_test && !assets.is_running_hot() && !assets.manifest_path().exists() {
+        crate::error::report_from_framework(crate::error::fail(format!(
+            "the Vite manifest `{}` is missing: run `npm run build`",
+            assets.manifest_path().display()
+        )));
+    }
 
     let mut tags = assets.tags(entries);
     if context.config().app.debug && assets.is_running_hot() {

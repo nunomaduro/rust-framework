@@ -1549,7 +1549,7 @@ Screenshot: /home/taylor/.laravel/browser-tests/screenshots/auth--users_can_log_
 at tests/auth.rs:14:10
 ```
 
-The output also includes any messages in the browser's console, any JavaScript errors, and any errors your application reported while it served the page.
+The output also includes any messages in the browser's console, any JavaScript errors, and any errors your application reported while it served the page. If a page uses `vite` before you've built your assets, the output names the missing manifest and tells you to run `npm run build`.
 
 When your application fails with a server error, the browser shows the error page your users would see, even if `APP_DEBUG` is on.
 
