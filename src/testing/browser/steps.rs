@@ -24,7 +24,6 @@ use crate::foundation::Application;
 /// - The page's console messages and JavaScript errors.
 /// - The errors that the application reported while it served the browser.
 /// - The path of a screenshot.
-/// - The page's accessibility tree.
 ///
 /// Dropping a visit or steps that never ran also panics, so a forgotten `.await` fails the test.
 #[derive(Debug)]

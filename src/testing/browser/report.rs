@@ -8,8 +8,6 @@ use super::driver;
 use super::executable::flag;
 use super::page::Page;
 
-const SNAPSHOT_LINES: usize = 120;
-
 impl Page {
     pub(super) async fn fail(&self, title: &str, location: &'static Location<'static>, failure: Failure) -> ! {
         let report = self.report(title, &failure).await;
@@ -67,16 +65,6 @@ impl Page {
         let screenshot = screenshot_path();
         if driver.screenshot(&screenshot).await.is_ok() {
             let _ = write!(report, "\nScreenshot: {}", screenshot.display());
-        }
-
-        if let Ok(snapshot) = driver.snapshot().await {
-            let lines: Vec<&str> = snapshot.lines().collect();
-            let shown = lines.len().min(SNAPSHOT_LINES);
-
-            let _ = write!(report, "\n\nAccessibility snapshot:\n{}", lines[..shown].join("\n"));
-            if lines.len() > shown {
-                let _ = write!(report, "\n... {} more lines", lines.len() - shown);
-            }
         }
 
         report
