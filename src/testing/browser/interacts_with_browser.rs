@@ -314,6 +314,15 @@ pub trait InteractsWithBrowser: StepsInternals {
         assert_focused(selector) => "focused";
         /// Assert that no element matching `selector` has the focus.
         assert_not_focused(selector) => "notFocused";
+        /// Assert that every image on the page loads, including lazy ones out of view.
+        ///
+        /// ```no_run
+        /// # use laravel::testing::prelude::*;
+        /// # async fn test(app: Application) {
+        /// app.visit("/gallery").assert_no_broken_images().await;
+        /// # }
+        /// ```
+        assert_no_broken_images() => "noBrokenImages";
     }
 
     /// Assert that no JavaScript error was thrown on the visit's pages so far.

@@ -1456,6 +1456,7 @@ app.visit("/posts")
 | `assert_present(selector)`, `assert_not_present(selector)` | That an element is on the page, even if it's hidden, or that none is |
 | `assert_count(selector, count)` | That exactly `count` elements match |
 | `assert_focused(selector)`, `assert_not_focused(selector)` | That an element has the focus, or doesn't |
+| `assert_no_broken_images()` | That every image on the page loads, including lazy ones out of view |
 | `assert_attribute(selector, attribute, value)`, `assert_attribute_missing(selector, attribute)` | An attribute's exact value, or that the element doesn't have the attribute |
 | `assert_attribute_contains(selector, attribute, value)`, `assert_attribute_doesnt_contain(selector, attribute, value)` | That an attribute contains the value, or doesn't |
 | `assert_aria_attribute(selector, attribute, value)`, `assert_data_attribute(selector, attribute, value)` | The exact value of an `aria-` or `data-` attribute, named without its prefix |
