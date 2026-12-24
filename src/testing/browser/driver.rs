@@ -482,11 +482,13 @@ impl Driver {
             .map(drop)
     }
 
-    /// Set a field's value, and return whether it's left to type over the selected contents.
-    pub(super) async fn set_value(&self, element: &str, value: &str) -> Result<bool, Failure> {
-        let is_set = self.changed(self.page("setValue", &json!([element, value]))).await?;
+    pub(super) async fn fill(&self, element: &str, value: &str) -> Result<(), Failure> {
+        let rest = self.changed(self.page("setValue", &json!([element, value]))).await?;
 
-        Ok(is_set == Value::Bool(false))
+        match rest.as_str() {
+            Some(text) => self.insert(text).await,
+            None => Ok(()),
+        }
     }
 
     pub(super) async fn set_checked(&self, element: &str, checked: bool) -> Result<(), Failure> {

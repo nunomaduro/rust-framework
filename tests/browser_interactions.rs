@@ -2707,6 +2707,31 @@ fn filling_a_field_replaces_its_value_without_emptying_it_first() {
 }
 
 #[test]
+fn may_fill_a_textarea_with_thousands_of_lines() {
+    let lines = (1..=5_000)
+        .map(|line| format!("line {line}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    browse(
+        html(
+            r#"<textarea id="list">old</textarea><textarea id="short" maxlength="5"></textarea><script>
+                window.changed = [];
+                addEventListener('change', ({ target }) => changed.push([target.id, target.value.length]));
+            </script>"#,
+        ),
+        async |app: Application| {
+            let page = app.visit("/").fill("list", &lines).fill("short", "ab\ncdef").await;
+
+            assert_eq!(page.value("list").await, lines);
+            page.assert_value("short", "ab\ncd")
+                .assert_script("changed", json!([["list", lines.len()]]))
+                .await;
+        },
+    );
+}
+
+#[test]
 fn may_select_a_visually_hidden_radio_button_that_its_label_shows() {
     browse(
         html(

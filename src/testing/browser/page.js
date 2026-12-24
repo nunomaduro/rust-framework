@@ -394,7 +394,7 @@ async (name, args) => {
       state.held = first(selector);
       return null;
     },
-    // Return whether the value is set, or false when the driver has to type it over the selected contents...
+    // Return the text that the driver has to type over the selected contents, or null when the value is set...
     setValue: (selector, value) => {
       const element = first(selector);
       const type = element instanceof HTMLInputElement ? HTMLInputElement : element instanceof HTMLTextAreaElement ? HTMLTextAreaElement : null;
@@ -405,19 +405,24 @@ async (name, args) => {
       element.focus();
       if (type === null) {
         getSelection().selectAllChildren(element);
-        if (value !== '') return false;
+        if (value !== '') return value;
         document.execCommand('delete');
-        return true;
+        return null;
       }
       if (value !== '' && !untypeable.includes(element.type)) {
         element.select();
-        return false;
+        const isTooLong = element.maxLength >= 0 && value.length > element.maxLength;
+        if (type === HTMLInputElement || value.split('\n').length <= 100 || isTooLong) return value;
+        // Chrome takes seconds to type thousands of lines, so type only the last one, for the events that typing sends...
+        const lastLine = value.slice(0, -1).lastIndexOf('\n') + 1;
+        element.setRangeText(value.slice(0, lastLine), 0, element.value.length, 'end');
+        return value.slice(lastLine);
       }
       // Skip the setter that React puts on the field, so React sees the change...
       Object.getOwnPropertyDescriptor(type.prototype, 'value').set.call(element, value);
       element.dispatchEvent(new Event('input', { bubbles: true }));
       element.dispatchEvent(new Event('change', { bubbles: true }));
-      return true;
+      return null;
     },
     select: (selector, wanted) => {
       const element = first(selector);

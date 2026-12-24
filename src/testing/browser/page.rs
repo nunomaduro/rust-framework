@@ -368,7 +368,7 @@ impl Page {
             Action::RightClick => driver.click(element, "right").await,
             Action::MiddleClick => driver.click(element, "middle").await,
             Action::ClickAt(x, y) => driver.click_at(element, *x, *y).await,
-            Action::Fill(value) => self.fill_field(element, value).await,
+            Action::Fill(value) => driver.fill(element, value).await,
             // Rich text keeps its formatting, so add to it instead of replacing it...
             Action::Append(value) if driver.page("isRichText", &json!([element])).await? == Value::Bool(true) => {
                 driver.page("caretToEnd", &json!([element])).await?;
@@ -379,7 +379,7 @@ impl Page {
                 let current = driver.page("value", &json!([element])).await?;
                 let value = format!("{}{value}", current.as_str().unwrap_or_default());
 
-                self.fill_field(element, &value).await
+                driver.fill(element, &value).await
             }
             Action::TypeSlowly(value, delay) => {
                 driver.page("caretToEnd", &json!([element])).await?;
@@ -411,16 +411,6 @@ impl Page {
                 Ok(())
             }
         }
-    }
-
-    async fn fill_field(&self, element: &str, value: &str) -> Result<(), Failure> {
-        let driver = &self.context.driver;
-
-        if driver.set_value(element, value).await? {
-            driver.insert(value).await?;
-        }
-
-        Ok(())
     }
 
     async fn traverse(&self, delta: i32, deadline: Instant) -> Result<(), Failure> {
