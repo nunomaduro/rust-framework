@@ -340,13 +340,19 @@ fn may_fail_when_asserting_a_link_is_not_present_but_it_is() {
 fn link_assertions_only_match_links() {
     browse(
         html(
-            r#"<ol><li>Shipping</li><li><a href="/account"><span>Account</span></a></li><li><span role="link">Help</span></li></ol>"#,
+            r#"<p id="shipping" data-test="shipping">Shipping</p>
+               <a id="account" href="/account"><span>Account</span></a>
+               <span role="link" data-test="help">Help</span>"#,
         ),
         async |app: Application| {
             app.visit("/")
                 .assert_dont_see_link("Shipping")
+                .assert_dont_see_link("#shipping")
+                .assert_dont_see_link("@shipping")
                 .assert_see_link("Account")
+                .assert_see_link("#account")
                 .assert_see_link("Help")
+                .assert_see_link("@help")
                 .await;
         },
     );

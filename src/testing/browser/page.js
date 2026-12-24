@@ -209,9 +209,10 @@ async (name, args) => {
       : [inputValue(element)];
   const buttons = 'button, input[type=submit], input[type=button], input[type=reset], [role=button], a[href]';
   const links = (link) => {
-    if (isCss(link) || link.startsWith('@')) return find(link);
+    const selector = 'a, [role=link]';
+    if (isCss(link) || link.startsWith('@')) return find(link).filter((element) => call(element, 'matches', selector));
     const cache = new Map();
-    return all('a, [role=link]').filter((element) => normalize(textOf(element, cache)) === normalize(link));
+    return all(selector).filter((element) => normalize(textOf(element, cache)) === normalize(link));
   };
   const untypeable = ['date', 'datetime-local', 'month', 'week', 'time', 'color', 'range'];
   // The browser changes a value that an input can't hold, so try it on a copy...
