@@ -1030,6 +1030,21 @@ fn invitations(app_url: &'static str) -> Application {
 }
 
 #[rstest]
+#[case("http://localhost:8000", "localhost", 80)]
+#[case("https://shop.test:8000", "shop.test", 443)]
+#[case("http://[::1]:8000", "[::1]", 80)]
+fn only_an_omitted_port_inherits_the_app_port(#[case] app_url: &'static str, #[case] host: &str, #[case] port: u16) {
+    browse(invitations(app_url), async |app: Application| {
+        app.visit(format!("{host}/invitation?next=:{port}"))
+            .assert_port_is(8000)
+            .navigate(format!("{host}:{port}/invitation"))
+            .assert_port_is(port)
+            .assert_see("You're invited")
+            .await;
+    });
+}
+
+#[rstest]
 #[case("http://localhost:8000")]
 #[case("http://127.0.0.1:8000")]
 #[case("http://[::1]:8000")]

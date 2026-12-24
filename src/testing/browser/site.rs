@@ -50,17 +50,23 @@ impl Site {
     }
 
     /// Complete a URL that starts with one of the application's hosts, such as `example.com/about`.
-    fn with_scheme(&self, url: &str) -> Option<Url> {
+    fn with_scheme(&self, input: &str) -> Option<Url> {
         // The parser would take the first part of a path for a host...
-        if url.starts_with('/') {
+        if input.starts_with('/') {
             return None;
         }
 
-        let mut url = Url::parse(&format!("{}://{url}", self.url.scheme())).ok()?;
+        let mut url = Url::parse(&format!("{}://{input}", self.url.scheme())).ok()?;
         if !self.answers(without_brackets(url.host_str()?), url.port_or_known_default()?) {
             return None;
         }
-        if url.port().is_none() {
+
+        // The parser drops an explicit default port, so check the original authority before inheriting APP_URL's port...
+        let authority = input.split(['/', '\\', '?', '#']).next()?;
+        let has_port = authority
+            .rsplit_once(':')
+            .is_some_and(|(_, port)| port.parse::<u16>().is_ok());
+        if url.port().is_none() && !has_port {
             url.set_port(self.url.port()).ok()?;
         }
 
