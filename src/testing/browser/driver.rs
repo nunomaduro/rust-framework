@@ -353,7 +353,7 @@ impl Driver {
     pub(super) async fn click(&self, element: &str, button: &str) -> Result<(), Failure> {
         let point = self.aim(element).await?;
 
-        self.click_point(point, button).await
+        self.click_point(element, point, button).await
     }
 
     pub(super) async fn double_click(&self, element: &str) -> Result<(), Failure> {
@@ -362,21 +362,24 @@ impl Driver {
         pressed.1["clickCount"] = 2.into();
         released.1["clickCount"] = 2.into();
 
-        self.click_point(point, "left").await?;
+        self.click_point(element, point, "left").await?;
         self.input(&self.tab()?, &[pressed, released]).await
     }
 
     pub(super) async fn click_at(&self, element: &str, x: u32, y: u32) -> Result<(), Failure> {
         let point = self.page("aim", &json!([element, [x, y]])).await?;
 
-        self.click_point(coordinates(&point), "left").await
+        self.click_point(element, coordinates(&point), "left").await
     }
 
-    async fn click_point(&self, point: (f64, f64), button: &str) -> Result<(), Failure> {
+    async fn click_point(&self, element: &str, point: (f64, f64), button: &str) -> Result<(), Failure> {
+        let tab = self.tab()?;
+        self.input(&tab, &[self.mouse("mouseMoved", point, "none")]).await?;
+        self.page("holds", &json!([element, [point.0, point.1]])).await?;
+
         self.input(
-            &self.tab()?,
+            &tab,
             &[
-                self.mouse("mouseMoved", point, "none"),
                 self.mouse("mousePressed", point, button),
                 self.mouse("mouseReleased", point, button),
             ],

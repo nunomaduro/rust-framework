@@ -2072,6 +2072,20 @@ fn a_click_at_a_position_scrolls_it_out_from_under_a_fixed_bar() {
 }
 
 #[test]
+fn a_click_follows_an_element_that_moves_when_the_pointer_leaves_a_hint() {
+    browse(
+        html(
+            r#"<style>#hint:hover::after { content: 'Released to a few users first'; display: block; height: 80px }</style>
+            <p id="hint">Rollout</p>
+            <button onclick="this.textContent = 'Opened'">Open</button>"#,
+        ),
+        async |app: Application| {
+            app.visit("/").hover("#hint").click("Open").assert_see("Opened").await;
+        },
+    );
+}
+
+#[test]
 fn a_click_at_a_position_outside_the_element_fails() {
     browse(html(MAP), async |app: Application| {
         let page = app.visit("/").await;

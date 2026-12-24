@@ -596,6 +596,9 @@ async (name, args) => {
       return point;
     },
 
+    // Moving the pointer can close a hint or open a menu, and that can move the element...
+    holds: (selector, point) => check(reaches(latest(selector), point), 'a click would miss the element, since it moved away from the pointer'),
+
     see: (text) =>
       check(shows([document.documentElement], text), `expected to see \`${text}\`, but it isn't on the page or isn't visible`),
     dontSee: (text) =>
