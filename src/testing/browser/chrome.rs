@@ -252,7 +252,7 @@ impl Chrome {
         self.connection()
             .sessions
             .iter()
-            .filter(|(_, owner)| Arc::ptr_eq(owner, visit))
+            .filter(|(session, owner)| Arc::ptr_eq(owner, visit) && !visit.has_worker(session))
             .map(|(session, _)| session.clone())
             .collect()
     }
@@ -309,7 +309,7 @@ impl Chrome {
         let Connection { replies, sessions, .. } = std::mem::take(&mut *self.connection());
         drop(replies);
         for (session, visit) in sessions {
-            visit.tab_closed(&session);
+            visit.closed(&session);
         }
     }
 
@@ -329,11 +329,8 @@ impl Chrome {
         let params = &message["params"];
         match (message["sessionId"].as_str(), message["method"].as_str()) {
             (None, Some("Target.attachedToTarget")) => self.attach(params),
-            // A page's own worker follows it offline only when the worker's network is enabled...
-            (Some(_), Some("Target.attachedToTarget")) => {
-                self.notify(params["sessionId"].as_str(), "Network.enable", &json!({}));
-            }
-            (None, Some("Target.detachedFromTarget")) => self.detach(params),
+            (Some(tab), Some("Target.attachedToTarget")) => self.attach_worker(tab, params),
+            (_, Some("Target.detachedFromTarget")) => self.detach(params),
             (Some(session), Some(event)) => {
                 let visit = self.connection().sessions.get(session).cloned();
                 let Some(visit) = visit else {
@@ -400,7 +397,7 @@ impl Chrome {
                 "Target.setAutoAttach",
                 json!({
                     "autoAttach": true,
-                    "waitForDebuggerOnStart": false,
+                    "waitForDebuggerOnStart": true,
                     "flatten": true,
                     "filter": [{ "type": "worker" }],
                 }),
@@ -424,6 +421,24 @@ impl Chrome {
         visit.tab_opened(session, target);
     }
 
+    fn attach_worker(&self, tab: &str, params: &Value) {
+        let Some(session) = params["sessionId"].as_str() else {
+            return;
+        };
+
+        let mut connection = self.connection();
+        if let Some(visit) = connection.sessions.get(tab).cloned() {
+            visit.worker_started(tab, session);
+            connection.sessions.insert(session.to_owned(), visit);
+        }
+        drop(connection);
+
+        // A page's own worker follows it offline only when the worker's network is enabled...
+        for method in ["Runtime.enable", "Network.enable", "Runtime.runIfWaitingForDebugger"] {
+            self.notify(Some(session), method, &json!({}));
+        }
+    }
+
     fn start_worker(&self, session: &str, visit: &Visit) {
         // Chrome ignores the offline command until it has enabled the worker's network...
         if let Ok(enabled) = self.send(Some(session), "Network.enable", &json!({})) {
@@ -443,10 +458,13 @@ impl Chrome {
             return;
         };
 
-        let visit = self.connection().sessions.remove(session);
-        if let Some(visit) = visit {
-            visit.tab_closed(session);
+        let mut connection = self.connection();
+        if let Some(visit) = connection.sessions.remove(session) {
+            for worker in visit.closed(session) {
+                connection.sessions.remove(&worker);
+            }
         }
+        drop(connection);
         self.fail_commands(session, TAB_CLOSED);
     }
 

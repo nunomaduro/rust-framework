@@ -1210,6 +1210,31 @@ fn a_failed_step_shows_at_most_60_characters_of_each_argument() {
 }
 
 #[test]
+fn a_worker_writes_to_the_console_and_throws_errors_as_its_page_does() {
+    browse(
+        html(
+            r#"<p id="state"></p>
+            <script>
+                const script = "console.log('Resizing'); setTimeout(() => postMessage('done'), 100); throw new Error('Out of memory')";
+                new Worker(URL.createObjectURL(new Blob([script]))).onmessage = ({ data }) => { state.textContent = data; };
+            </script>"#,
+        ),
+        async |app: Application| {
+            let page = app.visit("/").assert_see("done").await;
+            let (logs, _) = failure(page.assert_no_console_logs()).await;
+            assert!(logs.contains("expected no console messages, but found 1:"), "{logs}");
+            assert!(logs.contains("Resizing"), "{logs}");
+            let (errors, _) = failure(page.assert_no_javascript_errors()).await;
+            assert!(
+                errors.contains("expected no JavaScript errors, but found 1:"),
+                "{errors}"
+            );
+            assert!(errors.contains("Out of memory"), "{errors}");
+        },
+    );
+}
+
+#[test]
 fn assert_no_console_logs_keeps_logs_across_navigation() {
     browse(
         routes(|route| {

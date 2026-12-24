@@ -19,6 +19,12 @@ impl Dialog {
     }
 }
 
+#[derive(Clone, Debug)]
+pub(super) struct Request {
+    session: String,
+    pub(super) url: String,
+}
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct Tab {
     /// The ID of the tab's target, which is also the ID of its main frame.
@@ -33,8 +39,10 @@ pub(super) struct Tab {
     navigation: String,
     /// When Chrome dropped that request without opening a page, in milliseconds since the Unix epoch.
     pub(super) dropped_at: Option<f64>,
-    /// The URLs of the requests that haven't finished, by their IDs.
-    pub(super) requests: HashMap<String, String>,
+    /// The sessions of the workers that the tab's page started.
+    workers: Vec<String>,
+    /// The requests of the tab and its workers that haven't finished, by their IDs.
+    pub(super) requests: HashMap<String, Request>,
     pub(super) requested_at: Option<Instant>,
 }
 
@@ -141,10 +149,33 @@ impl Visit {
         self.changed.notify_waiters();
     }
 
-    pub(super) fn tab_closed(&self, session: &str) {
+    pub(super) fn worker_started(&self, tab: &str, session: &str) {
+        if let Some(tab) = self.state().tabs.iter_mut().find(|open| open.session == tab) {
+            tab.workers.push(session.to_owned());
+        }
+    }
+
+    /// Return whether a session is of a worker that a tab's page started.
+    pub(super) fn has_worker(&self, session: &str) -> bool {
+        self.state()
+            .tabs
+            .iter()
+            .any(|tab| tab.workers.iter().any(|worker| worker == session))
+    }
+
+    /// Forget a tab or worker, and return the sessions of the workers that closed with it.
+    pub(super) fn closed(&self, session: &str) -> Vec<String> {
+        let mut workers = Vec::new();
+
         let mut state = self.state();
+        for tab in &mut state.tabs {
+            tab.workers.retain(|worker| worker != session);
+            // A worker that ends doesn't report how its requests ended...
+            tab.requests.retain(|_, request| request.session != session);
+        }
         if let Some(index) = state.tabs.iter().position(|tab| tab.session == session) {
             let closed = state.tabs.remove(index);
+            workers = closed.workers;
             if state.current == closed.id {
                 let opener = state.tabs.iter().find(|tab| Some(&tab.id) == closed.opener.as_ref());
                 let next = opener.or(state.tabs.last()).map(|tab| tab.id.clone());
@@ -154,9 +185,11 @@ impl Visit {
         drop(state);
 
         self.changed.notify_waiters();
+
+        workers
     }
 
-    /// Record what a tab did, and return whether it opened a dialog that the driver closes by itself.
+    /// Record what a tab or one of its workers did, and return whether it opened a dialog that the driver closes by itself.
     pub(super) fn receive(&self, session: &str, event: &str, params: &Value) -> bool {
         let mut closes_dialog = false;
 
@@ -164,9 +197,13 @@ impl Visit {
         let State {
             tabs, console, errors, ..
         } = &mut *state;
-        let Some(tab) = tabs.iter_mut().find(|tab| tab.session == session) else {
+        let Some(tab) = tabs
+            .iter_mut()
+            .find(|tab| tab.session == session || tab.workers.iter().any(|worker| worker == session))
+        else {
             return false;
         };
+        let is_worker = tab.session != session;
 
         match event {
             // Unlike `Page.frameNavigated`, Chrome repeats these events to a tab that just opened...
@@ -199,14 +236,20 @@ impl Visit {
                 let values: Vec<String> = params["args"].as_array().into_iter().flatten().map(shown).collect();
                 console.push(format!("[{}] {}", text(&params["type"]), values.join(" ")));
             }
-            // An event stream stays open, and Chrome never says that a worker's script, which has no loader, ended...
-            "Network.requestWillBeSent" if params["type"] != "EventSource" && params["loaderId"] != "" => {
+            // An event stream stays open, and Chrome never tells the tab that a worker's script, which has no loader, ended...
+            "Network.requestWillBeSent"
+                if params["type"] != "EventSource" && (is_worker || params["loaderId"] != "") =>
+            {
                 let id = text(&params["requestId"]);
                 if params["type"] == "Document" && params["frameId"] == tab.id.as_str() {
                     tab.navigation.clone_from(&id);
                     tab.dropped_at = None;
                 }
-                tab.requests.insert(id, text(&params["request"]["url"]));
+                let request = Request {
+                    session: session.to_owned(),
+                    url: text(&params["request"]["url"]),
+                };
+                tab.requests.insert(id, request);
                 tab.requested_at = Some(Instant::now());
             }
             "Network.loadingFinished" | "Network.loadingFailed" => {

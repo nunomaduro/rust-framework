@@ -2207,6 +2207,25 @@ fn may_wait_until_the_network_is_idle() {
 }
 
 #[test]
+fn an_idle_network_includes_the_requests_of_workers() {
+    browse(
+        requests(
+            r#"<p id="log"></p>
+            <script>
+                const start = (script) => new Worker(URL.createObjectURL(new Blob([script.replaceAll('/', location.origin + '/')])));
+                start("fetch('/slow').then(() => postMessage('done'))").onmessage = ({ data }) => { log.textContent = data; };
+                const stopped = start("fetch('/stuck'); postMessage('started')");
+                stopped.onmessage = () => setTimeout(() => stopped.terminate(), 100);
+            </script>"#,
+        ),
+        async |app: Application| {
+            let page = app.visit("/").wait_for_network_idle().await;
+            assert_eq!(page.text("#log").await, "done");
+        },
+    );
+}
+
+#[test]
 fn waiting_for_an_idle_network_names_the_request_that_does_not_finish() {
     browse(
         requests("<script>fetch('/stuck')</script>"),

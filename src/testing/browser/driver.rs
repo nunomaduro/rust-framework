@@ -225,8 +225,11 @@ impl Driver {
     /// Check that the tab has sent and received nothing for a while, counting from `since` at the earliest.
     pub(super) fn expect_idle(&self, since: Instant) -> Result<(), Failure> {
         let tab = self.tab()?;
-        if let Some(url) = tab.requests.values().next() {
-            return Err(format!("expected the network to be idle, but `{url}` hasn't finished"));
+        if let Some(request) = tab.requests.values().next() {
+            return Err(format!(
+                "expected the network to be idle, but `{}` hasn't finished",
+                request.url
+            ));
         }
         if tab.requested_at.map_or(since, |at| at.max(since)).elapsed() < IDLE_TIME {
             return Err("expected the network to be idle, but the page keeps sending requests".to_owned());
