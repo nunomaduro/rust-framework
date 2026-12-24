@@ -1266,6 +1266,23 @@ fn may_drag_an_element_to_another_element_using_element_names() {
 }
 
 #[test]
+fn a_drag_reaches_a_target_that_only_its_last_move_is_over() {
+    browse(
+        html(
+            r#"<div id="source" draggable="true" style="width: 80px; height: 40px" ondragstart="event.dataTransfer.setData('text/plain', 'source')">Drag me</div>
+            <div id="target" style="width: 80px; height: 30px; margin-top: 400px"
+                ondragover="event.preventDefault()" ondrop="event.preventDefault(); this.textContent = 'Dropped'">Here</div>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .drag("#source", "#target")
+                .assert_see_in("#target", "Dropped")
+                .await;
+        },
+    );
+}
+
+#[test]
 fn may_drag_inside_a_shadow_root() {
     let app = routes(|route| {
         route.get("/", || async {

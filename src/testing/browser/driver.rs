@@ -434,7 +434,15 @@ impl Driver {
             self.input(&tab, &[self.mouse("mouseMoved", point, "left")]).await?;
         }
 
-        self.input(&tab, &[self.mouse("mouseReleased", end, "left")]).await
+        // Chrome sends no `dragover` for the first move over an element, and a page accepts a drop there...
+        self.input(
+            &tab,
+            &[
+                self.mouse("mouseMoved", end, "left"),
+                self.mouse("mouseReleased", end, "left"),
+            ],
+        )
+        .await
     }
 
     pub(super) async fn insert(&self, text: &str) -> Result<(), Failure> {
