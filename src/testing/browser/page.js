@@ -104,6 +104,7 @@ async (name, args) => {
 
   // Lowercase first, since only that turns `ẞ` into the `ß` that capitalizes to `SS`...
   const ignoringCase = (text) => normalize(text).toLowerCase().toUpperCase();
+  const shownTextOf = (element) => normalize(readings(textOf(element, new Map(), true))[0]);
   const byText = (roots, needle, exact, shown = false, whole = new Map()) => {
     const wanted = exact ? normalize(needle) : ignoringCase(needle);
     const isMatch = exact ? (text) => normalize(text) === wanted : (text) => ignoringCase(text).includes(wanted);
@@ -571,9 +572,9 @@ async (name, args) => {
     dontSeeIn: (selector, text) =>
       check(byText(matching(selector), text, false).length === 0, `expected not to see \`${text}\` in ${describe(selector)}, but it's there`),
     seeAnythingIn: (selector) =>
-      check(normalize(read(first(selector), 'textContent')) !== '', `expected ${describe(selector)} to contain some text, but it's empty`),
+      check(shownTextOf(first(selector)) !== '', `expected ${describe(selector)} to contain some text, but it's empty`),
     seeNothingIn: (selector) => {
-      const text = normalize(read(first(selector), 'textContent'));
+      const text = shownTextOf(first(selector));
       return check(text === '', `expected ${describe(selector)} to be empty, but it contains \`${text}\``);
     },
     count: (selector, expected) => {

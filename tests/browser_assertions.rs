@@ -1684,6 +1684,22 @@ fn an_element_that_an_ancestor_clips_away_is_not_seen() {
 }
 
 #[test]
+fn an_element_whose_text_is_all_hidden_has_nothing_to_see() {
+    browse(
+        html(r#"<div id="warnings"><p hidden>Failed</p><script>var failed = true</script></div>"#),
+        async |app: Application| {
+            let page = app.visit("/").assert_see_nothing_in("#warnings").await;
+            let (message, _) = failure(page.assert_see_anything_in("#warnings")).await;
+
+            assert!(
+                message.contains("expected `#warnings` to contain some text, but it's empty"),
+                "{message}"
+            );
+        },
+    );
+}
+
+#[test]
 fn text_assertions_leave_out_hidden_text_inside_a_visible_element() {
     browse(
         html(
