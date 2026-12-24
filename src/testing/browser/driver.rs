@@ -66,7 +66,10 @@ impl Driver {
             .browser("Target.createTarget", json!({ "url": "about:blank" }))
             .await?;
         let tab = driver.tab()?;
-        driver.wait_for_load(&tab.id, "").await?;
+        tokio::time::timeout(LOAD_TIMEOUT, driver.wait_for_load(&tab.id, ""))
+            .await
+            .map_err(|_| format!("the first tab didn't load within {LOAD_TIMEOUT:?}"))??;
+
         // The reply comes once the tab reports its console, so no message of the first page is missed...
         driver.call(&tab, "Runtime.enable", &json!({})).await?;
         if !executable.is_headless() {
