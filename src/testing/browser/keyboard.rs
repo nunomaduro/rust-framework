@@ -75,6 +75,11 @@ pub(super) struct Key {
 
 impl Key {
     fn find(name: &str, has_shift: bool) -> Option<Self> {
+        let name = match name {
+            "\n" | "\r" => "Enter",
+            "\t" => "Tab",
+            name => name,
+        };
         let mut characters = name.chars();
         if let (Some(character), None) = (characters.next(), characters.next()) {
             return Self::typing(character, has_shift);
@@ -229,9 +234,6 @@ pub(super) fn press(key: &str, mut held: u8) -> Result<Vec<(&'static str, Value)
 
     match Key::find(rest, modifiers & SHIFT != 0) {
         Some(pressed) => keys.push(pressed),
-        None if keys.is_empty() && matches!(rest, "\n" | "\r" | "\t") => {
-            return Ok(vec![("Input.insertText", json!({ "text": rest }))]);
-        }
         // No key of a US keyboard types a character such as `é`, so its events have no code...
         None if keys.is_empty() && rest.chars().count() == 1 => keys.push(Key {
             name: rest.to_owned(),

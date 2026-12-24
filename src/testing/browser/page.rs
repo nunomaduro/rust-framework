@@ -387,11 +387,7 @@ impl Page {
                     if index > 0 {
                         tokio::time::sleep(*delay).await;
                     }
-                    match character {
-                        '\n' => driver.press("Enter").await?,
-                        '\t' => driver.press("Tab").await?,
-                        character => driver.press(character.encode_utf8(&mut [0; 4])).await?,
-                    }
+                    driver.press(character.encode_utf8(&mut [0; 4])).await?;
                 }
 
                 Ok(())

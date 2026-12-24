@@ -2362,6 +2362,26 @@ fn may_send_named_keys_chords_and_characters_to_an_element() {
 }
 
 #[test]
+fn a_newline_presses_enter_and_a_tab_presses_tab() {
+    browse(
+        html(
+            r#"<input id="name"><textarea id="notes"></textarea><script>
+                window.pressed = [];
+                addEventListener('keydown', ({ key }) => pressed.push(key));
+            </script>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .keys("#name", ["a", "\t", "b", "\n", "c"])
+                .assert_value("#name", "a")
+                .assert_value("#notes", "b\nc")
+                .assert_script("pressed", ["a", "Tab", "b", "Enter", "c"])
+                .await;
+        },
+    );
+}
+
+#[test]
 fn a_character_without_a_key_goes_to_the_focused_element() {
     browse(
         html(
