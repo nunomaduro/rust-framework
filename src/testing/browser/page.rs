@@ -408,7 +408,6 @@ impl Page {
                 driver.drag(element, &to).await
             }
             Action::Keys(keys) => {
-                driver.page("focus", &json!([element])).await?;
                 for key in keys {
                     driver.press(key).await?;
                 }

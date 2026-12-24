@@ -225,6 +225,14 @@ async (name, args) => {
   const actionable = {
     attached: [() => true, 'attached'],
     visible: [hasBox, 'visible'],
+    focused: [
+      (element) => {
+        if (!hasBox(element)) return false;
+        call(element, 'focus');
+        return isFocused(element);
+      },
+      'visible and focused',
+    ],
     enabled: [(element) => hasBox(element) && !isDisabled(element), 'visible and enabled'],
     editable: [
       (element) => hasBox(element) && !isDisabled(element) && !read(element, 'readOnly'),
@@ -426,10 +434,6 @@ async (name, args) => {
       return null;
     },
     isChecked: (selector) => isChecked(checkable(selector)),
-    focus: (selector) => {
-      call(field(selector), 'focus');
-      return null;
-    },
     text: (selector) => read(first(selector), 'textContent') ?? '',
     value: (selector) => inputValue(field(selector)),
     attribute: (selector, attribute) => call(first(selector), 'getAttribute', attribute),

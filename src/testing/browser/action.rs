@@ -51,14 +51,20 @@ impl Action {
             | Self::Uncheck(_) => "enabled",
             Self::Fill(_) | Self::TypeSlowly(..) | Self::Append(_) => "editable",
             Self::Attach(_) => "attached",
-            Self::Hover | Self::Drag(_) | Self::Keys(_) => "visible",
+            Self::Hover | Self::Drag(_) => "visible",
+            Self::Keys(_) => "focused",
         }
     }
 
     pub(super) const fn target(&self) -> &'static str {
         match self {
             Self::Press => "button",
-            Self::Fill(_) | Self::TypeSlowly(..) | Self::Append(_) | Self::Select(_) | Self::Attach(_) => "field",
+            Self::Fill(_)
+            | Self::TypeSlowly(..)
+            | Self::Append(_)
+            | Self::Select(_)
+            | Self::Attach(_)
+            | Self::Keys(_) => "field",
             _ => "element",
         }
     }

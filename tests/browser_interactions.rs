@@ -1085,6 +1085,36 @@ fn may_send_keys_to_an_element() {
 }
 
 #[test]
+fn keys_never_go_to_the_previous_field_when_focus_fails() {
+    browse(
+        html(r#"<input id="first"><input id="second" disabled>"#),
+        async |app: Application| {
+            let page = app.visit("/").click("#first").await;
+            let (message, _) = failure(page.keys("#second", "a")).await;
+
+            assert!(message.contains("visible and focused"), "{message}");
+            page.assert_value("#first", "").assert_value("#second", "").await;
+        },
+    );
+}
+
+#[test]
+fn keys_wait_for_focus_before_typing_once() {
+    browse(
+        html(
+            r#"<input id="first"><input id="second" onfocus="this.onfocus = null; this.previousElementSibling.focus()">"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .keys("#second", ["a", "b"])
+                .assert_value("#first", "")
+                .assert_value("#second", "ab")
+                .await;
+        },
+    );
+}
+
+#[test]
 fn may_send_multiple_keys_to_an_element() {
     browse(html(r#"<input id="input" type="text">"#), async |app: Application| {
         let page = app.visit("/").await;
