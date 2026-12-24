@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use laravel::Application;
 use laravel::axum::response::Html;
 use laravel::http::{Redirect, StatusCode};
-use laravel::testing::InteractsWithBrowser;
+use laravel::testing::{InteractsWithBrowser, Page};
 use laravel::time::ToSpan;
 use serde_json::{Value, json};
 
@@ -1113,6 +1113,42 @@ fn keys_wait_for_focus_before_typing_once() {
                 .await;
         },
     );
+}
+
+const OUT_OF_REACH: &str = r#"<input id="live" autofocus>
+    <div inert><input id="dead" value="old"><select id="sort"><option>Added</option><option>Name</option></select></div>"#;
+
+fn refuses_a_field_out_of_reach(step: impl AsyncFnOnce(&Page) -> String) {
+    browse(html(OUT_OF_REACH), async |app: Application| {
+        let page = app.visit("/").assert_focused("#live").await;
+        let message = step(&page).await;
+
+        assert!(message.contains("and focused"), "{message}");
+        page.assert_value("#live", "")
+            .assert_value("#dead", "old")
+            .assert_selected("#sort", "Added")
+            .await;
+    });
+}
+
+#[test]
+fn fill_never_types_into_the_focused_field_when_its_own_is_inert() {
+    refuses_a_field_out_of_reach(async |page| failure(page.fill("#dead", "ghost")).await.0);
+}
+
+#[test]
+fn append_never_types_into_the_focused_field_when_its_own_is_inert() {
+    refuses_a_field_out_of_reach(async |page| failure(page.append("#dead", "ghost")).await.0);
+}
+
+#[test]
+fn type_in_slowly_never_types_into_the_focused_field_when_its_own_is_inert() {
+    refuses_a_field_out_of_reach(async |page| failure(page.type_in_slowly("#dead", "ghost")).await.0);
+}
+
+#[test]
+fn select_never_changes_an_inert_select() {
+    refuses_a_field_out_of_reach(async |page| failure(page.select("#sort", "Name")).await.0);
 }
 
 #[test]
@@ -2736,6 +2772,22 @@ fn may_append_to_rich_text_and_keep_its_formatting() {
             .assert_value("plain", "One Two")
             .await;
     });
+}
+
+#[test]
+fn may_fill_rich_text_that_takes_the_focus_through_the_editor_around_it() {
+    for page in [
+        r#"<p id="first">Hello</p><p>Second</p><script>document.designMode = "on"</script>"#,
+        r#"<div contenteditable><div id="first" contenteditable>Hello</div><p>Second</p></div>"#,
+    ] {
+        browse(html(page), async |app: Application| {
+            app.visit("/")
+                .fill("#first", "Replaced")
+                .assert_see_in("#first", "Replaced")
+                .assert_see("Second")
+                .await;
+        });
+    }
 }
 
 #[test]

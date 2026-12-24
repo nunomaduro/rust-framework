@@ -223,21 +223,24 @@ async (name, args) => {
     return copy.value !== '' && (element.type !== 'range' || Number(copy.value) === Number(value));
   };
 
+  // An inert field, or one behind a modal dialog, can't take the focus, so what's typed would go to the field that has it...
+  const takesFocus = (element) => {
+    // A paragraph of rich text, or an editor inside another, takes the focus through the editor around it...
+    for (let target = element; target !== null; target = isRichText(target) ? read(target, 'parentElement') : null) {
+      call(target, 'focus');
+      if (isFocused(target)) return true;
+    }
+    return false;
+  };
   const actionable = {
     attached: [() => true, 'attached'],
     visible: [hasBox, 'visible'],
-    focused: [
-      (element) => {
-        if (!hasBox(element)) return false;
-        call(element, 'focus');
-        return isFocused(element);
-      },
-      'visible and focused',
-    ],
+    focused: [(element) => hasBox(element) && takesFocus(element), 'visible and focused'],
     enabled: [(element) => hasBox(element) && !isDisabled(element), 'visible and enabled'],
+    selectable: [(element) => hasBox(element) && !isDisabled(element) && takesFocus(element), 'visible, enabled, and focused'],
     editable: [
-      (element) => hasBox(element) && !isDisabled(element) && !read(element, 'readOnly'),
-      'visible, enabled, and editable',
+      (element) => hasBox(element) && !isDisabled(element) && !read(element, 'readOnly') && takesFocus(element),
+      'visible, enabled, editable, and focused',
     ],
   };
 
