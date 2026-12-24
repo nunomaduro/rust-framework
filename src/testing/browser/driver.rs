@@ -25,7 +25,6 @@ pub(super) struct Driver {
     visit: Arc<Visit>,
     context: String,
     held: Mutex<Vec<Key>>,
-    offline_workers: Mutex<Vec<String>>,
 }
 
 impl Driver {
@@ -55,7 +54,6 @@ impl Driver {
             visit,
             context,
             held: Mutex::default(),
-            offline_workers: Mutex::default(),
         };
 
         driver
@@ -268,7 +266,9 @@ impl Driver {
     }
 
     pub(super) async fn set_offline(&self, is_offline: bool) -> Result<(), Failure> {
-        for session in self.visit.set_offline(is_offline) {
+        self.visit.set_offline(is_offline);
+
+        for session in self.chrome.sessions_of(&self.visit) {
             let set = self
                 .chrome
                 .call(Some(&session), "Network.emulateNetworkConditions", &network(is_offline))
@@ -277,44 +277,6 @@ impl Driver {
                 Err(failure) if failure == TAB_CLOSED => {}
                 set => set.map(drop)?,
             }
-        }
-
-        self.set_workers_offline(is_offline).await
-    }
-
-    /// Disconnect the shared and service workers, which don't follow the tabs that use them.
-    async fn set_workers_offline(&self, is_offline: bool) -> Result<(), Failure> {
-        if !is_offline {
-            let sessions = std::mem::take(&mut *self.offline_workers.lock().unwrap_or_else(PoisonError::into_inner));
-            for session in sessions {
-                self.chrome
-                    .notify(None, "Target.detachFromTarget", &json!({ "sessionId": session }));
-            }
-
-            return Ok(());
-        }
-
-        let filter = json!({ "filter": [{ "type": "shared_worker" }, { "type": "service_worker" }] });
-        let targets = self.chrome.call(None, "Target.getTargets", &filter).await?;
-        for target in targets["targetInfos"].as_array().into_iter().flatten() {
-            if target["browserContextId"] != self.context.as_str() {
-                continue;
-            }
-
-            let target = json!({ "targetId": target["targetId"], "flatten": true });
-            // The worker may have stopped by now...
-            let Ok(attached) = self.chrome.call(None, "Target.attachToTarget", &target).await else {
-                continue;
-            };
-            let session = attached["sessionId"].as_str().unwrap_or_default();
-            let _ = self
-                .chrome
-                .call(Some(session), "Network.emulateNetworkConditions", &network(true))
-                .await;
-            self.offline_workers
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(session.to_owned());
         }
 
         Ok(())

@@ -88,12 +88,8 @@ impl Visit {
         self.state().is_offline
     }
 
-    /// Record whether the visit is offline, and return the sessions of its open tabs.
-    pub(super) fn set_offline(&self, is_offline: bool) -> Vec<String> {
-        let mut state = self.state();
-        state.is_offline = is_offline;
-
-        state.tabs.iter().map(|tab| tab.session.clone()).collect()
+    pub(super) fn set_offline(&self, is_offline: bool) {
+        self.state().is_offline = is_offline;
     }
 
     pub(super) fn console(&self) -> Vec<String> {

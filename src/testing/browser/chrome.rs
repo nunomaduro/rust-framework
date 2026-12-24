@@ -159,8 +159,7 @@ impl Chrome {
             .name(format!("chrome-{slot}"))
             .spawn(move || reader.read(events, child))?;
 
-        // Pause each new tab, so its visit hears everything that the first page does. A worker isn't a
-        // tab, and one that paused would never start...
+        // Pause each new tab and worker, so its visit hears everything that it does, and can disconnect it first...
         chrome.notify(
             None,
             "Target.setAutoAttach",
@@ -168,7 +167,7 @@ impl Chrome {
                 "autoAttach": true,
                 "waitForDebuggerOnStart": true,
                 "flatten": true,
-                "filter": [{ "type": "page" }],
+                "filter": [{ "type": "page" }, { "type": "shared_worker" }, { "type": "service_worker" }],
             }),
         );
 
@@ -235,6 +234,16 @@ impl Chrome {
         self.connection().visits.insert(context.to_owned(), visit);
     }
 
+    /// Return the sessions of a visit's tabs, and of its shared and service workers.
+    pub(super) fn sessions_of(&self, visit: &Arc<Visit>) -> Vec<String> {
+        self.connection()
+            .sessions
+            .iter()
+            .filter(|(_, owner)| Arc::ptr_eq(owner, visit))
+            .map(|(session, _)| session.clone())
+            .collect()
+    }
+
     pub(super) fn remove_visit(&self, context: &str) {
         let removed = self.connection().visits.remove(context);
         drop(removed);
@@ -270,7 +279,7 @@ impl Chrome {
         )
     }
 
-    fn read(&self, events: PipeReader, mut child: Child) {
+    fn read(self: &Arc<Self>, events: PipeReader, mut child: Child) {
         let mut events = BufReader::new(events);
         let mut message = Vec::new();
         while events.read_until(0, &mut message).is_ok_and(|length| length > 0) {
@@ -291,7 +300,7 @@ impl Chrome {
         }
     }
 
-    fn receive(&self, mut message: Value) {
+    fn receive(self: &Arc<Self>, mut message: Value) {
         if let Some(id) = message["id"].as_u64() {
             let pending = self.connection().replies.remove(&id);
             if let Some(pending) = pending {
@@ -306,9 +315,9 @@ impl Chrome {
 
         let params = &message["params"];
         match (message["sessionId"].as_str(), message["method"].as_str()) {
-            (None, Some("Target.attachedToTarget")) if params["targetInfo"]["type"] == "page" => self.attach(params),
-            // A worker goes offline only when its own network is enabled...
-            (_, Some("Target.attachedToTarget")) => {
+            (None, Some("Target.attachedToTarget")) => self.attach(params),
+            // A page's own worker follows it offline only when the worker's network is enabled...
+            (Some(_), Some("Target.attachedToTarget")) => {
                 self.notify(params["sessionId"].as_str(), "Network.enable", &json!({}));
             }
             (None, Some("Target.detachedFromTarget")) => self.detach(params),
@@ -335,7 +344,7 @@ impl Chrome {
         }
     }
 
-    fn attach(&self, params: &Value) {
+    fn attach(self: &Arc<Self>, params: &Value) {
         let Some(session) = params["sessionId"].as_str() else {
             return;
         };
@@ -353,12 +362,20 @@ impl Chrome {
         };
 
         let Some(visit) = visit else {
-            // This is a tab of a visit that just ended...
+            // This is a tab or worker of a visit that just ended...
             self.notify(Some(session), "Runtime.runIfWaitingForDebugger", &json!({}));
             self.notify(None, "Target.detachFromTarget", &json!({ "sessionId": session }));
 
             return;
         };
+
+        if target["type"] != "page" {
+            let chrome = Arc::clone(self);
+            let session = session.to_owned();
+            std::thread::spawn(move || chrome.start_worker(&session, &visit));
+
+            return;
+        }
 
         if let Some(size) = visit.size() {
             self.notify(Some(session), "Emulation.setDeviceMetricsOverride", &size);
@@ -392,6 +409,17 @@ impl Chrome {
             self.notify(Some(session), method, &params);
         }
         visit.tab_opened(session, target);
+    }
+
+    fn start_worker(&self, session: &str, visit: &Visit) {
+        // Chrome ignores the offline command until it has enabled the worker's network...
+        if let Ok(enabled) = self.send(Some(session), "Network.enable", &json!({})) {
+            let _ = enabled.receiver.blocking_recv();
+        }
+        if visit.is_offline() {
+            self.notify(Some(session), "Network.emulateNetworkConditions", &network(true));
+        }
+        self.notify(Some(session), "Runtime.runIfWaitingForDebugger", &json!({}));
     }
 
     fn detach(&self, params: &Value) {

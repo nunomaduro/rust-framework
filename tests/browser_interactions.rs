@@ -2070,6 +2070,33 @@ fn a_service_worker_shows_its_offline_page() {
 }
 
 #[test]
+fn a_shared_worker_that_starts_while_offline_is_offline() {
+    browse(
+        html(
+            r#"<button onclick="start()">Start</button><p id="log"></p>
+            <script>
+                const ping = "onconnect = ({ ports: [port] }) => port.onmessage = ({ data }) => fetch(data).then(() => port.postMessage('reached'), () => port.postMessage('failed'))";
+                const start = () => {
+                    const { port } = new SharedWorker(URL.createObjectURL(new Blob([ping])));
+                    port.onmessage = ({ data }) => log.textContent = data;
+                    port.postMessage(location.origin);
+                };
+            </script>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .offline()
+                .click("Start")
+                .assert_see_in("#log", "failed")
+                .online()
+                .click("Start")
+                .assert_see_in("#log", "reached")
+                .await;
+        },
+    );
+}
+
+#[test]
 fn every_tab_of_a_visit_goes_offline() {
     browse(html(CONNECTION), async |app: Application| {
         let other = app.visit("/").await;
