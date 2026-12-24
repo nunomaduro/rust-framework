@@ -410,8 +410,9 @@ fn two_visits_stay_apart_on_every_host() {
         // A script goes to a host that neither visit opened before...
         first
             .execute("location.host = location.host.replace('acme', 'gamma')")
+            .assert_url_is("http://gamma.app.localhost/login")
+            .navigate("http://gamma.app.localhost/report")
             .await;
-        first.navigate("http://gamma.app.localhost/report").await;
         let ((first, _), (second, _)) = tokio::join!(
             failure(first.assert_title("Missing")),
             failure(second.assert_title("Missing"))
