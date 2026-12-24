@@ -126,6 +126,18 @@ impl Driver {
             .await
     }
 
+    /// Wait for a `change` to the page, which succeeds when it opens a dialog.
+    async fn changed(&self, change: impl Future<Output = Result<Value, Failure>>) -> Result<Value, Failure> {
+        if let Some(dialog) = self.dialog() {
+            return Err(blocked_by(&dialog));
+        }
+
+        match change.await {
+            Err(failure) if is_blocked(&failure) => Ok(Value::Null),
+            result => result,
+        }
+    }
+
     /// Send input to `tab`, which succeeds when it opens a dialog or closes the tab.
     async fn input(&self, tab: &Tab, events: &[(&'static str, Value)]) -> Result<(), Failure> {
         if let Some(dialog) = &tab.dialog {
@@ -465,7 +477,16 @@ impl Driver {
     }
 
     pub(super) async fn select(&self, element: &str, options: &[String]) -> Result<(), Failure> {
-        self.page("select", &json!([element, options])).await.map(drop)
+        self.changed(self.page("select", &json!([element, options])))
+            .await
+            .map(drop)
+    }
+
+    /// Set a field's value, and return whether it's left to type over the selected contents.
+    pub(super) async fn set_value(&self, element: &str, value: &str) -> Result<bool, Failure> {
+        let is_set = self.changed(self.page("setValue", &json!([element, value]))).await?;
+
+        Ok(is_set == Value::Bool(false))
     }
 
     pub(super) async fn set_checked(&self, element: &str, checked: bool) -> Result<(), Failure> {
@@ -479,7 +500,9 @@ impl Driver {
     pub(super) async fn upload(&self, element: &str, paths: &[String]) -> Result<(), Failure> {
         let files = json!({ "files": paths, "objectId": self.handle(element).await? });
 
-        self.call(&self.tab()?, "DOM.setFileInputFiles", &files).await.map(drop)
+        self.changed(self.call(&self.tab()?, "DOM.setFileInputFiles", &files))
+            .await
+            .map(drop)
     }
 
     pub(super) fn javascript_errors(&self) -> Vec<String> {
@@ -544,7 +567,7 @@ impl Driver {
     }
 
     pub(super) async fn execute(&self, source: &str) -> Result<(), Failure> {
-        match self.run(source, false).await {
+        match self.changed(self.run(source, false)).await {
             Err(failure) if failure == TAB_CLOSED => Ok(()),
             result => result.map(drop),
         }
@@ -623,7 +646,11 @@ impl Drop for Driver {
 }
 
 pub(super) fn is_stuck(failure: &str) -> bool {
-    is_unanswered(failure) || (failure.starts_with("a JavaScript ") && failure.contains(BLOCKED))
+    is_unanswered(failure) || is_blocked(failure)
+}
+
+fn is_blocked(failure: &str) -> bool {
+    failure.starts_with("a JavaScript ") && failure.contains(BLOCKED)
 }
 
 fn blocked_by(dialog: &Dialog) -> Failure {

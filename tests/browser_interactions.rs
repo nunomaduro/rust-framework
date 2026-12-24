@@ -1793,6 +1793,60 @@ fn an_alert_closes_by_itself() {
 }
 
 #[test]
+fn a_step_may_open_a_dialog_for_the_next_one_to_answer() {
+    browse(
+        html(
+            r#"<select id="access"><option>Off</option><option>On</option></select>
+            <input id="day" type="date"><input id="name" value="Taylor"><input id="file" type="file">
+            <script>
+                window.answers = [];
+                for (const field of document.querySelectorAll('select, input')) {
+                    field.addEventListener('change', () => answers.push(`${field.id} ${confirm('Sure?')}`));
+                }
+            </script>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .select("access", "On")
+                .assert_dialog_opened("Sure?")
+                .accept_dialog()
+                .fill("day", "2026-12-24")
+                .dismiss_dialog()
+                .clear("name")
+                .accept_dialog()
+                .attach("file", "Cargo.toml")
+                .accept_dialog()
+                .execute("answers.push(`script ${confirm('Sure?')}`)")
+                .dismiss_dialog()
+                .assert_script(
+                    "answers",
+                    ["access true", "day false", "name true", "file true", "script false"],
+                )
+                .assert_selected("access", "On")
+                .assert_value("day", "2026-12-24")
+                .assert_value("name", "")
+                .await;
+        },
+    );
+}
+
+#[test]
+fn a_step_behind_an_open_dialog_never_runs() {
+    browse(dialogs(), async |app: Application| {
+        let page = app.visit("/").press("Delete").await;
+        let (message, _) = failure(page.execute("window.ran = true")).await;
+
+        assert!(
+            message.contains("a JavaScript confirm dialog is blocking the page"),
+            "{message}"
+        );
+        page.accept_dialog()
+            .assert_script("window.ran === undefined", true)
+            .await;
+    });
+}
+
+#[test]
 fn an_unanswered_dialog_fails_the_next_step_at_once() {
     browse(dialogs(), async |app: Application| {
         let page = app.visit("/").await;

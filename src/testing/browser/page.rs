@@ -416,11 +416,11 @@ impl Page {
     async fn fill_field(&self, element: &str, value: &str) -> Result<(), Failure> {
         let driver = &self.context.driver;
 
-        if driver.page("setValue", &json!([element, value])).await? == Value::Bool(true) {
-            return Ok(());
+        if driver.set_value(element, value).await? {
+            driver.insert(value).await?;
         }
 
-        driver.insert(value).await
+        Ok(())
     }
 
     async fn traverse(&self, delta: i32, deadline: Instant) -> Result<(), Failure> {
