@@ -1446,6 +1446,8 @@ app.visit("/files")
     .await;
 ```
 
+On macOS, a click while `"Control"` is held opens the context menu, so the page gets a `contextmenu` event and no `click`.
+
 These steps control the browser:
 
 | Method | What it does |

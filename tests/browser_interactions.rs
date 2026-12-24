@@ -2101,7 +2101,7 @@ fn a_click_at_a_position_outside_the_element_fails() {
 
 const HELD: &str = r#"<button id="row">Row</button><input name="code"><button id="ask" onclick="confirm('Sure?')">Ask</button><p id="log"></p>
     <script>
-        const pressed = (event) => ['ctrlKey', 'shiftKey'].filter((key) => event[key]).join('+') || 'none';
+        const pressed = (event) => ['altKey', 'shiftKey'].filter((key) => event[key]).join('+') || 'none';
         row.onclick = (event) => log.textContent += `click ${pressed(event)}, `;
         for (const kind of ['keydown', 'keyup']) addEventListener(kind, (event) => log.textContent += `${kind} ${event.key} ${pressed(event)}, `);
     </script>"#;
@@ -2112,14 +2112,14 @@ fn may_hold_a_key_while_other_steps_run() {
         app.visit("/")
             .with_key_down("Shift", |page| {
                 page.click("Row")
-                    .with_key_down("Control", |page| page.click("Row"))
+                    .with_key_down("Alt", |page| page.click("Row"))
                     .click("Row")
             })
             .click("Row")
             .assert_see_in(
                 "#log",
-                "keydown Shift shiftKey, click shiftKey, keydown Control ctrlKey+shiftKey, click ctrlKey+shiftKey, \
-                 keyup Control shiftKey, click shiftKey, keyup Shift none, click none,",
+                "keydown Shift shiftKey, click shiftKey, keydown Alt altKey+shiftKey, click altKey+shiftKey, \
+                 keyup Alt shiftKey, click shiftKey, keyup Shift none, click none,",
             )
             .await;
     });

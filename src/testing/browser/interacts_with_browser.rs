@@ -867,7 +867,8 @@ pub trait InteractsWithBrowser: StepsInternals {
     /// Hold `key`, such as `"Shift"`, while `steps` run.
     ///
     /// The key applies to the clicks, drags, and key presses in `steps`. To hold several keys, call
-    /// `with_key_down` again inside `steps`.
+    /// `with_key_down` again inside `steps`. On macOS, a click while `"Control"` is held opens
+    /// the context menu, so the page gets a `contextmenu` event and no `click`.
     ///
     /// ```no_run
     /// # use laravel::testing::prelude::*;
