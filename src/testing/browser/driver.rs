@@ -87,6 +87,12 @@ impl Driver {
         Ok(())
     }
 
+    pub(super) async fn grant_geolocation(&self) -> Result<(), Failure> {
+        let granted = json!({ "permission": { "name": "geolocation" }, "setting": "granted" });
+
+        self.browser("Browser.setPermission", granted).await.map(drop)
+    }
+
     fn tab(&self) -> Result<Tab, Failure> {
         match self.visit.current() {
             _ if self.chrome.has_quit() => Err(self.chrome.quit()),

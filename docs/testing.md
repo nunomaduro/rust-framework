@@ -1209,7 +1209,7 @@ app.visit("/dashboard")
 Each host has its own cookies, as in production, so a user logged in on one subdomain is a guest on the next. To share the login between your subdomains, set [`SESSION_DOMAIN`](session.md#configuration).
 
 > [!NOTE]
-> Browsers limit some features to secure pages, such as service workers and the clipboard. They work when your `APP_URL` starts with `https`, or when its host is `localhost` or ends in `.localhost`.
+> Browsers limit some features to secure pages, such as service workers, the clipboard, and the user's location. They work when your `APP_URL` starts with `https`, or when its host is `localhost` or ends in `.localhost`.
 
 <a name="browser-acting-as-a-user"></a>
 #### Acting as a user
@@ -1313,6 +1313,25 @@ To visit a page as another browser or a bot, pass its user agent to `user_agent`
 ```rust
 app.visit("/").user_agent("Googlebot/2.1").assert_dont_see("Install our app").await;
 ```
+
+<a name="browser-location"></a>
+#### Location
+
+To test a page that asks for the user's location, such as one that lists the nearest stores, pass a latitude and a longitude to `geolocation`. The browser shares the position without asking the user:
+
+```rust
+app.visit("/stores").geolocation(38.7223, -9.1393).assert_see("Lisbon").await;
+```
+
+Without `geolocation`, the browser denies the location, so you may test that case too.
+
+To visit a page as someone in a city does, pass a `City` to `from`. It sets the city's position, time zone, and language:
+
+```rust
+app.visit("/stores").from(City::Tokyo).assert_see("渋谷").await;
+```
+
+You may choose `Amsterdam`, `Berlin`, `Chicago`, `Houston`, `London`, `LosAngeles`, `Miami`, `NewYork`, `Paris`, `SanFrancisco`, `Sydney`, `Tokyo`, or `Toronto`. To change one of the city's settings, such as its language, call `locale` after `from`.
 
 <a name="finding-elements"></a>
 ### Finding elements

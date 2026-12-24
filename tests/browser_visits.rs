@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use laravel::Application;
 use laravel::axum::response::Html;
 use laravel::http::Request;
-use laravel::testing::{Device, InteractsWithBrowser};
+use laravel::testing::{City, Device, InteractsWithBrowser};
 use serde_json::json;
 
 use crate::browser_support::{browse, configure, failure, html, routes};
@@ -527,5 +527,57 @@ fn steps_work_on_a_phone_that_zooms_out_of_a_wide_page() {
             .hover("#menu")
             .assert_see("Hovered")
             .await;
+    });
+}
+
+const POSITION: &str = "new Promise((resolve) => navigator.geolocation.getCurrentPosition(
+    ({ coords }) => resolve([coords.latitude, coords.longitude]),
+    (error) => resolve(error.message),
+))";
+
+#[test]
+fn a_visit_may_choose_its_geolocation() {
+    browse(
+        html(r#"<button onclick="window.open('/')">Open</button>"#),
+        async |app: Application| {
+            let page = app
+                .visit("/")
+                .geolocation(38.7223, -9.1393)
+                .assert_script(POSITION, [38.7223, -9.1393])
+                .await;
+            app.visit("/").assert_script(POSITION, "User denied Geolocation").await;
+
+            page.press("Open")
+                .assert_tab_count(2)
+                .assert_script(POSITION, [38.7223, -9.1393])
+                .navigate("http://admin.localhost/")
+                .assert_script(POSITION, [38.7223, -9.1393])
+                .await;
+        },
+    );
+}
+
+#[test]
+fn a_visit_from_a_city_has_its_position_timezone_and_language() {
+    browse(settings(), async |app: Application| {
+        app.visit("/")
+            .from(City::Berlin)
+            .assert_script(POSITION, [52.52, 13.405])
+            .assert_script("settings", ["Europe/Berlin", "de-DE", "1.234,5", "de-DE"])
+            .await;
+        app.visit("/")
+            .from(City::Berlin)
+            .locale("en-US")
+            .assert_script("settings", ["Europe/Berlin", "en-US", "1,234.5", "en-US"])
+            .await;
+    });
+}
+
+#[test]
+fn a_visit_from_an_impossible_position_fails() {
+    browse(settings(), async |app: Application| {
+        let (message, _) = failure(app.visit("/").geolocation(-118.2437, 34.0522)).await;
+        assert!(message.contains("Invalid geolocation"), "{message}");
+        assert!(message.contains("-118.2437"), "{message}");
     });
 }

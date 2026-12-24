@@ -1,5 +1,6 @@
 mod action;
 mod chrome;
+mod city;
 mod comparison;
 mod device;
 mod driver;
@@ -19,6 +20,7 @@ mod visit;
 
 use std::path::PathBuf;
 
+pub use self::city::City;
 pub use self::device::Device;
 pub use self::interacts_with_browser::InteractsWithBrowser;
 pub use self::page::Page;

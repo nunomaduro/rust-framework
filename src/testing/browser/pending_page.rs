@@ -7,6 +7,7 @@ use ::url::{Host, Url};
 use serde_json::{Map, Value, json};
 
 use super::chrome::color_scheme;
+use super::city::City;
 use super::device::Device;
 use super::page::Page;
 use super::server::Browser;
@@ -35,6 +36,7 @@ pub struct PendingPage {
     cookies: Vec<(String, String)>,
     device: Option<Device>,
     is_dark: bool,
+    geolocation: Option<(f64, f64)>,
     locale: Option<String>,
     timezone: Option<String>,
     user_agent: Option<String>,
@@ -61,6 +63,7 @@ impl PendingPage {
             cookies: Vec::new(),
             device: None,
             is_dark: false,
+            geolocation: None,
             locale: None,
             timezone: None,
             user_agent: None,
@@ -159,6 +162,41 @@ impl PendingPage {
         self
     }
 
+    /// Visit the page from `city`, with its position, time zone, and language.
+    ///
+    /// To change one of them, call [`geolocation`](Self::geolocation), [`timezone`](Self::timezone), or
+    /// [`locale`](Self::locale) after this method:
+    ///
+    /// ```no_run
+    /// # use laravel::testing::prelude::*;
+    /// # async fn test(app: Application) {
+    /// app.visit("/stores").from(City::Tokyo).locale("en-US").assert_see("Shibuya").await;
+    /// # }
+    /// ```
+    pub fn from(mut self, city: City) -> Self {
+        self.geolocation = Some(city.position());
+        self.timezone = Some(city.timezone().to_owned());
+        self.locale = Some(city.locale().to_owned());
+        self
+    }
+
+    /// Visit the page from the position at `latitude` and `longitude`, in degrees.
+    ///
+    /// The browser shares the position with every page of the visit, without asking the user. In
+    /// other visits, a page that asks for it is denied. Browsers share a position only over `https`
+    /// or on `localhost` and its subdomains.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::prelude::*;
+    /// # async fn test(app: Application) {
+    /// app.visit("/stores").geolocation(38.7223, -9.1393).assert_see("Lisbon").await;
+    /// # }
+    /// ```
+    pub fn geolocation(mut self, latitude: f64, longitude: f64) -> Self {
+        self.geolocation = Some((latitude, longitude));
+        self
+    }
+
     /// Visit the page in the language `locale`, such as `pt-BR` or `pt_BR`, instead of `en-US`.
     ///
     /// The browser asks for this language in the `Accept-Language` header, and JavaScript formats
@@ -220,6 +258,10 @@ impl PendingPage {
         if self.is_dark {
             emulation.push(("Emulation.setEmulatedMedia", color_scheme("dark")));
         }
+        if let Some((latitude, longitude)) = self.geolocation {
+            let position = json!({ "latitude": latitude, "longitude": longitude, "accuracy": 0 });
+            emulation.push(("Emulation.setGeolocationOverride", position));
+        }
         if let Some(timezone) = &self.timezone {
             emulation.push(("Emulation.setTimezoneOverride", json!({ "timezoneId": timezone })));
         }
@@ -268,6 +310,11 @@ impl PendingPage {
         }
         if let Some(device) = self.device
             && let Err(failure) = page.context.driver.become_device(device).await
+        {
+            page.fail(&title, location, failure).await;
+        }
+        if self.geolocation.is_some()
+            && let Err(failure) = page.context.driver.grant_geolocation().await
         {
             page.fail(&title, location, failure).await;
         }
