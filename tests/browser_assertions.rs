@@ -1131,6 +1131,35 @@ fn assert_no_console_logs_fails_on_a_page_that_logs() {
 }
 
 #[test]
+fn a_failed_step_shows_at_most_60_characters_of_each_argument() {
+    browse(html("<div>Hello</div>"), async |app: Application| {
+        let page = app.visit("/").await;
+        let [fits, long, cut] = [60, 61, 60].map(|count| "é".repeat(count));
+
+        let (message, _) = failure(page.assert_see(&long)).await;
+        let expected = format!("the browser step `assert_see(\"{cut}…\")` failed: expected to see `{long}`");
+        assert!(message.contains(&expected), "{message}");
+
+        let (message, _) = failure(page.script::<u32>(&format!("'{long}'"))).await;
+        let expected = format!("`script(\"'{}…\")` failed", "é".repeat(59));
+        assert!(message.contains(&expected), "{message}");
+
+        let (message, _) = failure(async { drop(page.assert_script(&fits, &long)) }).await;
+        let expected = format!("`assert_script(\"{fits}\", \"{cut}…\")`");
+        assert!(message.contains(&expected), "{message}");
+
+        let (message, _) = failure(async { drop(page.check(("roles[]", &long))) }).await;
+        let expected = format!("`check((\"roles[]\", \"{}…)`", "é".repeat(47));
+        assert!(message.contains(&expected), "{message}");
+
+        let options = ["a".repeat(30), "b".repeat(30)];
+        let (message, _) = failure(async { drop(page.select("country", &options)) }).await;
+        let expected = format!("`select(\"country\", [\"{}\", \"{}…)`", options[0], "b".repeat(24));
+        assert!(message.contains(&expected), "{message}");
+    });
+}
+
+#[test]
 fn assert_no_console_logs_keeps_logs_across_navigation() {
     browse(
         routes(|route| {

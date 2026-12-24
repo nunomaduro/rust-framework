@@ -15,7 +15,7 @@ use super::comparison::{parse_url, query_string_has, query_string_missing};
 use super::driver;
 use super::report::bullets;
 use super::server::BrowserContext;
-use super::steps::{Answer, Kind, Step};
+use super::steps::{Answer, Kind, Step, call};
 use crate::foundation::Application;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -64,21 +64,21 @@ impl Page {
     /// Return the `textContent` of the first element matching `selector`.
     #[track_caller]
     pub fn text(&self, selector: &str) -> impl Future<Output = String> + Send + '_ {
-        self.read_string(format!("text({selector:?})"), "text", json!([selector]))
+        self.read_string(call("text", &[selector]), "text", json!([selector]))
     }
 
     /// Return the value of the input, text area, or select box matching `selector`, or the text that a
     /// `contenteditable` element shows.
     #[track_caller]
     pub fn value(&self, selector: &str) -> impl Future<Output = String> + Send + '_ {
-        self.read_string(format!("value({selector:?})"), "value", json!([selector]))
+        self.read_string(call("value", &[selector]), "value", json!([selector]))
     }
 
     /// Return the attribute `attribute` of the first element matching `selector`, or `None` when
     /// the element doesn't have it.
     #[track_caller]
     pub fn attribute(&self, selector: &str, attribute: &str) -> impl Future<Output = Option<String>> + Send + '_ {
-        let title = format!("attribute({selector:?}, {attribute:?})");
+        let title = call("attribute", &[selector, attribute]);
         let read = self.read(title, "attribute", json!([selector, attribute]), Location::caller());
 
         async move { read.await.as_str().map(str::to_owned) }
@@ -114,7 +114,7 @@ impl Page {
     #[track_caller]
     pub fn script<T: DeserializeOwned>(&self, script: &str) -> impl Future<Output = T> + Send + '_ {
         let location = Location::caller();
-        let title = format!("script({script:?})");
+        let title = call("script", &[script]);
         let source = script.to_owned();
 
         async move {

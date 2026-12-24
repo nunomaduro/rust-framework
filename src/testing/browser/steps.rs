@@ -1,3 +1,4 @@
+use std::fmt::Debug;
 use std::future::{Future, IntoFuture};
 use std::panic::Location;
 use std::pin::Pin;
@@ -10,6 +11,9 @@ use super::comparison::{Comparison, Part};
 use super::page::Page;
 use super::pending_page::PendingPage;
 use crate::foundation::Application;
+use crate::str::Str as _;
+
+const ARGUMENT_LIMIT: usize = 60;
 
 /// Steps queued on a page, from the methods of [`InteractsWithBrowser`](super::InteractsWithBrowser).
 ///
@@ -160,9 +164,19 @@ pub(super) enum Answer {
 }
 
 pub(super) fn call(name: &str, arguments: &[&str]) -> String {
-    let arguments: Vec<String> = arguments.iter().map(|argument| format!("{argument:?}")).collect();
+    let arguments: Vec<String> = arguments.iter().map(argument).collect();
 
     format!("{name}({})", arguments.join(", "))
+}
+
+/// Return `value` as a step's title shows it, cut when it's long.
+pub(super) fn argument(value: impl Debug) -> String {
+    let shown = format!("{value:?}");
+
+    match shown.strip_prefix('"').and_then(|text| text.strip_suffix('"')) {
+        Some(text) => format!("\"{}\"", text.limit_with(ARGUMENT_LIMIT, "…")),
+        None => shown.limit_with(ARGUMENT_LIMIT, "…"),
+    }
 }
 
 /// What [`InteractsWithBrowser`](super::InteractsWithBrowser) needs to queue a step.

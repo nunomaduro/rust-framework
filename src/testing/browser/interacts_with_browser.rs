@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::action::Action;
 use super::comparison::{Comparison, Part};
-use super::steps::{Answer, Kind, Step, Steps, StepsInternals, call};
+use super::steps::{Answer, Kind, Step, Steps, StepsInternals, argument, call};
 use super::values::{IntoField, IntoValues};
 use crate::routing::{HandlerId, RouteHandler};
 use crate::url::RouteParams;
@@ -62,7 +62,7 @@ fn expect_field<P: StepsInternals>(
     field: impl IntoField,
     operation: &'static str,
 ) -> Steps<P::On> {
-    let title = format!("{name}({field:?})");
+    let title = format!("{name}({})", argument(&field));
     let (field, value) = field.into_field();
 
     expect(page, title, operation, json!([field, value]))
@@ -195,7 +195,7 @@ pub trait InteractsWithBrowser: StepsInternals {
     fn assert_count(self, selector: &str, count: usize) -> Steps<Self::On> {
         expect(
             self,
-            format!("assert_count({selector:?}, {count})"),
+            format!("assert_count({}, {count})", argument(selector)),
             "count",
             json!([selector, count]),
         )
@@ -224,7 +224,11 @@ pub trait InteractsWithBrowser: StepsInternals {
 
         then(
             self,
-            format!("assert_script({expression:?}, {expected})"),
+            format!(
+                "assert_script({}, {})",
+                argument(expression),
+                argument(format_args!("{expected}"))
+            ),
             Kind::Script {
                 script: expression.to_owned(),
                 expected,
@@ -544,7 +548,7 @@ pub trait InteractsWithBrowser: StepsInternals {
 
         compare(
             self,
-            format!("assert_route({path:?})"),
+            call("assert_route", &[&path]),
             Part::Path,
             Comparison::Resembles,
             &path,
@@ -650,7 +654,7 @@ pub trait InteractsWithBrowser: StepsInternals {
     fn click_at(self, selector: &str, x: u32, y: u32) -> Steps<Self::On> {
         act(
             self,
-            format!("click_at({selector:?}, {x}, {y})"),
+            format!("click_at({}, {x}, {y})", argument(selector)),
             selector,
             Action::ClickAt(x, y),
         )
@@ -738,7 +742,7 @@ pub trait InteractsWithBrowser: StepsInternals {
 
         act(
             self,
-            format!("type_in_every({field:?}, {value:?}, {delay:?})"),
+            format!("type_in_every({}, {}, {delay:?})", argument(field), argument(value)),
             field,
             Action::TypeSlowly(value.to_owned(), delay),
         )
@@ -775,7 +779,7 @@ pub trait InteractsWithBrowser: StepsInternals {
 
         act(
             self,
-            format!("select({field:?}, {options:?})"),
+            format!("select({}, {})", argument(field), argument(&options)),
             field,
             Action::Select(options),
         )
@@ -793,7 +797,7 @@ pub trait InteractsWithBrowser: StepsInternals {
     /// ```
     #[track_caller]
     fn check(self, field: impl IntoField) -> Steps<Self::On> {
-        let title = format!("check({field:?})");
+        let title = format!("check({})", argument(&field));
         let (field, value) = field.into_field();
 
         act(self, title, &field, Action::Check(value))
@@ -803,7 +807,7 @@ pub trait InteractsWithBrowser: StepsInternals {
     /// does.
     #[track_caller]
     fn uncheck(self, field: impl IntoField) -> Steps<Self::On> {
-        let title = format!("uncheck({field:?})");
+        let title = format!("uncheck({})", argument(&field));
         let (field, value) = field.into_field();
 
         act(self, title, &field, Action::Uncheck(value))
@@ -836,7 +840,7 @@ pub trait InteractsWithBrowser: StepsInternals {
 
         act(
             self,
-            format!("attach({field:?}, {paths:?})"),
+            format!("attach({}, {})", argument(field), argument(&paths)),
             field,
             Action::Attach(paths),
         )
@@ -852,7 +856,7 @@ pub trait InteractsWithBrowser: StepsInternals {
 
         act(
             self,
-            format!("keys({selector:?}, {keys:?})"),
+            format!("keys({}, {})", argument(selector), argument(&keys)),
             selector,
             Action::Keys(keys),
         )
