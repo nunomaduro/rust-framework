@@ -125,7 +125,9 @@ async (name, args) => {
       const found = all(`[${attribute}=${quote(selector)}]${withValue}`);
       if (found.length > 0) return found;
     }
-    return value === null ? byText([document.documentElement], selector, true) : [];
+    if (value !== null) return [];
+    // An element is found by the text it shows, and also by all of its text, such as when it's hidden...
+    return [...new Set([true, false].flatMap((shown) => byText([document.documentElement], selector, true, shown)))];
   };
 
   const describe = (selector, value = null) =>
@@ -212,8 +214,8 @@ async (name, args) => {
   const links = (link) => {
     const selector = 'a, [role=link]';
     if (isCss(link) || link.startsWith('@')) return find(link).filter((element) => call(element, 'matches', selector));
-    const cache = new Map();
-    return all(selector).filter((element) => normalize(textOf(element, cache)) === normalize(link));
+    const [shown, whole] = [new Map(), new Map()];
+    return all(selector).filter((element) => [textOf(element, shown, true), textOf(element, whole)].some((text) => normalize(text) === normalize(link)));
   };
   const untypeable = ['date', 'datetime-local', 'month', 'week', 'time', 'color', 'range'];
   // The browser changes a value that an input can't hold, so try it on a copy...

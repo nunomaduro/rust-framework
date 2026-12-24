@@ -3054,6 +3054,30 @@ fn two_clicks_are_not_a_double_click() {
 }
 
 #[test]
+fn an_element_is_found_by_the_text_it_shows() {
+    browse(
+        html(
+            r##"<a href="#glossary">Glossary<span hidden>Updated</span></a>
+            <button onclick="document.title = 'cleared'"><svg width="9" height="9"><title>Bin</title></svg> Clear basket</button>
+            <button onclick="document.title = 'closed'"><svg width="9" height="9"><title>Close</title></svg></button>
+            <p hidden>Draft</p>"##,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .assert_see_link("Glossary")
+                .click("Glossary")
+                .assert_script("location.hash", "#glossary")
+                .press("Clear basket")
+                .assert_title("cleared")
+                .press("Close")
+                .assert_title("closed")
+                .assert_present("Draft")
+                .await;
+        },
+    );
+}
+
+#[test]
 fn the_text_of_a_label_leaves_out_the_field_it_wraps() {
     browse(
         html(
