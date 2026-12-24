@@ -45,7 +45,9 @@ async (name, args) => {
     throw new Failure(message);
   };
 
-  const normalize = (text) => String(text ?? '').replace(/[\s\u200b]+/g, ' ').trim();
+  // A soft hyphen, a zero-width space, or a direction mark shows nothing, so it doesn't split a word...
+  const unseen = /[\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
+  const normalize = (text) => String(text ?? '').replace(unseen, '').replace(/\s+/g, ' ').trim();
   const skipped = 'head, script, style, noscript, template';
   const isSkipped = (element) => call(element, 'matches', skipped);
   const descendants = (root) => [

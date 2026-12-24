@@ -1591,6 +1591,22 @@ fn a_line_break_a_block_or_a_cell_separates_the_words_around_it() {
 }
 
 #[test]
+fn characters_that_show_nothing_dont_split_a_word() {
+    browse(
+        html(
+            "<p>evalu&shy;ation shelf&zwnj;ful &lrm;C++&lrm; user_&#8203;name &#10084;</p><button>Pay&shy;ment</button>",
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .assert_see("evaluation shelfful C++ user_name")
+                .assert_dont_see("\u{2764}\u{fe0f}")
+                .press("Payment")
+                .await;
+        },
+    );
+}
+
+#[test]
 fn text_assertions_leave_out_hidden_text_inside_a_visible_element() {
     browse(
         html(
