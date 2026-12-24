@@ -18,8 +18,9 @@ const START_SCRIPT: &str = include_str!("start.js");
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
 const LOG_LINES: usize = 10;
 const SHARED_MEMORY_MINIMUM_KB: u64 = 256 * 1024;
-const ARGUMENTS: [&str; 20] = [
+const ARGUMENTS: [&str; 21] = [
     "--remote-debugging-pipe",
+    "--no-sandbox",
     // Keep the clicks and keys that reach a page before it first paints...
     "--allow-pre-commit-input",
     "--window-size=1280,720",
@@ -539,9 +540,6 @@ fn new_profile(directory: &Path, slot: usize) -> PathBuf {
 
 fn environment_arguments() -> Vec<String> {
     let mut arguments = Vec::new();
-    if !allows_sandbox() {
-        arguments.push("--no-sandbox".to_owned());
-    }
     if has_little_shared_memory() {
         arguments.push("--disable-dev-shm-usage".to_owned());
     }
@@ -550,18 +548,6 @@ fn environment_arguments() -> Vec<String> {
     arguments.extend(configured.split_whitespace().map(str::to_owned));
 
     arguments
-}
-
-fn allows_sandbox() -> bool {
-    let contains = |path: &str, words: &[&str]| {
-        std::fs::read_to_string(path).is_ok_and(|contents| words.iter().any(|word| contents.contains(word)))
-    };
-
-    std::env::var_os("CI").is_none()
-        && !Path::new("/.dockerenv").exists()
-        && !Path::new("/run/.containerenv").exists()
-        && !contains("/proc/1/cgroup", &["docker", "kubepods", "lxc"])
-        && !contains("/proc/self/status", &["\nUid:\t0\t"])
 }
 
 /// Return whether tabs could fill `/dev/shm` and crash, as in a Docker container, where it has 64 MB.
