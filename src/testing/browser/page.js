@@ -399,8 +399,18 @@ async (name, args) => {
     return [middle(call(element, 'getBoundingClientRect')), ...lines].find((point) => reaches(element, point)) ?? null;
   };
   // Leave the scroll alone when a click already reaches the element...
-  const reveal = (element) => {
-    if (hitPoint(element) === null) call(element, 'scrollIntoView', { block: 'center', inline: 'center', behavior: 'instant' });
+  const reveal = (element, position) => {
+    if (hitPoint(element, position) !== null) return;
+    if (!position) return call(element, 'scrollIntoView', { block: 'center', inline: 'center', behavior: 'instant' });
+    // Only the element as a whole can scroll into view, so scroll every box around it to the position...
+    const scrollTo = (around, [centerX, centerY]) => {
+      const [x, y] = pointIn(element, position);
+      around.scrollBy({ left: x - centerX, top: y - centerY, behavior: 'instant' });
+    };
+    for (let around = parentOf(element); around !== null; around = parentOf(around)) {
+      if (around !== document.body && around !== document.documentElement) scrollTo(around, middle(call(around, 'getBoundingClientRect')));
+    }
+    scrollTo(window, [window.innerWidth / 2, window.innerHeight / 2]);
   };
   // A hidden tab may never run an animation frame...
   const nextFrame = () =>
@@ -421,7 +431,7 @@ async (name, args) => {
   const steadyPoint = async (selector, position) => {
     for (let frame = 0; ; frame++) {
       const element = latest(selector);
-      if (!position) reveal(element);
+      reveal(element, position);
       const before = hitPoint(element, position);
       await nextFrame();
       const after = hitPoint(latest(selector), position);

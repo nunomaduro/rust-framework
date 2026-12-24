@@ -367,11 +367,6 @@ impl Driver {
     }
 
     pub(super) async fn click_at(&self, element: &str, x: u32, y: u32) -> Result<(), Failure> {
-        let spot = json!({
-            "objectId": self.handle(element).await?,
-            "rect": { "x": x, "y": y, "width": 1, "height": 1 },
-        });
-        self.call(&self.tab()?, "DOM.scrollIntoViewIfNeeded", &spot).await?;
         let point = self.page("aim", &json!([element, [x, y]])).await?;
 
         self.click_point(coordinates(&point), "left").await

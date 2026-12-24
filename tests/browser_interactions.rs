@@ -2054,6 +2054,24 @@ fn may_click_at_a_position_in_an_element_larger_than_the_window() {
 }
 
 #[test]
+fn a_click_at_a_position_scrolls_it_out_from_under_a_fixed_bar() {
+    browse(
+        html(
+            r#"<nav style="position: fixed; top: 0; left: 0; right: 0; height: 60px; background: #fff">Tabs</nav>
+            <div id="box" style="height: 300px; margin-top: 100px" onclick="this.textContent = `${event.offsetX}, ${event.offsetY}`"></div>
+            <div style="height: 2000px"></div>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .execute("scrollTo(0, 100)")
+                .click_at("#box", 10, 20)
+                .assert_see_in("#box", "10, 20")
+                .await;
+        },
+    );
+}
+
+#[test]
 fn a_click_at_a_position_outside_the_element_fails() {
     browse(html(MAP), async |app: Application| {
         let page = app.visit("/").await;
