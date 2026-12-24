@@ -690,6 +690,44 @@ fn may_check_and_assert_one_field_of_a_group_by_its_value() {
 }
 
 #[test]
+fn a_value_narrows_every_part_of_a_selector_list() {
+    browse(
+        html(
+            r#"<input type="checkbox" name="taxes" value="vat" checked>
+            <input type="checkbox" name="taxes" value="city">
+            <input type="checkbox" name="fees" value="late">"#,
+        ),
+        async |app: Application| {
+            let list = "[name=taxes], [name=fees]";
+            let page = app
+                .visit("/")
+                .assert_not_checked((list, "city"))
+                .check((list, "city"))
+                .check((list, "late"))
+                .uncheck((list, "vat"))
+                .assert_checked("[value=city]")
+                .assert_checked("[value=late]")
+                .assert_not_checked("[value=vat]")
+                .await;
+
+            for (steps, expected) in [
+                (
+                    page.assert_checked((list, "other")),
+                    "no element matches `[name=taxes], [name=fees]` with the value `other`",
+                ),
+                (
+                    page.check(("[name=taxes], [name=", "city")),
+                    "`[name=taxes], [name=` isn't a valid CSS selector",
+                ),
+            ] {
+                let (message, _) = failure(steps).await;
+                assert!(message.contains(expected), "{message}");
+            }
+        },
+    );
+}
+
+#[test]
 fn a_failed_assertion_names_the_value_of_the_field() {
     browse(html(GROUPS), async |app: Application| {
         let page = app.visit("/").await;

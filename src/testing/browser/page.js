@@ -115,7 +115,8 @@ async (name, args) => {
 
   const find = (selector, value = null) => {
     const withValue = value === null ? '' : `[value=${quote(value)}]`;
-    if (isCss(selector)) return all(selector + withValue);
+    // A value added to the end of a selector list would narrow only its last part...
+    if (isCss(selector)) return all(selector).filter((element) => value === null || call(element, 'getAttribute', 'value') === value);
     if (selector.startsWith('@')) {
       const id = quote(selector.replaceAll('@', ''));
       return all(`[data-testid=${id}]${withValue}, [data-test=${id}]${withValue}`);
