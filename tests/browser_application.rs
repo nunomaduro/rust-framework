@@ -1,6 +1,8 @@
+use std::fs::File;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use laravel::Application;
 use laravel::auth::{self, Auth, Authenticatable, Authenticate, Authenticated, RememberToken, UserProvider};
@@ -728,6 +730,41 @@ fn a_failed_step_reports_the_step_and_the_page_after_five_seconds() {
             );
         },
     );
+}
+
+#[test]
+fn each_project_keeps_its_own_screenshots_for_a_week() {
+    let screenshot_of = |project: &TempDir| {
+        let mut screenshot = PathBuf::new();
+        let app = Application::configure().for_testing(project).create();
+        browse(app, async |app: Application| {
+            let page = app.visit("/").await;
+            let (message, _) = failure(page.execute("Promise.reject()")).await;
+            let path = message.lines().find_map(|line| line.strip_prefix("Screenshot: "));
+            screenshot = path.unwrap_or_else(|| panic!("no screenshot in {message}")).into();
+        });
+
+        screenshot
+    };
+
+    let (blog, shop) = (TempDir::new("blog"), TempDir::new("shop"));
+    let (first, second) = (screenshot_of(&blog), screenshot_of(&shop));
+    assert_ne!(first, second);
+    assert_eq!(first.file_name(), second.file_name());
+
+    let directory = first.parent().unwrap();
+    for (name, days) in [("recent.png", 6), ("old.png", 8)] {
+        let file = File::create(directory.join(name)).unwrap();
+        file.set_modified(SystemTime::now() - Duration::from_hours(24 * days))
+            .unwrap();
+    }
+    assert_eq!(screenshot_of(&blog), first);
+    assert!(first.exists() && second.exists());
+    assert!(directory.join("recent.png").exists());
+    assert!(!directory.join("old.png").exists());
+
+    std::fs::remove_dir_all(directory).unwrap();
+    std::fs::remove_dir_all(second.parent().unwrap()).unwrap();
 }
 
 #[test]

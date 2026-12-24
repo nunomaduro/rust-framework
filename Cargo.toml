@@ -180,6 +180,7 @@ inventory.workspace = true
 jiff.workspace = true
 laravel-vite-rust.workspace = true
 log.workspace = true
+md-5.workspace = true
 minijinja = { workspace = true, optional = true }
 opentelemetry = { workspace = true, optional = true }
 opentelemetry-otlp = { workspace = true, optional = true }

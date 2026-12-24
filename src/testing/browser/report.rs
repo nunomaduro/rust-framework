@@ -1,12 +1,17 @@
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::panic::Location;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use md5::{Digest as _, Md5};
 
 use super::chrome::Failure;
 use super::driver;
 use super::executable::flag;
 use super::page::Page;
+
+const SCREENSHOT_LIFETIME: Duration = Duration::from_hours(7 * 24);
 
 /// Read the title from the prototype, since an element named `title` hides the document's own.
 const PAGE: &str = "({ url: location.href, title: Reflect.get(Document.prototype, 'title', document) })";
@@ -66,7 +71,9 @@ impl Page {
             return report;
         }
 
-        let screenshot = screenshot_path();
+        let directory = screenshot_directory(&self.application.config().app.base_path);
+        remove_old_screenshots(&directory);
+        let screenshot = screenshot_path(&directory);
         if driver.screenshot(&screenshot).await.is_ok() {
             let _ = write!(report, "\nScreenshot: {}", screenshot.display());
         }
@@ -83,13 +90,34 @@ pub(super) fn bullets(items: &[String]) -> String {
     })
 }
 
-fn screenshot_path() -> PathBuf {
-    let directory = super::directory().join("screenshots");
-    let _ = std::fs::create_dir_all(&directory);
+/// Return the directory of the project's own screenshots, since every project shares the browser tests' directory.
+fn screenshot_directory(project: &Path) -> PathBuf {
+    let project = std::path::absolute(project).unwrap_or_else(|_| project.to_owned());
+    let hash = hex::encode(Md5::digest(project.as_os_str().as_encoded_bytes()));
+
+    super::directory().join("screenshots").join(hash)
+}
+
+fn screenshot_path(directory: &Path) -> PathBuf {
+    let _ = std::fs::create_dir_all(directory);
     let name = std::thread::current()
         .name()
         .unwrap_or("browser-test")
         .replace(|character: char| !character.is_alphanumeric() && character != '_', "-");
 
     directory.join(format!("{name}.png"))
+}
+
+fn remove_old_screenshots(directory: &Path) {
+    for file in std::fs::read_dir(directory).into_iter().flatten().flatten() {
+        let age = file
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .map(|modified| modified.elapsed());
+        let is_old = matches!(age, Ok(Ok(age)) if age > SCREENSHOT_LIFETIME);
+
+        if is_old && file.path().extension().is_some_and(|extension| extension == "png") {
+            let _ = std::fs::remove_file(file.path());
+        }
+    }
 }
