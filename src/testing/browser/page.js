@@ -558,7 +558,9 @@ async (name, args) => {
     url: () => location.href,
     title: () => read(document, 'title'),
     content: () =>
-      (document.doctype ? new XMLSerializer().serializeToString(document.doctype) : '') + document.documentElement.outerHTML,
+      [...read(document, 'childNodes')]
+        .map((node) => (node === document.documentElement ? read(node, 'outerHTML') : new XMLSerializer().serializeToString(node)))
+        .join(''),
     isRichText: (selector) => isRichText(first(selector)),
     caretToEnd: (selector) => {
       const element = first(selector);

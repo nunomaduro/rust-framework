@@ -979,6 +979,21 @@ fn assert_button_enabled_waits_for_a_button_that_a_script_enables() {
 }
 
 #[test]
+fn the_page_source_has_the_comments_around_the_html_element() {
+    let app = routes(|route| {
+        route.get("/", || async {
+            Html("<!DOCTYPE html><!-- Built from 4f9a2c1 --><html><body>Docs</body></html><!-- Served by web-2 -->")
+        });
+    });
+    browse(app, async |app: Application| {
+        app.visit("/")
+            .assert_source_has("<!DOCTYPE html><!-- Built from 4f9a2c1 --><html>")
+            .assert_source_has("</html><!-- Served by web-2 -->")
+            .await;
+    });
+}
+
+#[test]
 fn a_step_leaves_no_mark_on_its_element() {
     const BUTTON: &str = r#"<button type="button" onclick="document.title = this.outerHTML">Toggle</button>"#;
 
