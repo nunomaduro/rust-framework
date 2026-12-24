@@ -329,3 +329,30 @@ fn pages_have_the_same_time_zone_language_and_color_scheme_on_every_machine() {
             .await;
     });
 }
+
+#[test]
+fn a_visit_in_dark_mode_is_dark_from_its_first_load_and_in_new_tabs() {
+    let app = html(
+        r#"<script>const loadedDark = matchMedia('(prefers-color-scheme: dark)').matches;</script>
+        <button onclick="window.open('/')">Open</button>
+        <a href="/" target="_blank" rel="noopener">Link</a>"#,
+    );
+    browse(app, async |app: Application| {
+        let dark = app.visit("/").in_dark_mode().assert_script("loadedDark", true).await;
+        let light = app.visit("/").assert_script("loadedDark", false).await;
+
+        dark.press("Open")
+            .assert_tab_count(2)
+            .assert_script("loadedDark", true)
+            .switch_to_tab(0)
+            .click("Link")
+            .assert_tab_count(3)
+            .assert_script("loadedDark", true)
+            .await;
+        light
+            .press("Open")
+            .assert_tab_count(2)
+            .assert_script("loadedDark", false)
+            .await;
+    });
+}

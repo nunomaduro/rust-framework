@@ -66,6 +66,10 @@ pub(super) fn network(is_offline: bool) -> Value {
     json!({ "offline": is_offline, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1 })
 }
 
+pub(super) fn color_scheme(is_dark: bool) -> Value {
+    json!({ "features": [{ "name": "prefers-color-scheme", "value": if is_dark { "dark" } else { "light" } }] })
+}
+
 pub(super) fn is_unanswered(failure: &str) -> bool {
     failure == TAB_CRASHED || failure.starts_with(QUIT) || failure.starts_with(UNANSWERED)
 }
@@ -404,10 +408,7 @@ impl Chrome {
             ("Emulation.setFocusEmulationEnabled", json!({ "enabled": true })),
             // Chrome ignores `TZ` on Windows...
             ("Emulation.setTimezoneOverride", json!({ "timezoneId": "UTC" })),
-            (
-                "Emulation.setEmulatedMedia",
-                json!({ "features": [{ "name": "prefers-color-scheme", "value": "light" }] }),
-            ),
+            ("Emulation.setEmulatedMedia", color_scheme(visit.is_dark())),
             ("Runtime.runIfWaitingForDebugger", json!({})),
         ] {
             self.notify(Some(session), method, &params);

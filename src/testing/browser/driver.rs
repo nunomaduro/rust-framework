@@ -7,7 +7,7 @@ use base64::Engine as _;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
-use super::chrome::{Chrome, Failure, TAB_CLOSED, TAB_CRASHED, is_unanswered, network};
+use super::chrome::{Chrome, Failure, TAB_CLOSED, TAB_CRASHED, color_scheme, is_unanswered, network};
 use super::executable::Executable;
 use super::keyboard::{self, Key};
 use super::visit::{Dialog, Tab, Visit, thrown};
@@ -263,6 +263,14 @@ impl Driver {
         let _ = self.chrome.call(None, "Browser.setContentsSize", &size).await;
 
         Ok(())
+    }
+
+    pub(super) async fn set_dark_mode(&self) -> Result<(), Failure> {
+        self.visit.set_dark();
+
+        self.call(&self.tab()?, "Emulation.setEmulatedMedia", &color_scheme(true))
+            .await
+            .map(drop)
     }
 
     pub(super) async fn set_offline(&self, is_offline: bool) -> Result<(), Failure> {

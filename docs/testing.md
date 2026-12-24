@@ -1258,6 +1258,17 @@ app.visit("/").cookie("theme", "dark").assert_see("Dark mode").await;
 
 The browser sends the cookie to the host you visit. If your application sets `SESSION_DOMAIN`, the browser sends it to that domain and its subdomains, like the cookies your application sets itself.
 
+<a name="browser-dark-mode"></a>
+#### Dark mode
+
+Pages open in light mode. To visit a page in dark mode, call `in_dark_mode`, and your `prefers-color-scheme: dark` styles apply from the first load:
+
+```rust
+app.visit("/").in_dark_mode().assert_see("Switch to light mode").await;
+```
+
+The tabs that the visit opens are dark too.
+
 <a name="finding-elements"></a>
 ### Finding elements
 

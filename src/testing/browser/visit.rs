@@ -56,6 +56,7 @@ struct State {
     current: String,
     size: Option<Value>,
     is_offline: bool,
+    is_dark: bool,
     console: Vec<String>,
     errors: Vec<String>,
 }
@@ -93,6 +94,14 @@ impl Visit {
 
     pub(super) fn set_offline(&self, is_offline: bool) {
         self.state().is_offline = is_offline;
+    }
+
+    pub(super) fn is_dark(&self) -> bool {
+        self.state().is_dark
+    }
+
+    pub(super) fn set_dark(&self) {
+        self.state().is_dark = true;
     }
 
     pub(super) fn console(&self) -> Vec<String> {

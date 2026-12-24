@@ -14,7 +14,7 @@ use crate::foundation::Application;
 
 /// A page to visit, from [`Application::visit`].
 ///
-/// Its own methods sign in a user or add cookies for this visit only. The steps of
+/// Its own methods set up this visit only, such as signing in a user or adding cookies. The steps of
 /// [`InteractsWithBrowser`](super::InteractsWithBrowser) chain after them. Awaiting the chain opens
 /// the page, runs the steps, and returns the [`Page`]:
 ///
@@ -31,6 +31,7 @@ pub struct PendingPage {
     host: Option<Host>,
     login: Option<Map<String, Value>>,
     cookies: Vec<(String, String)>,
+    is_dark: bool,
     unrun: Unrun,
 }
 
@@ -52,6 +53,7 @@ impl PendingPage {
             host: None,
             login: None,
             cookies: Vec::new(),
+            is_dark: false,
             unrun: Unrun::new(call("visit", &[url]), Location::caller()),
         }
     }
@@ -116,6 +118,21 @@ impl PendingPage {
         self
     }
 
+    /// Visit the page in dark mode, so `prefers-color-scheme: dark` matches from the first load.
+    ///
+    /// Tabs that open later in the visit are dark too. Other visits stay in light mode.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::prelude::*;
+    /// # async fn test(app: Application) {
+    /// app.visit("/").in_dark_mode().assert_see("Switch to light mode").await;
+    /// # }
+    /// ```
+    pub fn in_dark_mode(mut self) -> Self {
+        self.is_dark = true;
+        self
+    }
+
     pub(super) async fn open(mut self) -> Page {
         let (title, location) = self.unrun.start();
 
@@ -142,6 +159,11 @@ impl PendingPage {
             if let Err(failure) = page.context.cookie(name, value, &url, domain.as_deref()).await {
                 page.fail(&title, location, failure).await;
             }
+        }
+        if self.is_dark
+            && let Err(failure) = page.context.driver.set_dark_mode().await
+        {
+            page.fail(&title, location, failure).await;
         }
         if let Err(failure) = page.context.driver.open(&url).await {
             page.fail(&title, location, failure).await;
