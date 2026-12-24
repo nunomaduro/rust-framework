@@ -649,6 +649,25 @@ fn may_fail_when_asserting_no_radio_is_selected_but_one_is() {
     });
 }
 
+#[test]
+fn asserting_no_radio_is_selected_fails_when_none_of_the_matches_is_a_radio_button() {
+    browse(
+        html(
+            r#"<fieldset id="terms"><input type="radio" name="terms" value="net30" checked></fieldset>
+            <h2>Express</h2><label>Express <input type="radio" name="shipping"></label>"#,
+        ),
+        async |app: Application| {
+            let page = app.visit("/").assert_radio_not_selected("Express").await;
+            let (message, _) = failure(page.assert_radio_not_selected("terms")).await;
+
+            assert!(
+                message.contains("`terms` isn't a checkbox or radio button"),
+                "{message}"
+            );
+        },
+    );
+}
+
 const GROUPS: &str = r#"<input type="checkbox" name="roles[]" value="admin" checked>
     <input type="checkbox" name="roles[]" value="editor"><input type="checkbox" name="roles[]" value="author" id="author">
     <input type="radio" name="size" value="small" checked><input type="radio" name="size" value="large">

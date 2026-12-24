@@ -343,10 +343,11 @@ async (name, args) => {
   const isBox = (element) => element instanceof HTMLInputElement && ['checkbox', 'radio'].includes(element.type);
   const isChecked = (element) =>
     isBox(element) ? element.checked : hasCheckedRole(element) && call(element, 'getAttribute', 'aria-checked') === 'true';
-  const checkable = (selector, value) => {
-    const element = field(selector, value);
-    return isBox(element) || hasCheckedRole(element) ? element : fail(`${describe(selector, value)} isn't a checkbox or radio button`);
+  const checkableIn = (elements, selector, value) => {
+    const found = elements.filter((element) => isBox(element) || hasCheckedRole(element));
+    return found.length > 0 ? found : fail(`${describe(selector, value)} isn't a checkbox or radio button`);
   };
+  const checkable = (selector, value) => checkableIn([field(selector, value)], selector, value)[0];
 
   const mark = (element, keep) => {
     if (!keep) all('[data-laravel-browser]').forEach((marked) => call(marked, 'removeAttribute', 'data-laravel-browser'));
@@ -521,7 +522,7 @@ async (name, args) => {
       check(isChecked(field(selector, value)), `expected the radio button ${describe(selector, value)} to be selected, but it isn't`),
     radioNotSelected: (field, value) =>
       check(
-        !matching(field, value).map(controlOf).some(isChecked),
+        !checkableIn(matching(field, value).map(controlOf), field, value).some(isChecked),
         value === null
           ? `expected no radio button in ${describe(field)} to be selected, but one is`
           : `expected the radio button ${describe(field, value)} not to be selected, but it is`,
