@@ -2,6 +2,7 @@ use std::time::{Duration, Instant};
 
 use laravel::Application;
 use laravel::axum::response::Html;
+use laravel::http::{Redirect, StatusCode};
 use laravel::testing::InteractsWithBrowser;
 use laravel::time::ToSpan;
 use serde_json::{Value, json};
@@ -1279,6 +1280,50 @@ fn a_click_on_a_link_to_an_attachment_does_not_wait_for_a_page() {
             started.elapsed()
         );
         page.assert_path_is("/").await;
+    });
+}
+
+fn pageless() -> Application {
+    routes(|route| {
+        route.get("/", || async {
+            Html(
+                r#"<a href="/ping">Ping</a> <a href="/reset">Reset</a> <a href="/support">Write to support</a>
+                <a href="mailto:support@example.test">Write to us</a> <a href="tel:+15550100">Call us</a>
+                <a href="desk://tickets/1">Open the desk</a>
+                <form action="/ping"><button>Acknowledge</button></form>
+                <button id="count" onclick="this.textContent = 'Clicked ' + (++this.dataset.clicks)" data-clicks="0">Count</button>"#,
+            )
+        });
+        route.get("/ping", || async { StatusCode::NO_CONTENT });
+        route.get("/reset", || async { StatusCode::RESET_CONTENT });
+        route.get("/support", || async { Redirect::to("mailto:support@example.test") });
+    })
+}
+
+#[test]
+fn a_click_on_a_link_that_opens_no_page_does_not_wait_for_one() {
+    browse(pageless(), async |app: Application| {
+        let page = app.visit("/").await;
+        for link in [
+            "Ping",
+            "Reset",
+            "Acknowledge",
+            "Write to support",
+            "Write to us",
+            "Call us",
+            "Open the desk",
+        ] {
+            let started = Instant::now();
+            page.click(link).click("#count").await;
+
+            assert!(
+                started.elapsed() < Duration::from_secs(3),
+                "`{link}` took {:?}",
+                started.elapsed()
+            );
+        }
+
+        page.assert_path_is("/").assert_see("Clicked 7").await;
     });
 }
 

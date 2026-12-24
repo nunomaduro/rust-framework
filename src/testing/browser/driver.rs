@@ -57,10 +57,7 @@ impl Driver {
         };
 
         driver
-            .browser(
-                "Browser.setDownloadBehavior",
-                json!({ "behavior": "deny", "eventsEnabled": true }),
-            )
+            .browser("Browser.setDownloadBehavior", json!({ "behavior": "deny" }))
             .await?;
         driver
             .browser("Target.createTarget", json!({ "url": "about:blank" }))
@@ -490,11 +487,12 @@ impl Driver {
         }
     }
 
-    pub(super) fn has_downloaded_since(&self, since: f64) -> bool {
+    /// Return whether Chrome dropped the tab's navigation, which the page saw begin at `since`.
+    pub(super) fn has_dropped_navigation_since(&self, since: f64) -> bool {
         self.visit
             .current()
-            .and_then(|tab| tab.downloaded_at)
-            .is_some_and(|downloaded_at| downloaded_at >= since)
+            .and_then(|tab| tab.dropped_at)
+            .is_some_and(|dropped_at| dropped_at >= since)
     }
 
     pub(super) async fn execute(&self, source: &str) -> Result<(), Failure> {

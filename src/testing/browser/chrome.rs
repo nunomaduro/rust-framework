@@ -325,12 +325,6 @@ impl Chrome {
                 self.notify(params["sessionId"].as_str(), "Network.enable", &json!({}));
             }
             (None, Some("Target.detachedFromTarget")) => self.detach(params),
-            (None, Some("Browser.downloadWillBegin")) => {
-                let visits: Vec<_> = self.connection().visits.values().cloned().collect();
-                for visit in visits {
-                    visit.download_began(params);
-                }
-            }
             (Some(session), Some(event)) => {
                 let visit = self.connection().sessions.get(session).cloned();
                 let Some(visit) = visit else {

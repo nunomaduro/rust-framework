@@ -465,8 +465,8 @@ impl Page {
             let Some(since) = pending.as_f64() else {
                 return Ok(());
             };
-            if driver.has_downloaded_since(since) {
-                return driver.page("downloaded", &args).await.map(drop);
+            if driver.has_dropped_navigation_since(since) {
+                return driver.page("dropped", &args).await.map(drop);
             }
 
             Err("the page is still navigating".to_owned())

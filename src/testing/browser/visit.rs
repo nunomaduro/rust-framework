@@ -29,7 +29,10 @@ pub(super) struct Tab {
     loaded: String,
     pub(super) dialog: Option<Dialog>,
     pub(super) has_crashed: bool,
-    pub(super) downloaded_at: Option<f64>,
+    /// The ID of the request for the tab's next document.
+    navigation: String,
+    /// When Chrome dropped that request without opening a page, in milliseconds since the Unix epoch.
+    pub(super) dropped_at: Option<f64>,
     /// The URLs of the requests that haven't finished, by their IDs.
     pub(super) requests: HashMap<String, String>,
     pub(super) requested_at: Option<Instant>,
@@ -143,18 +146,6 @@ impl Visit {
         self.changed.notify_waiters();
     }
 
-    pub(super) fn download_began(&self, params: &Value) {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-
-        let mut state = self.state();
-        if let Some(tab) = state.tabs.iter_mut().find(|tab| tab.id == params["frameId"]) {
-            tab.downloaded_at = Some(now.as_secs_f64() * 1000.0);
-        }
-        drop(state);
-
-        self.changed.notify_waiters();
-    }
-
     /// Record what a tab did, and return whether it opened a dialog that the driver closes by itself.
     pub(super) fn receive(&self, session: &str, event: &str, params: &Value) -> bool {
         let mut closes_dialog = false;
@@ -200,16 +191,22 @@ impl Visit {
             }
             // An event stream stays open, and Chrome never says that a worker's script, which has no loader, ended...
             "Network.requestWillBeSent" if params["type"] != "EventSource" && params["loaderId"] != "" => {
-                tab.requests
-                    .insert(text(&params["requestId"]), text(&params["request"]["url"]));
+                let id = text(&params["requestId"]);
+                if params["type"] == "Document" && params["frameId"] == tab.id.as_str() {
+                    tab.navigation.clone_from(&id);
+                    tab.dropped_at = None;
+                }
+                tab.requests.insert(id, text(&params["request"]["url"]));
                 tab.requested_at = Some(Instant::now());
             }
             "Network.loadingFinished" | "Network.loadingFailed" => {
-                if tab
-                    .requests
-                    .remove(params["requestId"].as_str().unwrap_or_default())
-                    .is_some()
-                {
+                let id = params["requestId"].as_str().unwrap_or_default();
+                // Chrome cancels the request of a navigation that opens no page, such as a download or a `204`...
+                if params["canceled"] == true && tab.navigation == id {
+                    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+                    tab.dropped_at = Some(now.as_secs_f64() * 1000.0);
+                }
+                if tab.requests.remove(id).is_some() {
                     tab.requested_at = Some(Instant::now());
                 }
             }

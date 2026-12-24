@@ -11,7 +11,7 @@ async (name, args) => {
   const read = (node, property) => Reflect.get(Object.getPrototypeOf(node), property, node);
   const call = (node, method, ...args) => read(node, method).apply(node, args);
 
-  // Only a navigation within the page settles, so any other keeps the flag until the page is replaced...
+  // Only a navigation within the page settles, so any other keeps the flag until the page is replaced or the driver sees it dropped...
   const state = (window.__laravelBrowser ??= (() => {
     const state = { navigating: false, since: 0, left: null, held: null, marks: 0 };
     // A link with a bare `download` attribute has a download request of `""`...
@@ -354,7 +354,7 @@ async (name, args) => {
       checkReady();
       return state.navigating ? state.since : null;
     },
-    downloaded: () => {
+    dropped: () => {
       state.navigating = false;
       return null;
     },
