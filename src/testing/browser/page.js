@@ -394,7 +394,7 @@ async (name, args) => {
       state.held = first(selector);
       return null;
     },
-    // Return whether the value is set, or false when the driver has to type it into the emptied field...
+    // Return whether the value is set, or false when the driver has to type it over the selected contents...
     setValue: (selector, value) => {
       const element = first(selector);
       const type = element instanceof HTMLInputElement ? HTMLInputElement : element instanceof HTMLTextAreaElement ? HTMLTextAreaElement : null;
@@ -405,14 +405,12 @@ async (name, args) => {
       element.focus();
       if (type === null) {
         getSelection().selectAllChildren(element);
+        if (value !== '') return false;
         document.execCommand('delete');
-        return false;
+        return true;
       }
       if (value !== '' && !untypeable.includes(element.type)) {
-        // React ignores this event, since its own setter saw the value, and sees only what's typed next...
         element.select();
-        element.value = '';
-        element.dispatchEvent(new Event('input', { bubbles: true }));
         return false;
       }
       // Skip the setter that React puts on the field, so React sees the change...

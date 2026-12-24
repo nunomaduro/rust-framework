@@ -2568,18 +2568,19 @@ fn a_chord_presses_and_releases_its_modifiers_around_its_key() {
 }
 
 #[test]
-fn filling_a_field_clears_it_before_it_types() {
+fn filling_a_field_replaces_its_value_without_emptying_it_first() {
     browse(
         html(
-            r#"<input id="input" value="old"><script>
+            r#"<input id="input" value="old"><div id="editor" contenteditable><p>old</p></div><script>
                 window.values = [];
-                input.addEventListener('input', () => values.push(input.value));
+                document.addEventListener('input', ({ target }) => values.push(target.value ?? target.textContent));
             </script>"#,
         ),
         async |app: Application| {
             app.visit("/")
                 .fill("#input", "new")
-                .assert_script("values", ["", "new"])
+                .fill("#editor", "newer")
+                .assert_script("values", ["new", "newer"])
                 .await;
         },
     );
