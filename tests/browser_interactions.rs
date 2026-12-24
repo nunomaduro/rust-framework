@@ -2362,6 +2362,27 @@ fn may_send_named_keys_chords_and_characters_to_an_element() {
 }
 
 #[test]
+fn a_character_without_a_key_goes_to_the_focused_element() {
+    browse(
+        html(
+            r#"<input id="name" value="abc"><div id="cell" tabindex="0">Cell</div><script>
+                window.events = [];
+                for (const type of ['keydown', 'keyup']) cell.addEventListener(type, ({ key }) => events.push(`${type} ${key}`));
+            </script>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .keys("#name", "End")
+                .keys("#cell", ["é", "🎉"])
+                .assert_script("events", ["keydown é", "keyup é", "keydown 🎉", "keyup 🎉"])
+                .assert_focused("#cell")
+                .assert_value("#name", "abc")
+                .await;
+        },
+    );
+}
+
+#[test]
 fn may_not_select_a_disabled_option() {
     browse(
         html(

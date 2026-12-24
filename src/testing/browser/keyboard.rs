@@ -147,7 +147,7 @@ impl Key {
         match self.name.as_str() {
             "Enter" => Some("\r"),
             "Tab" => Some("\t"),
-            name if name.len() == 1 => Some(name),
+            name if name.chars().count() == 1 => Some(name),
             _ => None,
         }
     }
@@ -229,10 +229,15 @@ pub(super) fn press(key: &str, mut held: u8) -> Result<Vec<(&'static str, Value)
 
     match Key::find(rest, modifiers & SHIFT != 0) {
         Some(pressed) => keys.push(pressed),
-        // No key types a character such as `é`, so insert it as text...
-        None if keys.is_empty() && rest.chars().count() == 1 => {
+        None if keys.is_empty() && matches!(rest, "\n" | "\r" | "\t") => {
             return Ok(vec![("Input.insertText", json!({ "text": rest }))]);
         }
+        // No key of a US keyboard types a character such as `é`, so its events have no code...
+        None if keys.is_empty() && rest.chars().count() == 1 => keys.push(Key {
+            name: rest.to_owned(),
+            code: String::new(),
+            key_code: 0,
+        }),
         None => return Err(unknown(key)),
     }
 
