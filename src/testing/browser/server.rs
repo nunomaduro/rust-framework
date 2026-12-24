@@ -161,6 +161,19 @@ impl Served {
         mut request: http::Request<Body>,
         session_cookie: String,
     ) -> Response {
+        // The session keeps the user from here on, so logging out works...
+        let is_secure = request.uri().scheme_str() == Some("https");
+        let has_session = request
+            .headers()
+            .get_all(header::COOKIE)
+            .iter()
+            .filter_map(|cookies| cookies.to_str().ok())
+            .flat_map(|cookies| cookies.split("; "))
+            .any(|cookie| cookie.starts_with(&session_cookie));
+        if has_session {
+            *self.login() = None;
+        }
+
         let extensions = request.extensions_mut();
         extensions.insert(self.reports.clone());
         // The debug page shows source code, so an assertion could find its own text there...
@@ -186,12 +199,13 @@ impl Served {
             self.reports().push(Arc::clone(&handled.error));
         }
 
-        // The session keeps the user from here on, so logging out works...
+        // The browser drops a `Secure` cookie of an HTTP page, such as one that redirects to HTTPS...
         let started = response
             .headers()
             .get_all(header::SET_COOKIE)
             .iter()
-            .any(|value| value.as_bytes().starts_with(session_cookie.as_bytes()));
+            .filter_map(|cookie| cookie.to_str().ok())
+            .any(|cookie| cookie.starts_with(&session_cookie) && (is_secure || !cookie.contains("; Secure")));
         if started && logs_in {
             *self.login() = None;
         }

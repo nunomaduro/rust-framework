@@ -388,6 +388,39 @@ fn acting_as_signs_the_user_in_to_the_first_host_unless_hosts_share_the_session(
 }
 
 #[test]
+fn acting_as_survives_a_redirect_from_http_to_https() {
+    let app = configure()
+        .with_envs([("APP_URL", "https://shop.test")])
+        .with_services(|services| {
+            services.instance(Users(Mutex::new(vec![taylor()])));
+        })
+        .with_auth(|auth, _| {
+            auth.session::<Users>().discover(env!("CARGO_CRATE_NAME"));
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.get("/", || async { Redirect::to("https://shop.test/dashboard") });
+                route.get("/login", show_login);
+                route.get("/dashboard", dashboard).middleware(Authenticate);
+                route.post("/logout", logout);
+                route.get("/goodbye", || async { Html("<p>Goodbye</p>") });
+            });
+        })
+        .create();
+    browse(app, async |app: Application| {
+        app.visit("http://shop.test/")
+            .acting_as(&taylor())
+            .assert_url_is("https://shop.test/dashboard")
+            .assert_see("Hello, taylor@laravel.com")
+            .press("Log out")
+            .assert_path_is("/goodbye")
+            .navigate("/dashboard")
+            .assert_path_is("/login")
+            .await;
+    });
+}
+
+#[test]
 fn two_visits_stay_apart_on_every_host() {
     let abigail = User {
         id: 2,
