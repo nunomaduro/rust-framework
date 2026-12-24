@@ -1623,6 +1623,27 @@ fn text_is_found_by_its_letters_whatever_their_case_or_form() {
 }
 
 #[test]
+fn text_that_the_browser_draws_something_else_for_is_not_seen() {
+    browse(
+        html(
+            r#"<canvas>Sales by day</canvas><video>No video</video><progress>Half done</progress>
+            <label>Bio <textarea>First words</textarea></label>
+            <select size="2"><option>This week</option><option>Right now</option></select>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .assert_dont_see("Sales by day")
+                .assert_dont_see("No video")
+                .assert_dont_see("Half done")
+                .assert_see("Right now")
+                .fill("Bio", "New words")
+                .assert_dont_see("First words")
+                .await;
+        },
+    );
+}
+
+#[test]
 fn text_assertions_leave_out_hidden_text_inside_a_visible_element() {
     browse(
         html(

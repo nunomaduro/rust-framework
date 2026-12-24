@@ -1548,7 +1548,7 @@ You may chain assertions between any other steps. The first one that fails stops
 <a name="browser-content-assertions"></a>
 #### Content assertions
 
-Check the text, title, and HTML of the page. Text assertions ignore letter case and extra whitespace, and `assert_see` finds only text that's visible:
+Check the text, title, and HTML of the page. Text assertions ignore letter case and extra whitespace, and `assert_see` finds only text that's visible, and doesn't look inside fields:
 
 ```rust
 app.visit("/posts")

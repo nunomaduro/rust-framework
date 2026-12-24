@@ -58,9 +58,14 @@ async (name, args) => {
   const isRemoved = (element) => (getComputedStyle(element).display === 'contents' ? !isVisible(element) : !call(element, 'checkVisibility'));
   const showsOwnText = (element) =>
     getComputedStyle(element).visibility === 'visible' && !(element instanceof HTMLDetailsElement && !element.open);
-  // A shadow root shows only what its slots take, and a slot shows its own content only when it takes nothing...
-  const isTaken = (text, element) =>
-    text.assignedSlot !== null || !(read(element, 'shadowRoot') || (element instanceof HTMLSlotElement && element.assignedNodes().length > 0));
+  // Chrome updates every range on each change of the page, so thousands of them would block it...
+  const textRange = document.createRange();
+  // The text of an option in a list box has no box of its own, though the option has one...
+  const isDrawn = (text) => {
+    if (text.parentNode instanceof HTMLOptionElement) return true;
+    textRange.selectNodeContents(text);
+    return textRange.getClientRects().length > 0;
+  };
   // A line break is a space. A block or a table cell can be read with or without one, so mark where it starts and ends...
   const edgeOf = (element) => {
     const { display } = getComputedStyle(element);
@@ -82,7 +87,8 @@ async (name, args) => {
       const labeled = element instanceof HTMLLabelElement ? element.control : null;
       for (const node of [...read(element, 'childNodes'), ...(read(element, 'shadowRoot')?.childNodes ?? [])]) {
         if (node === labeled) continue;
-        if (read(node, 'nodeType') === Node.TEXT_NODE) text += ownText && (!shown || read(node, 'parentNode') !== element || isTaken(node, element)) ? node.nodeValue : '';
+        // The browser draws a canvas or a text area without the text inside its tags...
+        if (read(node, 'nodeType') === Node.TEXT_NODE) text += !shown || (ownText && (node.nodeValue.trim() === '' || isDrawn(node))) ? node.nodeValue : '';
         else if (read(node, 'nodeType') === Node.ELEMENT_NODE && !isSkipped(node)) {
           const [edge, inner] = [edgeOf(node), textOf(node, cache, shown, limit)];
           text += edge + inner + edge;
