@@ -186,8 +186,10 @@ async (name, args) => {
 
   // Content of a closed `<details>` keeps its box, but `checkVisibility` sees that it's skipped...
   const hasBox = (element) => {
-    const box = call(element, 'getBoundingClientRect');
-    return box.width > 0 && box.height > 0 && call(element, 'checkVisibility', { visibilityProperty: true });
+    const { width, height } = call(element, 'getBoundingClientRect');
+    // The box of a straight line in an SVG leaves out its stroke, so it can have no width or no height...
+    const isLine = call(element, 'matches', 'line, path, polyline') && getComputedStyle(element).stroke !== 'none';
+    return (isLine ? width > 0 || height > 0 : width > 0 && height > 0) && call(element, 'checkVisibility', { visibilityProperty: true });
   };
   // A step can use a checkbox with no opacity, as its label shows it, but nobody sees one...
   const isUnseen = (element) =>

@@ -1700,6 +1700,26 @@ fn an_element_whose_text_is_all_hidden_has_nothing_to_see() {
 }
 
 #[test]
+fn a_straight_line_in_an_svg_is_visible() {
+    browse(
+        html(
+            r#"<svg width="200" height="60">
+                <line id="aisle" x1="10" y1="30" x2="190" y2="30" stroke="black" stroke-width="8" onclick="document.title = 'aisle'"/>
+                <rect id="empty-bar" width="50" height="0" fill="red"/>
+            </svg>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .assert_visible("#aisle")
+                .click("#aisle")
+                .assert_title("aisle")
+                .assert_missing("#empty-bar")
+                .await;
+        },
+    );
+}
+
+#[test]
 fn text_assertions_leave_out_hidden_text_inside_a_visible_element() {
     browse(
         html(
