@@ -20,7 +20,7 @@ impl Page {
     pub(super) async fn fail(&self, title: &str, location: &'static Location<'static>, failure: Failure) -> ! {
         let report = self.report(title, &failure).await;
 
-        if flag("BROWSER_DEBUG") {
+        if flag("BROWSER_PAUSE_ON_FAILURE") {
             let mut stderr = std::io::stderr();
             let _ = write!(
                 stderr,

@@ -22,7 +22,7 @@ impl Executable {
         static FOUND: OnceLock<Executable> = OnceLock::new();
 
         FOUND.get_or_init(|| {
-            let product = if flag("BROWSER_DEBUG") || flag("BROWSER_HEADED") {
+            let product = if flag("BROWSER_HEADED") {
                 Product::Chrome
             } else {
                 Product::HeadlessShell

@@ -1689,15 +1689,13 @@ Each project has its own directory for screenshots, named after the MD5 hash of 
 
 When your application fails with a server error, the browser shows the error page your users would see, even if `APP_DEBUG` is on.
 
-If the output isn't enough, you may watch the test run in a browser window. Set `BROWSER_HEADED` to show the window, or `BROWSER_DEBUG` to also keep it open after a failure until you press Enter:
+If the output isn't enough, you may watch the test run in a browser window. Set `BROWSER_HEADED` to show the window, and `BROWSER_PAUSE_ON_FAILURE` to keep it open after a failure until you press Enter:
 
 ```shell
-BROWSER_HEADED=true cargo test users_can_log_in
-
-BROWSER_DEBUG=true cargo test users_can_log_in -- --nocapture
+BROWSER_HEADED=true BROWSER_PAUSE_ON_FAILURE=true cargo test users_can_log_in
 ```
 
-Chrome headless shell can't show a window, so both variables need the full version of Chrome. To install it, run:
+Chrome headless shell can't show a window, so `BROWSER_HEADED` needs the full version of Chrome. To install it, run:
 
 ```shell
 npx @puppeteer/browsers@3.3.3 install chrome@159.0.8154.112 --path ~/.laravel/browsers

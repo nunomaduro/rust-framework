@@ -78,7 +78,7 @@ impl Application {
     ///
     /// Browser tests need Chrome headless shell. To install it, check out the
     /// [testing guide](https://github.com/laravel/rust-framework/blob/0.x/docs/testing.md#browser-installation).
-    /// Set `BROWSER_HEADED=true` to watch the browser, and `BROWSER_DEBUG=true` to also keep it
+    /// Set `BROWSER_HEADED=true` to watch the browser, and `BROWSER_PAUSE_ON_FAILURE=true` to keep it
     /// open on a failure until you press Enter.
     ///
     /// # Panics
