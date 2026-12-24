@@ -173,8 +173,10 @@ impl Key {
             "modifiers": modifiers,
         });
         if kind == "keyDown" {
-            if let Some(text) = self.text(modifiers) {
-                event["text"] = text.into();
+            match self.text(modifiers) {
+                Some(text) => event["text"] = text.into(),
+                // Chrome opens a context menu only for the raw event of a key such as `ContextMenu`...
+                None => event["type"] = "rawKeyDown".into(),
             }
             if cfg!(target_os = "macos")
                 && let Some(command) = self.command(modifiers)

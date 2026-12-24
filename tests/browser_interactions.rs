@@ -2362,6 +2362,31 @@ fn may_send_named_keys_chords_and_characters_to_an_element() {
 }
 
 #[test]
+fn a_menu_key_opens_the_context_menu_of_the_focused_element() {
+    browse(
+        html(
+            r#"<button id="save">Save</button><script>
+                window.opened = [];
+                addEventListener('contextmenu', ({ target }) => opened.push(target.id));
+            </script>"#,
+        ),
+        async |app: Application| {
+            let page = app
+                .visit("/")
+                .keys("#save", "ContextMenu")
+                .assert_script("opened", ["save"])
+                .await;
+            // Chrome on macOS has no such shortcut...
+            if !cfg!(target_os = "macos") {
+                page.keys("#save", "Shift+F10")
+                    .assert_script("opened", ["save", "save"])
+                    .await;
+            }
+        },
+    );
+}
+
+#[test]
 fn a_newline_presses_enter_and_a_tab_presses_tab() {
     browse(
         html(
