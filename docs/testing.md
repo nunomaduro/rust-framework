@@ -1174,6 +1174,16 @@ To go to another URL in the same browser, as if the user had typed it in the add
 page.navigate("/contact").assert_see("Contact us").await;
 ```
 
+To run the same steps on several pages, visit each one in a loop. For example, this checks that no page has a broken image, a JavaScript error, or a console message:
+
+```rust
+for path in ["/", "/about", "/contact"] {
+    app.visit(path).assert_no_smoke().await;
+}
+```
+
+Each page opens as a new visitor. If one fails, the test stops there, and the failure shows the page's URL.
+
 The browser's requests reach the same application your test runs in. You may create models with factories, use [fakes](#fakes), [swap services](#swapping-services), and [travel through time](#time-travel) as you do in your other tests, and the pages you visit will reflect it. This includes the rows your test creates when you use [`refresh_database`](#refreshing-the-database), even though they're never committed.
 
 Pages see the same settings on every machine: the `UTC` time zone, the `en-US` language, and the light color scheme. A visit may [choose its own](#browser-devices).
