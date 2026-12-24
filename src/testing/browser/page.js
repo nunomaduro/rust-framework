@@ -68,9 +68,10 @@ async (name, args) => {
     return /^(inline|ruby|contents|none)/.test(display) ? '' : '\0';
   };
   const readings = (text) => (text.includes('\0') ? [' ', ''].map((edge) => text.replaceAll('\0', edge)) : [text]);
-  const textOf = (element, cache, shown = false) => {
+  const textOf = (element, cache, shown = false, limit = Infinity) => {
     if (cache.has(element)) return cache.get(element);
     let text = '';
+    let letters = 0;
     const ownText = !shown || showsOwnText(element);
     if (shown && isRemoved(element)) {
       text = '';
@@ -82,7 +83,13 @@ async (name, args) => {
       for (const node of [...read(element, 'childNodes'), ...(read(element, 'shadowRoot')?.childNodes ?? [])]) {
         if (node === labeled) continue;
         if (read(node, 'nodeType') === Node.TEXT_NODE) text += ownText && (!shown || read(node, 'parentNode') !== element || isTaken(node, element)) ? node.nodeValue : '';
-        else if (read(node, 'nodeType') === Node.ELEMENT_NODE && !isSkipped(node)) text += edgeOf(node) + textOf(node, cache, shown) + edgeOf(node);
+        else if (read(node, 'nodeType') === Node.ELEMENT_NODE && !isSkipped(node)) {
+          const [edge, inner] = [edgeOf(node), textOf(node, cache, shown, limit)];
+          text += edge + inner + edge;
+          // A text that is already too long can't be the one to find...
+          if (limit < Infinity) letters += normalize(inner).replace(/[ \0]/g, '').length;
+          if (letters > limit) break;
+        }
       }
     }
     cache.set(element, text);
@@ -91,16 +98,26 @@ async (name, args) => {
 
   // Lowercase first, since only that turns `ẞ` into the `ß` that capitalizes to `SS`...
   const ignoringCase = (text) => normalize(text).toLowerCase().toUpperCase();
-  const byText = (roots, needle, exact, shown = false) => {
+  const byText = (roots, needle, exact, shown = false, whole = new Map()) => {
     const wanted = exact ? normalize(needle) : ignoringCase(needle);
     const isMatch = exact ? (text) => normalize(text) === wanted : (text) => ignoringCase(text).includes(wanted);
     const matches = (text) => readings(text).some(isMatch);
-    const cache = new Map();
+    const cache = shown ? new Map() : whole;
+    const limit = exact && shown ? wanted.length : Infinity;
+    // Reading what an element shows is slow, so skip the ones whose whole text doesn't have the letters in order...
+    const letters = [...wanted.replaceAll(' ', '')];
+    const canShow = (element) => {
+      if (limit === Infinity) return true;
+      const text = normalize(textOf(element, whole));
+      let at = 0;
+      return letters.every((letter) => (at = text.indexOf(letter, at) + 1) > 0);
+    };
+    const matchesIn = (element) => canShow(element) && matches(textOf(element, cache, shown, limit));
     const found = new Set();
     for (const root of roots) {
       for (const element of [root, ...descendants(root)]) {
-        if (call(element, 'closest', skipped) || !matches(textOf(element, cache, shown))) continue;
-        const child = [...read(element, 'children'), ...(read(element, 'shadowRoot')?.children ?? [])].some((child) => !isSkipped(child) && matches(textOf(child, cache, shown)));
+        if (call(element, 'closest', skipped) || !matchesIn(element)) continue;
+        const child = [...read(element, 'children'), ...(read(element, 'shadowRoot')?.children ?? [])].some((child) => !isSkipped(child) && matchesIn(child));
         if (!child) found.add(element);
       }
     }
@@ -137,7 +154,8 @@ async (name, args) => {
     }
     if (value !== null) return [];
     // An element is found by the text it shows, and also by all of its text, such as when it's hidden...
-    return [...new Set([true, false].flatMap((shown) => byText([document.documentElement], selector, true, shown)))];
+    const whole = new Map();
+    return [...new Set([true, false].flatMap((shown) => byText([document.documentElement], selector, true, shown, whole)))];
   };
 
   const describe = (selector, value = null) =>
