@@ -979,19 +979,16 @@ fn assert_button_enabled_waits_for_a_button_that_a_script_enables() {
 }
 
 #[test]
-fn the_page_source_doesnt_show_the_mark_a_step_leaves_on_its_element() {
-    browse(
-        html(r#"<button type="button" id="toggle">Toggle</button>"#),
-        async |app: Application| {
-            let page = app.visit("/").await;
-            page.click("#toggle")
-                .assert_source_has(r#"<button type="button" id="toggle">Toggle</button>"#)
-                .assert_source_in_has(":is(body)", r#"<button type="button" id="toggle">Toggle</button>"#)
-                .assert_source_in_missing(":is(body)", "data-laravel-browser")
-                .await;
-            assert!(!page.content().await.contains("data-laravel-browser"));
-        },
-    );
+fn a_step_leaves_no_mark_on_its_element() {
+    const BUTTON: &str = r#"<button type="button" onclick="document.title = this.outerHTML">Toggle</button>"#;
+
+    browse(html(BUTTON), async |app: Application| {
+        app.visit("/")
+            .click("Toggle")
+            .assert_title(BUTTON)
+            .assert_source_has(BUTTON)
+            .await;
+    });
 }
 
 #[test]

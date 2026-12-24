@@ -13,7 +13,7 @@ async (name, args) => {
 
   // Only a navigation within the page settles, so any other keeps the flag until the page is replaced or the driver sees it dropped...
   const state = (window.__laravelBrowser ??= (() => {
-    const state = { navigating: false, since: 0, left: null, held: null, marks: 0 };
+    const state = { navigating: false, since: 0, left: null, held: null, marks: 0, marked: new Map() };
     // A link with a bare `download` attribute has a download request of `""`...
     navigation.addEventListener('navigate', (event) => {
       if (event.hashChange || event.downloadRequest !== null) return;
@@ -148,6 +148,8 @@ async (name, args) => {
   };
 
   const find = (selector, value = null) => {
+    const marked = state.marked.get(selector);
+    if (marked !== undefined) return read(marked.element, 'isConnected') ? [marked.element] : [];
     const withValue = value === null ? '' : `[value=${quote(value)}]`;
     // A value added to the end of a selector list would narrow only its last part...
     if (isCss(selector)) return all(selector).filter((element) => value === null || call(element, 'getAttribute', 'value') === value);
@@ -403,13 +405,26 @@ async (name, args) => {
   // A hidden tab may never run an animation frame...
   const nextFrame = () =>
     Promise.race([new Promise(requestAnimationFrame), new Promise((resolve) => setTimeout(resolve, 100))]);
+  // A page can redraw the element between any two calls, so look it up again...
+  const latest = (selector) => {
+    const marked = state.marked.get(selector);
+    if (marked !== undefined && !read(marked.element, 'isConnected')) {
+      try {
+        marked.element = marked.lookUp();
+      } catch {
+        // The step starts over when the element is gone...
+      }
+    }
+    return first(selector);
+  };
   // The page can scroll after a step, as Inertia does a frame after it goes back, so wait until the point stays the same...
-  const steadyPoint = async (element, position) => {
+  const steadyPoint = async (selector, position) => {
     for (let frame = 0; ; frame++) {
+      const element = latest(selector);
       if (!position) reveal(element);
       const before = hitPoint(element, position);
       await nextFrame();
-      const after = hitPoint(element, position);
+      const after = hitPoint(latest(selector), position);
       if (String(before) === String(after) || frame === 30) return after;
     }
   };
@@ -429,13 +444,14 @@ async (name, args) => {
   };
   const checkable = (selector, value) => checkableIn([field(selector, value)], selector, value)[0];
 
-  const mark = (element, keep) => {
-    if (!keep) all('[data-laravel-browser]').forEach((marked) => call(marked, 'removeAttribute', 'data-laravel-browser'));
-    const id = String(++state.marks);
-    call(element, 'setAttribute', 'data-laravel-browser', id);
-    return `[data-laravel-browser="${id}"]`;
+  // Remember the element instead of changing it, so the page never sees a mark, and the next call finds it at once...
+  const mark = (lookUp, keep) => {
+    const element = lookUp();
+    if (!keep) state.marked.clear();
+    const selector = `[data-laravel-browser="${++state.marks}"]`;
+    state.marked.set(selector, { element, lookUp });
+    return selector;
   };
-  const withoutMarks = (html) => html.replace(/ data-laravel-browser="\d+"/g, '');
 
   const check = (passes, message) => (passes ? null : fail(message));
   // The page is `interactive` before its `defer` and module scripts run, and a step could come before their listeners...
@@ -477,9 +493,12 @@ async (name, args) => {
       return fail(state.navigating ? 'the page is still loading' : "the browser didn't move through its history");
     },
     locate: (selector, value, need, target, keep) => {
-      const element = usable(selector, value, need, target);
-      if (need !== 'attached') reveal(element);
-      return mark(target === 'checkbox' ? controlOf(element) : element, keep);
+      const lookUp = () => {
+        const element = usable(selector, value, need, target);
+        if (need !== 'attached') reveal(element);
+        return target === 'checkbox' ? controlOf(element) : element;
+      };
+      return mark(lookUp, keep);
     },
     // Only a script can find an element in a shadow root, so the driver takes it from here...
     hold: (selector) => {
@@ -539,7 +558,7 @@ async (name, args) => {
     url: () => location.href,
     title: () => read(document, 'title'),
     content: () =>
-      withoutMarks((document.doctype ? new XMLSerializer().serializeToString(document.doctype) : '') + document.documentElement.outerHTML),
+      (document.doctype ? new XMLSerializer().serializeToString(document.doctype) : '') + document.documentElement.outerHTML,
     isRichText: (selector) => isRichText(first(selector)),
     caretToEnd: (selector) => {
       const element = first(selector);
@@ -556,9 +575,9 @@ async (name, args) => {
       return null;
     },
     aim: async (selector, position) => {
-      const element = first(selector);
-      const point = await steadyPoint(element, position);
+      const point = await steadyPoint(selector, position);
       if (point === null) {
+        const element = latest(selector);
         const hit = elementAt(position ? pointIn(element, position) : middle(call(element, 'getBoundingClientRect')));
         fail(`a click would miss the element, ${hit === null ? "since it's outside the window" : `and land on ${tag(hit)} instead`}`);
       }
@@ -586,9 +605,9 @@ async (name, args) => {
     sourceHas: (code) => check(operations.content().includes(code), `expected the page source to contain \`${code}\`, but it doesn't`),
     sourceMissing: (code) => check(!operations.content().includes(code), `expected the page source not to contain \`${code}\`, but it does`),
     sourceInHas: (selector, code) =>
-      check(withoutMarks(read(first(selector), 'innerHTML')).includes(code), `expected the source of ${describe(selector)} to contain \`${code}\`, but it doesn't`),
+      check(read(first(selector), 'innerHTML').includes(code), `expected the source of ${describe(selector)} to contain \`${code}\`, but it doesn't`),
     sourceInMissing: (selector, code) =>
-      check(!withoutMarks(read(first(selector), 'innerHTML')).includes(code), `expected the source of ${describe(selector)} not to contain \`${code}\`, but it does`),
+      check(!read(first(selector), 'innerHTML').includes(code), `expected the source of ${describe(selector)} not to contain \`${code}\`, but it does`),
     seeLink: (link) => check(links(link).some(isVisible), `expected to see the link ${describe(link)}, but it isn't on the page or isn't visible`),
     dontSeeLink: (link) => check(links(link).length === 0, `expected not to see the link ${describe(link)}, but it's on the page`),
     checked: (selector, value) => check(isChecked(checkable(selector, value)), `expected ${describe(selector, value)} to be checked, but it isn't`),

@@ -152,15 +152,16 @@ fn fill_sets_a_value_that_looks_like_an_option() {
 const RE_RENDERS: &str = r#"<button onclick="window.presses = (window.presses ?? 0) + 1; document.getElementById('clicks').textContent = `clicked ${window.presses}`">Go</button>
 <p id="clicks"></p>
 <script>
-    new MutationObserver((records) => {
-        for (const { target } of records) {
-            if (!target.hasAttribute('data-laravel-browser') || target.dataset.replaced) continue;
-            const fresh = target.cloneNode(true);
-            fresh.removeAttribute('data-laravel-browser');
-            fresh.dataset.replaced = 'yes';
-            setTimeout(() => target.replaceWith(fresh), 0);
+    const elementFromPoint = document.elementFromPoint.bind(document);
+    let replaced = false;
+    document.elementFromPoint = (x, y) => {
+        const hit = elementFromPoint(x, y);
+        if (!replaced && hit?.matches('button')) {
+            replaced = true;
+            setTimeout(() => hit.replaceWith(hit.cloneNode(true)), 0);
         }
-    }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-laravel-browser'] });
+        return hit;
+    };
 </script>"#;
 
 #[test]
@@ -172,6 +173,33 @@ fn a_click_finds_its_element_again_when_the_page_re_renders_it() {
             .assert_script("window.presses", 1)
             .await;
     });
+}
+
+#[test]
+fn a_step_reaches_an_element_that_the_page_never_stops_redrawing() {
+    browse(
+        html(
+            r#"<p id="tools"></p><p id="clicks"></p>
+            <script>
+                const tools = document.getElementById('tools');
+                const { port1, port2 } = new MessageChannel();
+                port1.onmessage = () => {
+                    tools.innerHTML = '<button>Refresh</button>';
+                    port2.postMessage(null);
+                };
+                port2.postMessage(null);
+                tools.addEventListener('mousedown', () => port1.close());
+                tools.addEventListener('click', () => { document.getElementById('clicks').textContent += 'clicked '; });
+            </script>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .press("Refresh")
+                .assert_see_in("#clicks", "clicked")
+                .assert_script("document.getElementById('clicks').textContent", "clicked ")
+                .await;
+        },
+    );
 }
 
 /// Forty buttons in a box that shows about ten. The twelfth is inside the window's viewport but
@@ -266,7 +294,7 @@ const SCROLLS_AFTER_AIM: &str = r#"<style>
     const elementFromPoint = document.elementFromPoint.bind(document);
     let scrolled = false;
     document.elementFromPoint = (x, y) => {
-        if (!scrolled && document.getElementById('target').hasAttribute('data-laravel-browser')) {
+        if (!scrolled && [...window.__laravelBrowser.marked.values()].some(({ element }) => element.id === 'target')) {
             scrolled = true;
             requestAnimationFrame(() => {
                 window.scrollTo(0, 100);
