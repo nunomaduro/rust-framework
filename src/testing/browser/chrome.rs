@@ -18,12 +18,14 @@ const START_SCRIPT: &str = include_str!("start.js");
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
 const LOG_LINES: usize = 10;
 const SHARED_MEMORY_MINIMUM_KB: u64 = 256 * 1024;
-const ARGUMENTS: [&str; 21] = [
+const ARGUMENTS: [&str; 23] = [
     "--remote-debugging-pipe",
     "--no-sandbox",
     // Keep the clicks and keys that reach a page before it first paints...
     "--allow-pre-commit-input",
     "--window-size=1280,720",
+    "--lang=en-US",
+    "--accept-lang=en-US",
     // Only skip certificate checks for the SHA-256 SPKI fingerprint of `certificate.der`...
     "--ignore-certificate-errors-spki-list=OnSxjPKXfZ+Pq7YggcZjbvMU2SsfsOTr5KlUC4NvGXc=",
     "--no-first-run",
@@ -134,7 +136,8 @@ impl Chrome {
         let (events, output) = std::io::pipe()?;
 
         let mut command = piped_command(executable, &log, &alive, &input, &output)?;
-        command.args(ARGUMENTS);
+        // On Linux, Chrome takes its language from `LANGUAGE` instead of `--lang`...
+        command.args(ARGUMENTS).env("LANGUAGE", "en_US").env("TZ", "UTC");
         if executable.is_headless() {
             command.args(HEADLESS_ARGUMENTS);
         } else {
@@ -405,6 +408,12 @@ impl Chrome {
             ),
             // Let every tab act as the focused one, so visits don't take the focus from each other...
             ("Emulation.setFocusEmulationEnabled", json!({ "enabled": true })),
+            // Chrome ignores `TZ` on Windows...
+            ("Emulation.setTimezoneOverride", json!({ "timezoneId": "UTC" })),
+            (
+                "Emulation.setEmulatedMedia",
+                json!({ "features": [{ "name": "prefers-color-scheme", "value": "light" }] }),
+            ),
             ("Runtime.runIfWaitingForDebugger", json!({})),
         ] {
             self.notify(Some(session), method, &params);

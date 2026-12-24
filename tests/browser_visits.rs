@@ -280,3 +280,52 @@ fn visits_share_one_clipboard() {
             .await;
     });
 }
+
+#[test]
+fn pages_have_the_same_time_zone_language_and_color_scheme_on_every_machine() {
+    const DARK: &str = "--blink-settings=preferredColorScheme=0";
+
+    // Chrome reads the machine's settings when it starts, so run this test again in a process with others...
+    if std::env::var("BROWSER_ARGS").as_deref() != Ok(DARK) {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "browser_visits::pages_have_the_same_time_zone_language_and_color_scheme_on_every_machine",
+            ])
+            .env("BROWSER_ARGS", DARK)
+            .env("TZ", "Asia/Tokyo")
+            .env("LANGUAGE", "de")
+            .env("LC_ALL", "de_DE.UTF-8")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains("1 passed"), "{stdout}");
+
+        return;
+    }
+
+    const SETTINGS: &str = "[
+        Intl.DateTimeFormat().resolvedOptions().timeZone,
+        navigator.language,
+        (1234.5).toLocaleString(),
+        document.body.dataset.language,
+        matchMedia('(prefers-color-scheme: light)').matches,
+    ]";
+    let app = routes(|route| {
+        route.get("/", |request: Request| async move {
+            let language = request.header("accept-language").unwrap_or_default();
+            Html(format!(
+                r#"<body data-language="{language}"><button onclick="window.open('/')">Open</button>"#
+            ))
+        });
+    });
+    browse(app, async |app: Application| {
+        let expected = serde_json::json!(["UTC", "en-US", "1,234.5", "en-US", true]);
+        app.visit("/")
+            .assert_script(SETTINGS, expected.clone())
+            .press("Open")
+            .assert_tab_count(2)
+            .assert_script(SETTINGS, expected)
+            .await;
+    });
+}
