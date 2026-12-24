@@ -1360,7 +1360,7 @@ Laravel decides what a string means by checking these rules in order:
 
 1. A string that contains CSS punctuation, such as `#total`, `.alert`, or `input[type=email]`, is a CSS selector.
 2. A string that starts with `@`, such as `@save`, finds elements whose `data-test` or `data-testid` attribute has that name.
-3. Any other string finds elements with that `id`. If there are none, Laravel looks for elements with that `name`, and then for elements whose text is exactly that string. For steps and assertions that use a field, the text of a `<label>` stands for its field, so `fill("Email", "taylor@laravel.com")` fills the field labeled "Email". Radio steps and assertions that take a value need the group's `name`, and attribute assertions check the `<label>` itself.
+3. Any other string finds elements with that `id`. If there are none, Laravel looks for elements with that `name`, and then for elements whose text is exactly that string. For steps and assertions that use a field, the text of a `<label>` stands for its field, so `fill("Email", "taylor@laravel.com")` fills the field labeled "Email", even if a heading above it says "Email" too. Radio steps and assertions that take a value need the group's `name`, and attribute assertions check the `<label>` itself.
 
 Text changes more often than the rest of a page, so for an element without an `id` or a `name`, consider adding a `data-test` attribute and finding it with `@`.
 

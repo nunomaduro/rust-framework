@@ -2595,6 +2595,41 @@ fn hovering_opens_a_menu_styled_for_devices_with_a_mouse() {
 }
 
 #[test]
+fn a_label_finds_its_field_below_a_heading_with_the_same_text() {
+    browse(
+        html(
+            r#"<meta name="summary" content="A page">
+            <h2 tabindex="-1">Notes</h2><label>Notes <textarea></textarea></label>
+            <h2>Terms</h2><label>Terms <input type="checkbox"></label>
+            <h2>Avatar</h2><label>Avatar <input type="file" id="avatar"></label>
+            <h2>Email</h2><label>Email <input disabled></label>
+            <input name="summary" value="Short">"#,
+        ),
+        async |app: Application| {
+            let page = app
+                .visit("/")
+                .fill("Notes", "Hi")
+                .assert_value("Notes", "Hi")
+                .check("Terms")
+                .assert_checked("Terms")
+                .uncheck("Terms")
+                .assert_not_checked("Terms")
+                .attach("Avatar", "Cargo.toml")
+                .assert_script("avatar.files.length", 1)
+                .assert_disabled("Email")
+                .assert_value("summary", "Short")
+                .await;
+            let (message, _) = failure(page.assert_enabled("Email")).await;
+
+            assert!(
+                message.contains("expected `Email` to be enabled, but it's disabled"),
+                "{message}"
+            );
+        },
+    );
+}
+
+#[test]
 fn steps_find_a_field_by_its_labels_text() {
     browse(
         html(

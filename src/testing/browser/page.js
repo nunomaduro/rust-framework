@@ -256,9 +256,17 @@ async (name, args) => {
     return null;
   };
 
-  const targets = (selector, value, target) => {
+  const isField = (element) => call(element, 'matches', 'input, select, textarea, [contenteditable]') || hasCheckedRole(element);
+  // A heading or a `<meta name>` can match before the field, or its label, that the name or text stands for...
+  const fieldsOrLabels = (selector, value) => {
     const found = matching(selector, value);
-    if (target === 'field') return found.map(controlOf);
+    const fields = isCss(selector) ? [] : found.filter((element) => isField(controlOf(element)));
+    return fields.length > 0 ? fields : found;
+  };
+  const targets = (selector, value, target) => {
+    if (target === 'checkbox') return fieldsOrLabels(selector, value);
+    if (target === 'field') return fieldsOrLabels(selector, value).map(controlOf);
+    const found = matching(selector, value);
     if (target === 'button') {
       const pressable = found.map(buttonAround).filter((element) => element !== null);
       if (pressable.length > 0) return pressable;
@@ -326,15 +334,14 @@ async (name, args) => {
     }
   };
   const tag = (element) => `\`<${read(element, 'localName')}${read(element, 'id') ? `#${read(element, 'id')}` : ''}>\``;
-  const field = (selector, value) => controlOf(first(selector, value));
-  const checkedRoles = ['checkbox', 'radio', 'switch', 'menuitemcheckbox', 'menuitemradio'];
+  const field = (selector, value) => targets(selector, value, 'field')[0];
+  const hasCheckedRole = (element) => ['checkbox', 'radio', 'switch', 'menuitemcheckbox', 'menuitemradio'].includes(call(element, 'getAttribute', 'role'));
   const isBox = (element) => element instanceof HTMLInputElement && ['checkbox', 'radio'].includes(element.type);
   const isChecked = (element) =>
-    isBox(element) ? element.checked : checkedRoles.includes(call(element, 'getAttribute', 'role')) && call(element, 'getAttribute', 'aria-checked') === 'true';
+    isBox(element) ? element.checked : hasCheckedRole(element) && call(element, 'getAttribute', 'aria-checked') === 'true';
   const checkable = (selector, value) => {
     const element = field(selector, value);
-    const isCheckable = isBox(element) || checkedRoles.includes(call(element, 'getAttribute', 'role'));
-    return isCheckable ? element : fail(`${describe(selector, value)} isn't a checkbox or radio button`);
+    return isBox(element) || hasCheckedRole(element) ? element : fail(`${describe(selector, value)} isn't a checkbox or radio button`);
   };
 
   const mark = (element, keep) => {

@@ -65,6 +65,7 @@ impl Action {
             | Self::Select(_)
             | Self::Attach(_)
             | Self::Keys(_) => "field",
+            Self::Check(_) | Self::Uncheck(_) => "checkbox",
             _ => "element",
         }
     }
