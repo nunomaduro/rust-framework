@@ -237,6 +237,8 @@ async (name, args) => {
     visible: [hasBox, 'visible'],
     focused: [(element) => hasBox(element) && takesFocus(element), 'visible and focused'],
     enabled: [(element) => hasBox(element) && !isDisabled(element), 'visible and enabled'],
+    // A click on the label of a disabled checkbox does nothing...
+    checkable: [(element) => hasBox(element) && ![element, controlOf(element)].some(isDisabled), 'visible and enabled'],
     selectable: [(element) => hasBox(element) && !isDisabled(element) && takesFocus(element), 'visible, enabled, and focused'],
     editable: [
       (element) => hasBox(element) && !isDisabled(element) && !read(element, 'readOnly') && takesFocus(element),

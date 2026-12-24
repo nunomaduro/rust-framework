@@ -2630,6 +2630,26 @@ fn a_label_finds_its_field_below_a_heading_with_the_same_text() {
 }
 
 #[test]
+fn checking_by_a_label_waits_until_its_checkbox_is_enabled() {
+    browse(
+        html(
+            r#"<label><input type="checkbox" id="terms" disabled> Terms</label>
+            <label><input type="checkbox" checked disabled> News</label>
+            <script>setTimeout(() => terms.disabled = false, 500)</script>"#,
+        ),
+        async |app: Application| {
+            let page = app.visit("/").check("Terms").assert_checked("Terms").await;
+            let (message, _) = failure(page.uncheck("News")).await;
+
+            assert!(
+                message.contains("the element matching `News` isn't visible and enabled"),
+                "{message}"
+            );
+        },
+    );
+}
+
+#[test]
 fn steps_find_a_field_by_its_labels_text() {
     browse(
         html(

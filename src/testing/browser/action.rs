@@ -45,9 +45,8 @@ impl Action {
             | Self::MiddleClick
             | Self::ClickAt(..)
             | Self::Press
-            | Self::Radio(_)
-            | Self::Check(_)
-            | Self::Uncheck(_) => "enabled",
+            | Self::Radio(_) => "enabled",
+            Self::Check(_) | Self::Uncheck(_) => "checkable",
             Self::Select(_) => "selectable",
             Self::Fill(_) | Self::TypeSlowly(..) | Self::Append(_) => "editable",
             Self::Attach(_) => "attached",
