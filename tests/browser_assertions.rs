@@ -1375,6 +1375,7 @@ fn assert_no_smoke_fails_on_a_broken_image_a_javascript_error_or_a_console_log()
             route.get("/image", || async { Html(r#"<img src="/missing.png">"#) });
             route.get("/error", || async { Html("<script>throw new Error('Boom')</script>") });
             route.get("/log", || async { Html("<script>console.log('Hello')</script>") });
+            route.get("/script", || async { Html(r#"<script src="/missing.js"></script>"#) });
         }),
         async |app: Application| {
             app.visit("/").assert_no_smoke().await;
@@ -1383,6 +1384,7 @@ fn assert_no_smoke_fails_on_a_broken_image_a_javascript_error_or_a_console_log()
                 ("/image", "expected every image to load"),
                 ("/error", "expected no JavaScript errors, but found 1:"),
                 ("/log", "expected no console messages, but found 1:"),
+                ("/script", "404 (Not Found) (http://localhost/missing.js)"),
             ] {
                 let (message, _) = failure(app.visit(path).assert_no_smoke()).await;
                 assert!(message.contains(expected), "{message}");

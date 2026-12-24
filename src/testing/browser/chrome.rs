@@ -392,6 +392,7 @@ impl Chrome {
             ("Page.enable", json!({})),
             ("Page.setLifecycleEventsEnabled", json!({ "enabled": true })),
             ("Runtime.enable", json!({})),
+            ("Log.enable", json!({})),
             ("Network.enable", json!({})),
             (
                 "Target.setAutoAttach",

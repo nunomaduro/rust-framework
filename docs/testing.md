@@ -1651,7 +1651,7 @@ You may use `*` in any `_is` assertion that takes text. The `_is_not` assertions
 <a name="console-assertions"></a>
 #### Console assertions
 
-A page can look right while its JavaScript fails. To catch those errors, end the test with `assert_no_javascript_errors`, which fails if any page of the visit threw an error that nothing caught. Use `assert_no_console_logs` to check that nothing was written to the browser's console either:
+A page can look right while its JavaScript fails. To catch those errors, end the test with `assert_no_javascript_errors`, which fails if any page of the visit threw an error that nothing caught. Use `assert_no_console_logs` to check that nothing was written to the browser's console either. That includes the browser's own errors, such as a script that failed to load:
 
 ```rust
 app.visit("/")

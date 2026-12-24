@@ -381,7 +381,9 @@ pub trait InteractsWithBrowser: StepsInternals {
         then(self, "assert_no_javascript_errors()".to_owned(), Kind::JavascriptErrors)
     }
 
-    /// Assert that the visit's pages haven't written to the console so far.
+    /// Assert that nothing was written to the console on the visit's pages so far.
+    ///
+    /// The browser writes there too when something fails to load, such as a script that's missing.
     ///
     /// Messages only accumulate, so this assertion doesn't retry.
     #[track_caller]

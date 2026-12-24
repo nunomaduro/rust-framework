@@ -236,6 +236,11 @@ impl Visit {
                 let values: Vec<String> = params["args"].as_array().into_iter().flatten().map(shown).collect();
                 console.push(format!("[{}] {}", text(&params["type"]), values.join(" ")));
             }
+            // The browser writes its own errors, such as a script that failed to load. A worker reports its errors itself...
+            "Log.entryAdded" if params["entry"]["level"] == "error" && params["entry"]["source"] != "worker" => {
+                let entry = &params["entry"];
+                console.push(format!("[error] {} ({})", text(&entry["text"]), text(&entry["url"])));
+            }
             // An event stream stays open, and Chrome never tells the tab that a worker's script, which has no loader, ended...
             "Network.requestWillBeSent"
                 if params["type"] != "EventSource" && (is_worker || params["loaderId"] != "") =>
