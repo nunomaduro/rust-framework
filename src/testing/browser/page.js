@@ -315,7 +315,13 @@ async (name, args) => {
     if (position) return [pointIn(element, position)].find((point) => reaches(element, point)) ?? null;
     // A styled checkbox or radio button is often hidden, and its label takes the click...
     const labels = isBox(element) ? [...element.labels] : [];
-    const lines = [element, ...labels].flatMap((target) => [...call(target, 'getClientRects')]).filter((box) => box.width > 0 && box.height > 0).map(middle);
+    // The middle of a label can be a link, so try the parts of the label too...
+    const parts = labels.map((label) => {
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      return range;
+    });
+    const lines = [element, ...labels, ...parts].flatMap((target) => [...call(target, 'getClientRects')]).filter((box) => box.width > 0 && box.height > 0).map(middle);
     return [middle(call(element, 'getBoundingClientRect')), ...lines].find((point) => reaches(element, point)) ?? null;
   };
   // Leave the scroll alone when a click already reaches the element...
@@ -401,7 +407,7 @@ async (name, args) => {
     locate: (selector, value, need, target, keep) => {
       const element = usable(selector, value, need, target);
       if (need !== 'attached') reveal(element);
-      return mark(element, keep);
+      return mark(target === 'checkbox' ? controlOf(element) : element, keep);
     },
     // Only a script can find an element in a shadow root, so the driver takes it from here...
     hold: (selector) => {

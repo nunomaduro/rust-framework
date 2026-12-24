@@ -2650,6 +2650,28 @@ fn checking_by_a_label_waits_until_its_checkbox_is_enabled() {
 }
 
 #[test]
+fn checking_by_a_label_never_clicks_a_link_inside_it() {
+    browse(
+        html(
+            r#"<p><label><input type="checkbox" id="shown"> Agree to <a href="/terms">the terms of payment</a></label></p>
+            <p><label><input type="checkbox" id="styled" style="display: none"><span>Accept <a href="/terms">the terms of payment</a></span></label></p>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .check("Agree to the terms of payment")
+                .check("Accept the terms of payment")
+                .assert_path_is("/")
+                .assert_checked("shown")
+                .assert_checked("styled")
+                .uncheck("Agree to the terms of payment")
+                .assert_path_is("/")
+                .assert_not_checked("shown")
+                .await;
+        },
+    );
+}
+
+#[test]
 fn steps_find_a_field_by_its_labels_text() {
     browse(
         html(
