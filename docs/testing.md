@@ -1176,7 +1176,7 @@ page.navigate("/contact").assert_see("Contact us").await;
 
 The browser's requests reach the same application your test runs in. You may create models with factories, use [fakes](#fakes), [swap services](#swapping-services), and [travel through time](#time-travel) as you do in your other tests, and the pages you visit will reflect it. This includes the rows your test creates when you use [`refresh_database`](#refreshing-the-database), even though they're never committed.
 
-Pages see the same settings on every machine: the `UTC` time zone, the `en-US` language, and the light color scheme. A visit may [choose its own](#browser-dark-mode).
+Pages see the same settings on every machine: the `UTC` time zone, the `en-US` language, and the light color scheme. A visit may [choose its own](#browser-devices).
 
 > [!NOTE]
 > Your test answers every request to `APP_URL`, over `http` and `https`, so you don't need to start a server or install a certificate. If your JavaScript contains your application's full URL, use the same host and port in `APP_URL`. Requests to other servers, such as Vite or a CDN, reach the real ones. Chrome checks HTTPS certificates as usual, except for certificates that use Laravel's test key.
@@ -1257,6 +1257,30 @@ app.visit("/").cookie("theme", "dark").assert_see("Dark mode").await;
 ```
 
 The browser sends the cookie to the host you visit. If your application sets `SESSION_DOMAIN`, the browser sends it to that domain and its subdomains, like the cookies your application sets itself.
+
+<a name="browser-devices"></a>
+#### Devices
+
+To visit a page on a phone, a tablet, or a larger screen, pass a `Device` to `on`. The page gets the device's screen size and pixel ratio. On phones and tablets, it also gets touch and the layout of a mobile browser:
+
+```rust
+app.visit("/").on(Device::IPhone15).assert_see("Menu").await;
+```
+
+You may choose from these devices:
+
+| Device | Screen |
+| --- | --- |
+| `Device::Desktop` | 1728 × 1117 |
+| `Device::Mobile` | 375 × 812 |
+| `Device::IPhone15` | 393 × 852 |
+| `Device::IPhoneSe` | 375 × 667 |
+| `Device::IPadPro` | 1024 × 1366 |
+| `Device::IPadMini` | 744 × 1133 |
+| `Device::Pixel8` | 412 × 915 |
+| `Device::GalaxyS24Ultra` | 412 × 891 |
+
+The browser keeps its own user agent. If your application detects phones by it, choose one with [`user_agent`](#browser-locale) too.
 
 <a name="browser-dark-mode"></a>
 #### Dark mode

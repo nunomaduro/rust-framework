@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use super::chrome::{Chrome, Failure, TAB_CLOSED, TAB_CRASHED, is_unanswered, network};
+use super::device::Device;
 use super::executable::Executable;
 use super::keyboard::{self, Key};
 use super::visit::{Dialog, Tab, Visit, thrown};
@@ -248,7 +249,13 @@ impl Driver {
 
     pub(super) async fn resize(&self, width: u32, height: u32) -> Result<(), Failure> {
         let tab = self.tab()?;
-        let size = json!({ "width": width, "height": height, "deviceScaleFactor": 0, "mobile": false });
+        // Keep the pixel ratio and mobile mode of the visit's device...
+        let mut size = self
+            .visit
+            .size()
+            .unwrap_or_else(|| json!({ "deviceScaleFactor": 0, "mobile": false }));
+        size["width"] = width.into();
+        size["height"] = height.into();
         self.call(&tab, "Emulation.setDeviceMetricsOverride", &size).await?;
         self.visit.set_size(size);
 
@@ -261,6 +268,22 @@ impl Driver {
 
         // A maximized window refuses the size, but the page has it already...
         let _ = self.chrome.call(None, "Browser.setContentsSize", &size).await;
+
+        Ok(())
+    }
+
+    pub(super) async fn become_device(&self, device: Device) -> Result<(), Failure> {
+        self.visit.set_size(device.screen());
+        let (width, height) = device.size();
+        self.resize(width, height).await?;
+
+        if device.has_touch() {
+            self.emulate(
+                "Emulation.setTouchEmulationEnabled",
+                json!({ "enabled": true, "maxTouchPoints": 5 }),
+            )
+            .await?;
+        }
 
         Ok(())
     }

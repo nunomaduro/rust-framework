@@ -1,6 +1,7 @@
 mod action;
 mod chrome;
 mod comparison;
+mod device;
 mod driver;
 mod executable;
 mod interacts_with_browser;
@@ -18,6 +19,7 @@ mod visit;
 
 use std::path::PathBuf;
 
+pub use self::device::Device;
 pub use self::interacts_with_browser::InteractsWithBrowser;
 pub use self::page::Page;
 pub use self::pending_page::PendingPage;

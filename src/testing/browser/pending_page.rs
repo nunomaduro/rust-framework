@@ -7,6 +7,7 @@ use ::url::{Host, Url};
 use serde_json::{Map, Value, json};
 
 use super::chrome::color_scheme;
+use super::device::Device;
 use super::page::Page;
 use super::server::Browser;
 use super::site::{Site, is_within};
@@ -32,6 +33,7 @@ pub struct PendingPage {
     host: Option<Host>,
     login: Option<Map<String, Value>>,
     cookies: Vec<(String, String)>,
+    device: Option<Device>,
     is_dark: bool,
     locale: Option<String>,
     timezone: Option<String>,
@@ -57,6 +59,7 @@ impl PendingPage {
             host: None,
             login: None,
             cookies: Vec::new(),
+            device: None,
             is_dark: false,
             locale: None,
             timezone: None,
@@ -122,6 +125,22 @@ impl PendingPage {
         let host =
             Host::parse(host).unwrap_or_else(|_| panic!("`{host}` isn't a valid host, such as `admin.example.com`"));
         self.host = Some(host);
+        self
+    }
+
+    /// Visit the page on `device`, with its screen size, pixel ratio, touch, and mobile mode.
+    ///
+    /// Tabs that open later in the visit are on the same device. The browser keeps its own user agent,
+    /// unless [`user_agent`](Self::user_agent) chooses another.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::prelude::*;
+    /// # async fn test(app: Application) {
+    /// app.visit("/").on(Device::IPhone15).assert_see("Menu").await;
+    /// # }
+    /// ```
+    pub fn on(mut self, device: Device) -> Self {
+        self.device = Some(device);
         self
     }
 
@@ -246,6 +265,11 @@ impl PendingPage {
             if let Err(failure) = page.context.cookie(name, value, &url, domain.as_deref()).await {
                 page.fail(&title, location, failure).await;
             }
+        }
+        if let Some(device) = self.device
+            && let Err(failure) = page.context.driver.become_device(device).await
+        {
+            page.fail(&title, location, failure).await;
         }
         for (method, params) in emulation {
             if let Err(failure) = page.context.driver.emulate(method, params).await {

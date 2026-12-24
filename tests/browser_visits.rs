@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use laravel::Application;
 use laravel::axum::response::Html;
 use laravel::http::Request;
-use laravel::testing::InteractsWithBrowser;
+use laravel::testing::{Device, InteractsWithBrowser};
+use serde_json::json;
 
 use crate::browser_support::{browse, configure, failure, html, routes};
 use crate::support::TempDir;
@@ -320,7 +321,7 @@ fn pages_have_the_same_time_zone_language_and_color_scheme_on_every_machine() {
         });
     });
     browse(app, async |app: Application| {
-        let expected = serde_json::json!(["UTC", "en-US", "1,234.5", "en-US", true]);
+        let expected = json!(["UTC", "en-US", "1,234.5", "en-US", true]);
         app.visit("/")
             .assert_script(SETTINGS, expected.clone())
             .press("Open")
@@ -459,5 +460,72 @@ fn a_visit_with_an_invalid_locale_fails() {
             message.contains(r#"Invalid locale name: `{"locale":"not a locale"}`"#),
             "{message}"
         );
+    });
+}
+
+const SCREEN: &str = "[
+    innerWidth,
+    innerHeight,
+    devicePixelRatio,
+    navigator.maxTouchPoints > 0,
+    matchMedia('(pointer: coarse)').matches,
+]";
+
+#[test]
+fn a_visit_on_a_device_has_its_screen_and_touch() {
+    let app = html(
+        r#"<meta name="viewport" content="width=device-width">
+        <button onclick="window.open('/')">Open</button>
+        <a href="/" target="_blank" rel="noopener">Link</a>"#,
+    );
+    browse(app, async |app: Application| {
+        let phone = json!([393, 852, 3, true, true]);
+        let page = app
+            .visit("/")
+            .on(Device::IPhone15)
+            .assert_script(SCREEN, phone.clone())
+            .await;
+        app.visit("/")
+            .assert_script(SCREEN, json!([1280, 720, 1, false, false]))
+            .await;
+        app.visit("/")
+            .on(Device::Desktop)
+            .assert_script(SCREEN, json!([1728, 1117, 2, false, false]))
+            .await;
+
+        page.press("Open")
+            .assert_tab_count(2)
+            .assert_script(SCREEN, phone.clone())
+            .switch_to_tab(0)
+            .click("Link")
+            .assert_tab_count(3)
+            .assert_script(SCREEN, phone)
+            .resize(852, 393)
+            .assert_script(SCREEN, json!([852, 393, 3, true, true]))
+            .await;
+    });
+}
+
+#[test]
+fn steps_work_on_a_phone_that_zooms_out_of_a_wide_page() {
+    let app = html(
+        r#"<style>body { margin: 0 } div { height: 1500px }</style>
+        <button style="margin-left: 800px" onclick="this.textContent = 'Pressed'">Press</button>
+        <div></div>
+        <input name="email" style="margin-left: 700px">
+        <button id="menu" style="margin-left: 600px" onmouseenter="this.textContent = 'Hovered'">Hover</button>"#,
+    );
+    browse(app, async |app: Application| {
+        app.visit("/")
+            .on(Device::Mobile)
+            // A phone lays out a page without a viewport tag as if it were 980 pixels wide...
+            .assert_script("document.documentElement.clientWidth", 980)
+            .press("Press")
+            .assert_see("Pressed")
+            .fill("email", "taylor@example.com")
+            .assert_value("email", "taylor@example.com")
+            .hover("#menu")
+            .assert_see("Hovered")
+            .await;
     });
 }
