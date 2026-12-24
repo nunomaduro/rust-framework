@@ -1663,6 +1663,27 @@ fn an_element_with_no_opacity_is_not_seen_but_can_be_used() {
 }
 
 #[test]
+fn an_element_that_an_ancestor_clips_away_is_not_seen() {
+    browse(
+        html(
+            r#"<div style="height: 0; overflow: hidden"><p id="panel">Collapsed</p></div>
+            <div style="height: 0; overflow: hidden"><p style="position: absolute">Menu</p></div>
+            <div style="height: 50px; overflow: hidden"><div style="height: 50px; overflow-y: auto">
+                <p style="height: 500px">Top</p><p>Bottom</p>
+            </div></div>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .assert_dont_see("Collapsed")
+                .assert_missing("#panel")
+                .assert_see("Menu")
+                .assert_see("Bottom")
+                .await;
+        },
+    );
+}
+
+#[test]
 fn text_assertions_leave_out_hidden_text_inside_a_visible_element() {
     browse(
         html(

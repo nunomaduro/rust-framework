@@ -191,6 +191,35 @@ async (name, args) => {
   // A step can use a checkbox with no opacity, as its label shows it, but nobody sees one...
   const isUnseen = (element) =>
     getComputedStyle(element).display === 'contents' ? isUnseen(parentOf(element)) : !call(element, 'checkVisibility', { opacityProperty: true });
+  // An element with `position: absolute` or `fixed` can escape the ancestors that clip the rest of their content...
+  const containerOf = (element) =>
+    ['absolute', 'fixed'].includes(getComputedStyle(element).position) ? (element.offsetParent ?? null) : parentOf(element);
+  const sidesOf = (element) => {
+    const box = call(element, 'getBoundingClientRect');
+    return [
+      [box.left, box.right],
+      [box.top, box.bottom],
+    ];
+  };
+  const isClipped = (element) => {
+    let sides = sidesOf(element);
+    const smallest = sides.map(([start, end]) => Math.min(1, end - start));
+    for (let around = containerOf(element); around !== null; around = containerOf(around)) {
+      // The window scrolls to what overflows the page...
+      if (around === document.body || around === document.documentElement) return false;
+      const { display, overflowX, overflowY } = getComputedStyle(around);
+      if (display === 'contents' || (display === 'inline' && !(around instanceof SVGElement))) continue;
+      const outer = sidesOf(around);
+      sides = sides.map(([start, end], axis) => {
+        const overflow = [overflowX, overflowY][axis];
+        if (overflow === 'visible') return [start, end];
+        // A person can scroll to anything in a box that scrolls, so go on with the box itself...
+        return ['auto', 'scroll'].includes(overflow) ? outer[axis] : [Math.max(start, outer[axis][0]), Math.min(end, outer[axis][1])];
+      });
+      if (sides.some(([start, end], axis) => end - start < smallest[axis])) return true;
+    }
+    return false;
+  };
   const hasShownText = (node) => {
     const range = document.createRange();
     range.selectNodeContents(node);
@@ -207,7 +236,7 @@ async (name, args) => {
       ? contentsOf(element).some((node) =>
           node instanceof Element ? isVisible(node) : node instanceof Text && hasShownText(node) && !isUnseen(element),
         )
-      : hasBox(element) && !isUnseen(element);
+      : hasBox(element) && !isUnseen(element) && !isClipped(element);
   const shows = (roots, text) => byText(roots, text, false, true).some(isVisible);
   const controls = 'a[href], button, input, select, textarea, option, optgroup, [contenteditable], [role]';
   const isDisabled = (element) => {
