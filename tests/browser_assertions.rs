@@ -841,6 +841,51 @@ fn button_assertions_check_the_visible_button() {
 }
 
 #[test]
+fn field_assertions_check_the_visible_field_that_a_step_used() {
+    browse(
+        html(
+            r#"<form style="display: none">
+                <input name="q">
+                <select name="unit"><option>h</option><option>d</option></select>
+                <input type="radio" name="plan" value="pro">
+                <label>Terms <input type="checkbox" style="display: none"></label>
+                <label>City <input disabled></label>
+            </form>
+            <form>
+                <input name="q">
+                <select name="unit"><option>h</option><option>d</option></select>
+                <input type="radio" name="plan" value="pro">
+                <label>Terms <input type="checkbox" style="display: none"></label>
+                <label>City <input></label>
+            </form>
+            <input type="hidden" name="token" value="abc">"#,
+        ),
+        async |app: Application| {
+            let page = app
+                .visit("/")
+                .fill("q", "acme")
+                .assert_value("q", "acme")
+                .select("unit", "d")
+                .assert_selected("unit", "d")
+                .radio("plan", "pro")
+                .assert_radio_selected("plan", "pro")
+                .check("Terms")
+                .assert_checked("Terms")
+                .assert_enabled("City")
+                .assert_value("token", "abc")
+                .await;
+            assert_eq!(page.value("q").await, "acme");
+
+            let (message, _) = failure(page.assert_value_is_not("q", "acme")).await;
+            assert!(
+                message.contains("expected `q` not to have the value `acme`, but it does"),
+                "{message}"
+            );
+        },
+    );
+}
+
+#[test]
 fn button_assertions_check_the_first_button_when_none_is_visible() {
     browse(
         html(

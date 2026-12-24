@@ -1364,7 +1364,7 @@ Laravel decides what a string means by checking these rules in order:
 
 Text changes more often than the rest of a page, so for an element without an `id` or a `name`, consider adding a `data-test` attribute and finding it with `@`.
 
-When several elements match, a step uses the first one it can, such as the first button that's visible and enabled. If a button's label also appears elsewhere on the page, such as in a heading, use `press` instead of `click`, because `press` prefers buttons and links over other elements.
+When several elements match, a step uses the first one it can, such as the first button that's visible and enabled. An assertion about a field, such as `assert_value`, checks the first visible one, or the first one if they're all hidden. If a button's label also appears elsewhere on the page, such as in a heading, use `press` instead of `click`, because `press` prefers buttons and links over other elements.
 
 > [!NOTE]
 > A tag name on its own, such as `h1`, has no CSS punctuation, so Laravel looks for an `id`, a `name`, or text that says "h1". To find the tag, write `:is(h1)` or a longer selector such as `main > h1`. Laravel also reads text with CSS punctuation, such as `Total: 42`, as a selector, so find that element by its `id` or a `data-test` attribute instead.

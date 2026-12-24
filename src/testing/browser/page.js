@@ -334,7 +334,11 @@ async (name, args) => {
     }
   };
   const tag = (element) => `\`<${read(element, 'localName')}${read(element, 'id') ? `#${read(element, 'id')}` : ''}>\``;
-  const field = (selector, value) => targets(selector, value, 'field')[0];
+  // Steps skip a hidden field, such as one in the phone's layout. A styled checkbox can be hidden while its label shows...
+  const field = (selector, value) => {
+    const found = fieldsOrLabels(selector, value);
+    return controlOf(found.find((element) => hasBox(element) || hasBox(controlOf(element))) ?? found[0]);
+  };
   const hasCheckedRole = (element) => ['checkbox', 'radio', 'switch', 'menuitemcheckbox', 'menuitemradio'].includes(call(element, 'getAttribute', 'role'));
   const isBox = (element) => element instanceof HTMLInputElement && ['checkbox', 'radio'].includes(element.type);
   const isChecked = (element) =>
@@ -513,8 +517,8 @@ async (name, args) => {
       const isIndeterminate = isBox(element) ? !element.checked && element.indeterminate : element.getAttribute('aria-checked') === 'mixed';
       return check(isIndeterminate, `expected ${describe(selector, value)} to be indeterminate, but it isn't`);
     },
-    radioSelected: (field, value) =>
-      check(isChecked(first(field, value)), `expected the radio button ${describe(field, value)} to be selected, but it isn't`),
+    radioSelected: (selector, value) =>
+      check(isChecked(field(selector, value)), `expected the radio button ${describe(selector, value)} to be selected, but it isn't`),
     radioNotSelected: (field, value) =>
       check(
         !matching(field, value).map(controlOf).some(isChecked),
