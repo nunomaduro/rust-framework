@@ -6,6 +6,7 @@ use std::pin::Pin;
 use ::url::{Host, Url};
 use serde_json::{Map, Value, json};
 
+use super::chrome::color_scheme;
 use super::page::Page;
 use super::server::Browser;
 use super::site::{Site, is_within};
@@ -32,6 +33,9 @@ pub struct PendingPage {
     login: Option<Map<String, Value>>,
     cookies: Vec<(String, String)>,
     is_dark: bool,
+    locale: Option<String>,
+    timezone: Option<String>,
+    user_agent: Option<String>,
     unrun: Unrun,
 }
 
@@ -54,6 +58,9 @@ impl PendingPage {
             login: None,
             cookies: Vec::new(),
             is_dark: false,
+            locale: None,
+            timezone: None,
+            user_agent: None,
             unrun: Unrun::new(call("visit", &[url]), Location::caller()),
         }
     }
@@ -133,6 +140,85 @@ impl PendingPage {
         self
     }
 
+    /// Visit the page in the language `locale`, such as `pt-BR` or `pt_BR`, instead of `en-US`.
+    ///
+    /// The browser asks for this language in the `Accept-Language` header, and JavaScript formats
+    /// numbers and dates for it. Tabs that open later in the visit use it too.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::prelude::*;
+    /// # async fn test(app: Application) {
+    /// app.visit("/").locale("pt-BR").assert_see("Bem-vindo").await;
+    /// # }
+    /// ```
+    pub fn locale(mut self, locale: &str) -> Self {
+        self.locale = Some(locale.replace('_', "-"));
+        self
+    }
+
+    /// Visit the page in the time zone `timezone`, such as `Asia/Tokyo`, instead of `UTC`.
+    ///
+    /// This changes the browser's time zone, and leaves the application's own as it is. Tabs that open
+    /// later in the visit use it too.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::prelude::*;
+    /// # async fn test(app: Application) {
+    /// app.visit("/events/1").timezone("Asia/Tokyo").assert_see("9:00 PM").await;
+    /// # }
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics when `timezone` isn't the name of a time zone.
+    #[track_caller]
+    pub fn timezone(mut self, timezone: &str) -> Self {
+        // Chrome keeps the old time zone when it doesn't know the name, without an error...
+        let known = jiff::tz::TimeZone::get(timezone)
+            .unwrap_or_else(|_| panic!("`{timezone}` isn't a valid time zone, such as `Asia/Tokyo`"));
+        self.timezone = known.iana_name().map(str::to_owned);
+        self
+    }
+
+    /// Visit the page with `user_agent` as the browser's user agent.
+    ///
+    /// The browser sends it in the `User-Agent` header, and JavaScript reads it from
+    /// `navigator.userAgent`. Tabs that open later in the visit use it too.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::prelude::*;
+    /// # async fn test(app: Application) {
+    /// app.visit("/").user_agent("Googlebot/2.1").assert_dont_see("Install our app").await;
+    /// # }
+    /// ```
+    pub fn user_agent(mut self, user_agent: &str) -> Self {
+        self.user_agent = Some(user_agent.to_owned());
+        self
+    }
+
+    fn emulation(&self) -> Vec<(&'static str, Value)> {
+        let mut emulation = Vec::new();
+        if self.is_dark {
+            emulation.push(("Emulation.setEmulatedMedia", color_scheme("dark")));
+        }
+        if let Some(timezone) = &self.timezone {
+            emulation.push(("Emulation.setTimezoneOverride", json!({ "timezoneId": timezone })));
+        }
+        if let Some(locale) = &self.locale {
+            emulation.push(("Emulation.setLocaleOverride", json!({ "locale": locale })));
+        }
+        if self.locale.is_some() || self.user_agent.is_some() {
+            // Chrome keeps its own user agent when this one is empty...
+            let mut agent = json!({ "userAgent": self.user_agent.as_deref().unwrap_or_default() });
+            if let Some(locale) = &self.locale {
+                agent["acceptLanguage"] = locale.as_str().into();
+            }
+            emulation.push(("Emulation.setUserAgentOverride", agent));
+        }
+
+        emulation
+    }
+
     pub(super) async fn open(mut self) -> Page {
         let (title, location) = self.unrun.start();
 
@@ -145,6 +231,7 @@ impl PendingPage {
 
         let site = Site::new(&self.application, self.host.as_ref());
         let url = site.resolve(&self.url);
+        let emulation = self.emulation();
         let page = Page {
             context: Browser::new_context(&self.application, site).await,
             application: self.application,
@@ -160,10 +247,10 @@ impl PendingPage {
                 page.fail(&title, location, failure).await;
             }
         }
-        if self.is_dark
-            && let Err(failure) = page.context.driver.set_dark_mode().await
-        {
-            page.fail(&title, location, failure).await;
+        for (method, params) in emulation {
+            if let Err(failure) = page.context.driver.emulate(method, params).await {
+                page.fail(&title, location, failure).await;
+            }
         }
         if let Err(failure) = page.context.driver.open(&url).await {
             page.fail(&title, location, failure).await;

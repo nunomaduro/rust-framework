@@ -7,7 +7,7 @@ use base64::Engine as _;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
-use super::chrome::{Chrome, Failure, TAB_CLOSED, TAB_CRASHED, color_scheme, is_unanswered, network};
+use super::chrome::{Chrome, Failure, TAB_CLOSED, TAB_CRASHED, is_unanswered, network};
 use super::executable::Executable;
 use super::keyboard::{self, Key};
 use super::visit::{Dialog, Tab, Visit, thrown};
@@ -265,12 +265,14 @@ impl Driver {
         Ok(())
     }
 
-    pub(super) async fn set_dark_mode(&self) -> Result<(), Failure> {
-        self.visit.set_dark();
-
-        self.call(&self.tab()?, "Emulation.setEmulatedMedia", &color_scheme(true))
+    /// Run an emulation command on the visit's tab, and on each tab and worker that starts later.
+    pub(super) async fn emulate(&self, method: &'static str, params: Value) -> Result<(), Failure> {
+        self.call(&self.tab()?, method, &params)
             .await
-            .map(drop)
+            .map_err(|failure| format!("{failure}: `{params}`"))?;
+        self.visit.add_emulation(method, params);
+
+        Ok(())
     }
 
     pub(super) async fn set_offline(&self, is_offline: bool) -> Result<(), Failure> {

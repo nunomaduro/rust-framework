@@ -356,3 +356,108 @@ fn a_visit_in_dark_mode_is_dark_from_its_first_load_and_in_new_tabs() {
             .await;
     });
 }
+
+/// A page that shows its time zone, language, number format, and user agent, and the headers of its request.
+fn settings() -> Application {
+    routes(|route| {
+        route.get("/", |request: Request| async move {
+            let header = |name| request.header(name).unwrap_or_default().to_owned();
+            Html(format!(
+                r#"<body data-language="{}" data-agent="{}">
+                <button onclick="window.open('/')">Open</button>
+                <a href="/" target="_blank" rel="noopener">Link</a>
+                <script>
+                    const settings = [
+                        Intl.DateTimeFormat().resolvedOptions().timeZone,
+                        navigator.language,
+                        (1234.5).toLocaleString(),
+                        document.body.dataset.language,
+                    ];
+                    const agents = [navigator.userAgent, document.body.dataset.agent];
+                </script>"#,
+                header("accept-language"),
+                header("user-agent"),
+            ))
+        });
+        route.get("/worker.js", || async {
+            let script =
+                "onconnect = async ({ ports }) => ports[0].postMessage(await (await fetch('/headers')).text())";
+            ([("content-type", "text/javascript")], script)
+        });
+        route.get("/headers", |request: Request| async move {
+            let header = |name| request.header(name).unwrap_or_default().to_owned();
+            format!("{} {}", header("user-agent"), header("accept-language"))
+        });
+    })
+}
+
+#[test]
+fn a_visit_may_choose_its_locale_timezone_and_user_agent() {
+    browse(settings(), async |app: Application| {
+        let chosen = ["Asia/Tokyo", "pt-BR", "1.234,5", "pt-BR"];
+        let agents = ["Bot/1.0", "Bot/1.0"];
+        let worker = r#"new Promise((resolve) => {
+            new SharedWorker('/worker.js').port.onmessage = ({ data }) => resolve(data);
+        })"#;
+        let page = app
+            .visit("/")
+            .locale("pt_BR")
+            .timezone("asia/tokyo")
+            .user_agent("Bot/1.0")
+            .assert_script("settings", chosen)
+            .assert_script("agents", agents)
+            .assert_script(worker, "Bot/1.0 pt-BR")
+            .await;
+        app.visit("/")
+            .assert_script("settings", ["UTC", "en-US", "1,234.5", "en-US"])
+            .await;
+
+        page.press("Open")
+            .assert_tab_count(2)
+            .assert_script("settings", chosen)
+            .assert_script("agents", agents)
+            .switch_to_tab(0)
+            .click("Link")
+            .assert_tab_count(3)
+            .assert_script("settings", chosen)
+            .assert_script("agents", agents)
+            .await;
+    });
+}
+
+#[test]
+fn a_locale_alone_keeps_the_user_agent_of_the_browser() {
+    browse(settings(), async |app: Application| {
+        app.visit("/")
+            .locale("pt-BR")
+            .assert_script("agents.every((agent) => agent.includes('Chrome/'))", true)
+            .await;
+    });
+}
+
+#[test]
+fn a_user_agent_alone_keeps_the_default_language() {
+    browse(settings(), async |app: Application| {
+        app.visit("/")
+            .user_agent("Bot/1.0")
+            .assert_script("settings", ["UTC", "en-US", "1,234.5", "en-US"])
+            .await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "`Mars/Base` isn't a valid time zone, such as `Asia/Tokyo`")]
+fn a_chosen_timezone_must_exist() {
+    let _ = settings().visit("/").timezone("Mars/Base");
+}
+
+#[test]
+fn a_visit_with_an_invalid_locale_fails() {
+    browse(settings(), async |app: Application| {
+        let (message, _) = failure(app.visit("/").locale("not a locale")).await;
+        assert!(
+            message.contains(r#"Invalid locale name: `{"locale":"not a locale"}`"#),
+            "{message}"
+        );
+    });
+}

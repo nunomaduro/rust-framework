@@ -66,8 +66,8 @@ pub(super) fn network(is_offline: bool) -> Value {
     json!({ "offline": is_offline, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1 })
 }
 
-pub(super) fn color_scheme(is_dark: bool) -> Value {
-    json!({ "features": [{ "name": "prefers-color-scheme", "value": if is_dark { "dark" } else { "light" } }] })
+pub(super) fn color_scheme(scheme: &str) -> Value {
+    json!({ "features": [{ "name": "prefers-color-scheme", "value": scheme }] })
 }
 
 pub(super) fn is_unanswered(failure: &str) -> bool {
@@ -408,11 +408,14 @@ impl Chrome {
             ("Emulation.setFocusEmulationEnabled", json!({ "enabled": true })),
             // Chrome ignores `TZ` on Windows...
             ("Emulation.setTimezoneOverride", json!({ "timezoneId": "UTC" })),
-            ("Emulation.setEmulatedMedia", color_scheme(visit.is_dark())),
-            ("Runtime.runIfWaitingForDebugger", json!({})),
-        ] {
+            ("Emulation.setEmulatedMedia", color_scheme("light")),
+        ]
+        .into_iter()
+        .chain(visit.emulation())
+        {
             self.notify(Some(session), method, &params);
         }
+        self.notify(Some(session), "Runtime.runIfWaitingForDebugger", &json!({}));
         visit.tab_opened(session, target);
     }
 
@@ -423,6 +426,9 @@ impl Chrome {
         }
         if visit.is_offline() {
             self.notify(Some(session), "Network.emulateNetworkConditions", &network(true));
+        }
+        for (method, params) in visit.emulation() {
+            self.notify(Some(session), method, &params);
         }
         self.notify(Some(session), "Runtime.runIfWaitingForDebugger", &json!({}));
     }

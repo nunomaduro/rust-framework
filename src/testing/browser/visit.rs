@@ -56,7 +56,8 @@ struct State {
     current: String,
     size: Option<Value>,
     is_offline: bool,
-    is_dark: bool,
+    /// The commands that set up each tab and worker, such as with a time zone.
+    emulation: Vec<(&'static str, Value)>,
     console: Vec<String>,
     errors: Vec<String>,
 }
@@ -96,12 +97,12 @@ impl Visit {
         self.state().is_offline = is_offline;
     }
 
-    pub(super) fn is_dark(&self) -> bool {
-        self.state().is_dark
+    pub(super) fn emulation(&self) -> Vec<(&'static str, Value)> {
+        self.state().emulation.clone()
     }
 
-    pub(super) fn set_dark(&self) {
-        self.state().is_dark = true;
+    pub(super) fn add_emulation(&self, method: &'static str, params: Value) {
+        self.state().emulation.push((method, params));
     }
 
     pub(super) fn console(&self) -> Vec<String> {

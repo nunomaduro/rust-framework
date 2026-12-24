@@ -1176,7 +1176,7 @@ page.navigate("/contact").assert_see("Contact us").await;
 
 The browser's requests reach the same application your test runs in. You may create models with factories, use [fakes](#fakes), [swap services](#swapping-services), and [travel through time](#time-travel) as you do in your other tests, and the pages you visit will reflect it. This includes the rows your test creates when you use [`refresh_database`](#refreshing-the-database), even though they're never committed.
 
-Pages see the same settings on every machine: the `UTC` time zone, the `en-US` language, and the light color scheme.
+Pages see the same settings on every machine: the `UTC` time zone, the `en-US` language, and the light color scheme. A visit may [choose its own](#browser-dark-mode).
 
 > [!NOTE]
 > Your test answers every request to `APP_URL`, over `http` and `https`, so you don't need to start a server or install a certificate. If your JavaScript contains your application's full URL, use the same host and port in `APP_URL`. Requests to other servers, such as Vite or a CDN, reach the real ones. Chrome checks HTTPS certificates as usual, except for certificates that use Laravel's test key.
@@ -1268,6 +1268,27 @@ app.visit("/").in_dark_mode().assert_see("Switch to light mode").await;
 ```
 
 The tabs that the visit opens are dark too.
+
+<a name="browser-locale"></a>
+#### Language, time zone, and user agent
+
+To see a page as someone in another country does, choose the browser's language with `locale` and its time zone with `timezone`:
+
+```rust
+app.visit("/events/1")
+    .locale("pt-BR")
+    .timezone("America/Sao_Paulo")
+    .assert_see("Bem-vindo")
+    .await;
+```
+
+The browser sends the language in the `Accept-Language` header, and JavaScript formats dates and numbers for it. These methods change only the browser, so your application's own locale and time zone stay the same.
+
+To visit a page as another browser or a bot, pass its user agent to `user_agent`:
+
+```rust
+app.visit("/").user_agent("Googlebot/2.1").assert_dont_see("Install our app").await;
+```
 
 <a name="finding-elements"></a>
 ### Finding elements
