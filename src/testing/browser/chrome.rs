@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, HashMap};
-#[cfg(windows)]
 use std::fs::File;
 use std::io::{BufRead as _, BufReader, PipeReader, PipeWriter, Write as _};
 use std::path::{Path, PathBuf};
@@ -142,13 +141,16 @@ impl Chrome {
         let mut command = piped_command(executable, &log, &alive, &input, &output)?;
         // On Linux, Chrome takes its language from `LANGUAGE` instead of `--lang`...
         command.args(ARGUMENTS).env("LANGUAGE", "en_US").env("TZ", "UTC");
-        if executable.is_headless() {
+        let profile_lock = if executable.is_headless() {
             command.args(HEADLESS_ARGUMENTS);
+            None
         } else {
+            let (profile, lock) = new_profile(&directory, slot)?;
             command
                 .arg("--no-startup-window")
-                .arg(format!("--user-data-dir={}", new_profile(&directory, slot).display()));
-        }
+                .arg(format!("--user-data-dir={}", profile.display()));
+            Some(lock)
+        };
         let child = command.args(environment_arguments()).spawn()?;
         // Close our copies of Chrome's ends, so each side sees when the other is gone...
         drop((command, alive, input, output));
@@ -165,7 +167,10 @@ impl Chrome {
         let reader = Arc::clone(&chrome);
         std::thread::Builder::new()
             .name(format!("chrome-{slot}"))
-            .spawn(move || reader.read(events, child))?;
+            .spawn(move || {
+                reader.read(events, child);
+                drop(profile_lock);
+            })?;
 
         // Pause each new tab and worker, so its visit hears everything that it does, and can disconnect it first...
         chrome.notify(
@@ -534,18 +539,29 @@ fn piped_command(
     Ok(command)
 }
 
-/// Name a new profile for the slot, and remove its old ones.
-///
-/// The slot's last Chrome may still be quitting, and a second Chrome on its profile would quit at once.
-fn new_profile(directory: &Path, slot: usize) -> PathBuf {
+/// Create a locked profile and remove the slot's unused profiles.
+fn new_profile(directory: &Path, slot: usize) -> std::io::Result<(PathBuf, File)> {
     let prefix = format!("profile-{slot}-");
     for entry in std::fs::read_dir(directory).into_iter().flatten().flatten() {
-        if entry.file_name().to_string_lossy().starts_with(&prefix) {
-            let _ = std::fs::remove_dir_all(entry.path());
+        if !entry.file_name().to_string_lossy().starts_with(&prefix) {
+            continue;
         }
+
+        // Another test process can release the slot but keep Chrome running between tests...
+        match File::open(entry.path().join("laravel.lock")) {
+            Ok(lock) if lock.try_lock().is_ok() => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            _ => continue,
+        }
+        let _ = std::fs::remove_dir_all(entry.path());
     }
 
-    directory.join(format!("{prefix}{}", std::process::id()))
+    let profile = directory.join(format!("{prefix}{}", getrandom::u64()?));
+    std::fs::create_dir(&profile)?;
+    let lock = File::create_new(profile.join("laravel.lock"))?;
+    lock.try_lock()?;
+
+    Ok((profile, lock))
 }
 
 fn environment_arguments() -> Vec<String> {
@@ -575,4 +591,25 @@ fn has_little_shared_memory() -> bool {
                 .find_map(|option| option.strip_prefix("size=")?.strip_suffix('k')?.parse::<u64>().ok())
                 .is_some_and(|size| size < SHARED_MEMORY_MINIMUM_KB)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profile_cleanup_waits_for_chrome_to_exit() {
+        let directory = tempfile::tempdir().unwrap();
+        let (first, lock) = new_profile(directory.path(), 1).unwrap();
+        let (second, _second_lock) = new_profile(directory.path(), 1).unwrap();
+
+        assert!(first.is_dir());
+        assert_ne!(first, second);
+
+        drop(lock);
+        new_profile(directory.path(), 1).unwrap();
+
+        assert!(!first.exists());
+        assert!(second.is_dir());
+    }
 }
