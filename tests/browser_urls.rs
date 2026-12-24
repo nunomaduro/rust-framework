@@ -437,6 +437,25 @@ fn back_and_forward_stay_on_the_first_and_last_pages() {
 }
 
 #[test]
+fn forward_stays_on_the_last_page_after_a_page_of_another_origin() {
+    browse(
+        routes(|route| {
+            route.get("/page-a", || async { Html("page 1") });
+        }),
+        async |app: Application| {
+            let page = app
+                .visit("/page-a")
+                .navigate("data:text/html,<title>Away</title>")
+                .await;
+            let started = std::time::Instant::now();
+            page.forward().assert_title("Away").await;
+
+            assert!(started.elapsed().as_secs_f64() < 2.0, "took {:?}", started.elapsed());
+        },
+    );
+}
+
+#[test]
 fn goes_back_and_forward_as_soon_as_the_page_is_ready() {
     browse(
         routes(|route| {

@@ -495,6 +495,15 @@ impl Driver {
         }
     }
 
+    /// Return whether the tab's history has an entry `delta` pages from the one it shows.
+    pub(super) async fn has_history(&self, delta: i32) -> Result<bool, Failure> {
+        let history = self.call(&self.tab()?, "Page.getNavigationHistory", &json!({})).await?;
+        let index = history["currentIndex"].as_i64().unwrap_or_default() + i64::from(delta);
+        let entries = history["entries"].as_array().map_or(0, Vec::len);
+
+        Ok(usize::try_from(index).is_ok_and(|index| index < entries))
+    }
+
     /// Return whether Chrome dropped the tab's navigation, which the page saw begin at `since`.
     pub(super) fn has_dropped_navigation_since(&self, since: f64) -> bool {
         self.visit

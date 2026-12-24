@@ -442,6 +442,10 @@ impl Page {
     /// Go `delta` pages through the history, and return whether that left the page's origin.
     async fn go(&self, delta: i32, deadline: Instant) -> Result<bool, Failure> {
         let driver = &self.context.driver;
+        // The page can't see the entries of other origins, so ask the browser whether one is there...
+        if !driver.has_history(delta).await? {
+            return Ok(false);
+        }
         let going = driver.page("traverse", &json!([delta])).await?;
         if going.is_null() {
             return Ok(false);
