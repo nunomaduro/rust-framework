@@ -59,6 +59,13 @@ async (name, args) => {
   // A shadow root shows only what its slots take, and a slot shows its own content only when it takes nothing...
   const isTaken = (text, element) =>
     text.assignedSlot !== null || !(read(element, 'shadowRoot') || (element instanceof HTMLSlotElement && element.assignedNodes().length > 0));
+  // A line break is a space. A block or a table cell can be read with or without one, so mark where it starts and ends...
+  const edgeOf = (element) => {
+    const { display } = getComputedStyle(element);
+    if (read(element, 'localName') === 'br') return display === 'none' ? '' : ' ';
+    return /^(inline|ruby|contents|none)/.test(display) ? '' : '\0';
+  };
+  const readings = (text) => (text.includes('\0') ? [' ', ''].map((edge) => text.replaceAll('\0', edge)) : [text]);
   const textOf = (element, cache, shown = false) => {
     if (cache.has(element)) return cache.get(element);
     let text = '';
@@ -73,7 +80,7 @@ async (name, args) => {
       for (const node of [...read(element, 'childNodes'), ...(read(element, 'shadowRoot')?.childNodes ?? [])]) {
         if (node === labeled) continue;
         if (read(node, 'nodeType') === Node.TEXT_NODE) text += ownText && (!shown || read(node, 'parentNode') !== element || isTaken(node, element)) ? node.nodeValue : '';
-        else if (read(node, 'nodeType') === Node.ELEMENT_NODE && !isSkipped(node)) text += textOf(node, cache, shown);
+        else if (read(node, 'nodeType') === Node.ELEMENT_NODE && !isSkipped(node)) text += edgeOf(node) + textOf(node, cache, shown) + edgeOf(node);
       }
     }
     cache.set(element, text);
@@ -82,9 +89,10 @@ async (name, args) => {
 
   const byText = (roots, needle, exact, shown = false) => {
     const wanted = normalize(needle);
-    const matches = exact
+    const isMatch = exact
       ? (text) => normalize(text) === wanted
       : (text) => normalize(text).toLowerCase().includes(wanted.toLowerCase());
+    const matches = (text) => readings(text).some(isMatch);
     const cache = new Map();
     const found = new Set();
     for (const root of roots) {
@@ -215,7 +223,7 @@ async (name, args) => {
     const selector = 'a, [role=link]';
     if (isCss(link) || link.startsWith('@')) return find(link).filter((element) => call(element, 'matches', selector));
     const [shown, whole] = [new Map(), new Map()];
-    return all(selector).filter((element) => [textOf(element, shown, true), textOf(element, whole)].some((text) => normalize(text) === normalize(link)));
+    return all(selector).filter((element) => [textOf(element, shown, true), textOf(element, whole)].flatMap(readings).some((text) => normalize(text) === normalize(link)));
   };
   const untypeable = ['date', 'datetime-local', 'month', 'week', 'time', 'color', 'range'];
   // The browser changes a value that an input can't hold, so try it on a copy...

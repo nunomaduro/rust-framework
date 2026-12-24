@@ -1568,6 +1568,29 @@ fn selected_assertions_check_every_option_of_a_multiple_select_box() {
 }
 
 #[test]
+fn a_line_break_a_block_or_a_cell_separates_the_words_around_it() {
+    browse(
+        html(
+            r"<address>Lantern Labs<br>Main Street 49</address>
+            <table><tr><td>Ada</td><td>Support</td></tr></table><ul><li>One</li><li>Two</li></ul>
+            <p>evalu<em>at</em><span hidden>x</span>ion<br style='display: none'>s</p>
+            <p style='display: flex'><span>$</span><span>10</span></p>",
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .assert_see("Lantern Labs Main Street 49")
+                .assert_dont_see("LabsMain")
+                .assert_see("Ada Support")
+                .assert_see("One Two")
+                .assert_see("evaluations")
+                .assert_see("$10")
+                .assert_see("$ 10")
+                .await;
+        },
+    );
+}
+
+#[test]
 fn text_assertions_leave_out_hidden_text_inside_a_visible_element() {
     browse(
         html(
