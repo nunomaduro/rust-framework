@@ -47,7 +47,7 @@ async (name, args) => {
 
   // A soft hyphen, a zero-width space, or a direction mark shows nothing, so it doesn't split a word...
   const unseen = /[\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
-  const normalize = (text) => String(text ?? '').replace(unseen, '').replace(/\s+/g, ' ').trim();
+  const normalize = (text) => String(text ?? '').replace(unseen, '').normalize('NFC').replace(/\s+/g, ' ').trim();
   const skipped = 'head, script, style, noscript, template';
   const isSkipped = (element) => call(element, 'matches', skipped);
   const descendants = (root) => [
@@ -89,11 +89,11 @@ async (name, args) => {
     return text;
   };
 
+  // Lowercase first, since only that turns `ẞ` into the `ß` that capitalizes to `SS`...
+  const ignoringCase = (text) => normalize(text).toLowerCase().toUpperCase();
   const byText = (roots, needle, exact, shown = false) => {
-    const wanted = normalize(needle);
-    const isMatch = exact
-      ? (text) => normalize(text) === wanted
-      : (text) => normalize(text).toLowerCase().includes(wanted.toLowerCase());
+    const wanted = exact ? normalize(needle) : ignoringCase(needle);
+    const isMatch = exact ? (text) => normalize(text) === wanted : (text) => ignoringCase(text).includes(wanted);
     const matches = (text) => readings(text).some(isMatch);
     const cache = new Map();
     const found = new Set();

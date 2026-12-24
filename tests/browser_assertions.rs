@@ -1607,6 +1607,22 @@ fn characters_that_show_nothing_dont_split_a_word() {
 }
 
 #[test]
+fn text_is_found_by_its_letters_whatever_their_case_or_form() {
+    browse(
+        html("<p>Cafe&#769; ΚΟΣΜΟΣ Große STRAẞE ﬁnal</p><button>Re&#769;sume&#769;</button>"),
+        async |app: Application| {
+            app.visit("/")
+                .assert_see("Café")
+                .assert_see("ΚΟΣ")
+                .assert_see("GROSSE Straße")
+                .assert_see("final")
+                .press("Résumé")
+                .await;
+        },
+    );
+}
+
+#[test]
 fn text_assertions_leave_out_hidden_text_inside_a_visible_element() {
     browse(
         html(
