@@ -1644,6 +1644,25 @@ fn text_that_the_browser_draws_something_else_for_is_not_seen() {
 }
 
 #[test]
+fn an_element_with_no_opacity_is_not_seen_but_can_be_used() {
+    browse(
+        html(
+            r#"<div style="opacity: 0"><p id="toast">Copied</p></div><p style="opacity: 0.5">Draft</p>
+            <label><input type="checkbox" id="terms" style="opacity: 0"> Terms</label>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .assert_dont_see("Copied")
+                .assert_missing("#toast")
+                .assert_see("Draft")
+                .check("terms")
+                .assert_checked("terms")
+                .await;
+        },
+    );
+}
+
+#[test]
 fn text_assertions_leave_out_hidden_text_inside_a_visible_element() {
     browse(
         html(

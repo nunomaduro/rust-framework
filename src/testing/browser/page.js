@@ -55,7 +55,7 @@ async (name, args) => {
     ...[...call(root, 'querySelectorAll', '*')].flatMap((element) => [element, ...(read(element, 'shadowRoot') ? descendants(read(element, 'shadowRoot')) : [])]),
   ];
   // An element with `visibility: hidden` can contain visible ones, so only its own text is hidden...
-  const isRemoved = (element) => (getComputedStyle(element).display === 'contents' ? !isVisible(element) : !call(element, 'checkVisibility'));
+  const isRemoved = (element) => (getComputedStyle(element).display === 'contents' ? !isVisible(element) : isUnseen(element));
   const showsOwnText = (element) =>
     getComputedStyle(element).visibility === 'visible' && !(element instanceof HTMLDetailsElement && !element.open);
   // Chrome updates every range on each change of the page, so thousands of them would block it...
@@ -188,6 +188,9 @@ async (name, args) => {
     const box = call(element, 'getBoundingClientRect');
     return box.width > 0 && box.height > 0 && call(element, 'checkVisibility', { visibilityProperty: true });
   };
+  // A step can use a checkbox with no opacity, as its label shows it, but nobody sees one...
+  const isUnseen = (element) =>
+    getComputedStyle(element).display === 'contents' ? isUnseen(parentOf(element)) : !call(element, 'checkVisibility', { opacityProperty: true });
   const hasShownText = (node) => {
     const range = document.createRange();
     range.selectNodeContents(node);
@@ -202,9 +205,9 @@ async (name, args) => {
   const isVisible = (element) =>
     getComputedStyle(element).display === 'contents'
       ? contentsOf(element).some((node) =>
-          node instanceof Element ? isVisible(node) : node instanceof Text && hasShownText(node),
+          node instanceof Element ? isVisible(node) : node instanceof Text && hasShownText(node) && !isUnseen(element),
         )
-      : hasBox(element);
+      : hasBox(element) && !isUnseen(element);
   const shows = (roots, text) => byText(roots, text, false, true).some(isVisible);
   const controls = 'a[href], button, input, select, textarea, option, optgroup, [contenteditable], [role]';
   const isDisabled = (element) => {
