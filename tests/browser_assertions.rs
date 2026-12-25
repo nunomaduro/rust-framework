@@ -1607,6 +1607,32 @@ fn selected_assertions_check_every_option_of_a_multiple_select_box() {
 }
 
 #[test]
+fn text_is_found_beside_and_inside_a_tree_deeper_than_the_stack() {
+    browse(
+        html(
+            r#"<button>Expand</button><div id="tree" hidden></div>
+            <script>
+                let parent = tree;
+                for (let level = 1; level <= 12000; level++) {
+                    const child = document.createElement('div');
+                    child.append(`level ${level}`);
+                    parent.append(child);
+                    parent = child;
+                }
+            </script>"#,
+        ),
+        async |app: Application| {
+            app.visit("/")
+                .assert_button_enabled("Expand")
+                .assert_present("level 12000")
+                .assert_dont_see("level 12000")
+                .assert_dont_see_in("#tree", "level 12001")
+                .await;
+        },
+    );
+}
+
+#[test]
 fn a_line_break_a_block_or_a_cell_separates_the_words_around_it() {
     browse(
         html(

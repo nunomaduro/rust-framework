@@ -73,62 +73,141 @@ async (name, args) => {
     return /^(inline|ruby|contents|none)/.test(display) ? '' : '\0';
   };
   const readings = (text) => (text.includes('\0') ? [' ', ''].map((edge) => text.replaceAll('\0', edge)) : [text]);
-  const textOf = (element, cache, shown = false, limit = Infinity) => {
-    if (cache.has(element)) return cache.get(element);
-    let text = '';
-    let letters = 0;
-    const ownText = !shown || showsOwnText(element);
-    if (shown && isRemoved(element)) {
-      text = '';
-    } else if (element instanceof HTMLInputElement && ['button', 'submit', 'reset'].includes(element.type)) {
-      text = ownText ? element.value : '';
-    } else {
-      // The options of a select, or what a text area holds, aren't part of the label around it...
-      const labeled = element instanceof HTMLLabelElement ? element.control : null;
-      for (const node of [...read(element, 'childNodes'), ...(read(element, 'shadowRoot')?.childNodes ?? [])]) {
-        if (node === labeled) continue;
+  const isText = (node) => node.nodeType === Node.TEXT_NODE;
+  const isRead = (node) => read(node, 'nodeType') === Node.ELEMENT_NODE && !isSkipped(node);
+  // Read `root` with a stack of its own, since a page can be deeper than the browser's. Pass each text to `say`, which returns
+  // false to stop, and call what `enter` returns once an element ends. Return the elements whose text isn't part of `root`'s...
+  const walk = (root, shown, say, enter) => {
+    const apart = [];
+    const rest = [root];
+    while (rest.length > 0) {
+      const next = rest.pop();
+      if (typeof next === 'function') {
+        next();
+        continue;
+      }
+      if (isText(next)) {
         // The browser draws a canvas or a text area without the text inside its tags...
-        if (read(node, 'nodeType') === Node.TEXT_NODE) text += !shown || (ownText && (node.nodeValue.trim() === '' || isDrawn(node))) ? node.nodeValue : '';
-        else if (read(node, 'nodeType') === Node.ELEMENT_NODE && !isSkipped(node)) {
-          const [edge, inner] = [edgeOf(node), textOf(node, cache, shown, limit)];
-          text += edge + inner + edge;
-          // A text that is already too long can't be the one to find...
-          if (limit < Infinity) letters += normalize(inner).replace(/[ \0]/g, '').length;
-          if (letters > limit) break;
+        if ((!shown || next.nodeValue.trim() === '' || isDrawn(next)) && say(next.nodeValue) === false) break;
+        continue;
+      }
+      rest.push(enter(next));
+      const ownText = !shown || showsOwnText(next);
+      const nodes = [...read(next, 'childNodes'), ...(read(next, 'shadowRoot')?.childNodes ?? [])].reverse();
+      if (shown && isRemoved(next)) {
+        // An element with `display: contents` can be clipped away while something inside it shows...
+        if (getComputedStyle(next).display === 'contents') apart.push(...nodes.filter(isRead));
+      } else if (next instanceof HTMLInputElement && ['button', 'submit', 'reset'].includes(next.type)) {
+        if (ownText) say(next.value);
+      } else {
+        // The options of a select, or what a text area holds, aren't part of the label around it...
+        const labeled = next instanceof HTMLLabelElement ? next.control : null;
+        for (const node of nodes) {
+          if (node === labeled) apart.push(node);
+          else if (isText(node) ? ownText : isRead(node)) rest.push(node);
         }
       }
     }
-    cache.set(element, text);
-    return text;
+    return apart;
   };
 
   // Lowercase first, since only that turns `ẞ` into the `ß` that capitalizes to `SS`...
   const ignoringCase = (text) => normalize(text).toLowerCase().toUpperCase();
-  const shownTextOf = (element) => normalize(readings(textOf(element, new Map(), true))[0]);
-  const byText = (roots, needle, exact, shown = false, whole = new Map()) => {
-    const wanted = exact ? normalize(needle) : ignoringCase(needle);
-    const isMatch = exact ? (text) => normalize(text) === wanted : (text) => ignoringCase(text).includes(wanted);
-    const matches = (text) => readings(text).some(isMatch);
-    const cache = shown ? new Map() : whole;
-    const limit = exact && shown ? wanted.length : Infinity;
-    // Reading what an element shows is slow, so skip the ones whose whole text doesn't have the letters in order...
-    const letters = [...wanted.replaceAll(' ', '')];
-    const canShow = (element) => {
-      if (limit === Infinity) return true;
-      const text = normalize(textOf(element, whole));
-      let at = 0;
-      return letters.every((letter) => (at = text.indexOf(letter, at) + 1) > 0);
+  // The letters of a text are those of its parts, wherever it's split and however the edges between them are read...
+  const lettersOf = (text, simplify) => (text.trim() === '' ? '' : simplify(text).normalize('NFD').replace(/[ \p{M}]/gu, ''));
+  const textOf = (element, shown = false, limit = Infinity) => {
+    let text = '';
+    let letters = 0;
+    const say = (part) => {
+      text += part;
+      // A text that is already too long can't be the one to find...
+      if (limit < Infinity) letters += lettersOf(part, normalize).length;
+      return letters <= limit;
     };
-    const matchesIn = (element) => canShow(element) && matches(textOf(element, cache, shown, limit));
-    const found = new Set();
-    for (const root of roots) {
-      for (const element of [root, ...descendants(root)]) {
-        if (call(element, 'closest', skipped) || !matchesIn(element)) continue;
-        const child = [...read(element, 'children'), ...(read(element, 'shadowRoot')?.children ?? [])].some((child) => !isSkipped(child) && matchesIn(child));
-        if (!child) found.add(element);
-      }
+    const enter = (inner) => {
+      const edge = inner === element ? '' : edgeOf(inner);
+      text += edge;
+      return () => {
+        text += edge;
+      };
+    };
+    walk(element, shown, say, enter);
+    return text;
+  };
+  const shownTextOf = (element) => normalize(readings(textOf(element, true))[0]);
+
+  // Reading the text of every element takes far too long on a deep page, so read the letters of `roots` once, and remember where
+  // those of each element start and end. The elements are in the order that they end...
+  const scan = (roots, shown, simplify) => {
+    let letters = '';
+    const spans = new Map();
+    const say = (part) => {
+      letters += lettersOf(part, simplify);
+    };
+    const rest = [...roots].reverse();
+    while (rest.length > 0) {
+      const root = rest.pop();
+      if (spans.has(root) || call(root, 'closest', skipped)) continue;
+      const enter = (element) => {
+        const start = letters.length;
+        return () => spans.set(element, { start, end: letters.length, isApart: element === root });
+      };
+      rest.push(...walk(root, shown, say, enter));
     }
-    return [...found];
+    return { letters, spans };
+  };
+  const holderOf = (element) => read(element, 'parentElement') ?? read(element, 'parentNode').host;
+  const innermost = (spans, matches) => {
+    const around = new Set();
+    const found = new Set();
+    for (const [element, span] of spans) {
+      if (!around.has(element)) {
+        if (!matches(element, span)) continue;
+        found.add(element);
+      }
+      if (span.isApart) found.delete(holderOf(element));
+      else around.add(holderOf(element));
+    }
+    return found;
+  };
+  const containing = (roots, needle, shown = false) => {
+    const [wanted, wantedLetters] = [ignoringCase(needle), lettersOf(needle, ignoringCase)];
+    const { letters, spans } = scan(roots, shown, ignoringCase);
+    const nextAt = (from) => {
+      const at = letters.indexOf(wantedLetters, from);
+      return at < from ? Infinity : at;
+    };
+    const places = [];
+    let next = nextAt(0);
+    return innermost(spans, (element, { start, end }) => {
+      for (; next + wantedLetters.length <= end; next = nextAt(next + 1)) places.push(next);
+      let isPlace = false;
+      // Letters whose spaces don't match in one element don't match in those around it either, so try each place once...
+      for (; places.at(-1) >= start; places.pop()) isPlace = true;
+      return isPlace && readings(textOf(element, shown)).some((text) => ignoringCase(text).includes(wanted));
+    });
+  };
+  // An element is found by the text it shows, and also by all of its text, such as when it's hidden...
+  const withText = (needle) => {
+    const root = document.documentElement;
+    const [wanted, wantedLetters] = [normalize(needle), lettersOf(needle, normalize)];
+    const { letters, spans } = scan([root], false, normalize);
+    const isInOrder = (letters) => {
+      let at = 0;
+      return [...wantedLetters].every((letter) => (at = letters.indexOf(letter, at) + 1) > 0);
+    };
+    // Reading what an element shows is slow, so go down only while the whole text has the letters in order and nothing hides it...
+    const unshown = new Set();
+    for (const [element, { start, end, isApart }] of [...spans].reverse()) {
+      const isInside = !isApart && unshown.has(holderOf(element));
+      if (isInside || !isInOrder(letters.slice(start, end)) || isUnseen(element)) unshown.add(element);
+    }
+    const hasText = (element, shown) => readings(textOf(element, shown, wantedLetters.length)).some((text) => normalize(text) === wanted);
+    const shown = innermost(spans, (element) => !unshown.has(element) && hasText(element, true));
+    const whole = innermost(spans, (element, { start, end }) => letters.slice(start, end) === wantedLetters && hasText(element, false));
+    const elements = [root, ...descendants(root)];
+    const found = [shown, whole].flatMap((matching) => elements.filter((element) => matching.has(element)));
+    return [...new Set(found)];
   };
 
   const isCss = (selector) => {
@@ -162,9 +241,7 @@ async (name, args) => {
       if (found.length > 0) return found;
     }
     if (value !== null) return [];
-    // An element is found by the text it shows, and also by all of its text, such as when it's hidden...
-    const whole = new Map();
-    return [...new Set([true, false].flatMap((shown) => byText([document.documentElement], selector, true, shown, whole)))];
+    return withText(selector);
   };
 
   const describe = (selector, value = null) =>
@@ -242,7 +319,7 @@ async (name, args) => {
           node instanceof Element ? isVisible(node) : node instanceof Text && hasShownText(node) && !isUnseen(element),
         )
       : hasBox(element) && !isUnseen(element) && !isClipped(element);
-  const shows = (roots, text) => byText(roots, text, false, true).some(isVisible);
+  const shows = (roots, text) => [...containing(roots, text, true)].some(isVisible);
   const controls = 'a[href], button, input, select, textarea, option, optgroup, [contenteditable], [role]';
   const isDisabled = (element) => {
     // A control inherits `aria-disabled` from the closest element that sets it...
@@ -285,8 +362,7 @@ async (name, args) => {
   const links = (link) => {
     const selector = 'a, [role=link]';
     if (isCss(link) || link.startsWith('@')) return find(link).filter((element) => call(element, 'matches', selector));
-    const [shown, whole] = [new Map(), new Map()];
-    return all(selector).filter((element) => [textOf(element, shown, true), textOf(element, whole)].flatMap(readings).some((text) => normalize(text) === normalize(link)));
+    return all(selector).filter((element) => [textOf(element, true), textOf(element)].flatMap(readings).some((text) => normalize(text) === normalize(link)));
   };
   const untypeable = ['date', 'datetime-local', 'month', 'week', 'time', 'color', 'range'];
   // The browser changes a value that an input can't hold, so try it on a copy...
@@ -606,7 +682,7 @@ async (name, args) => {
     seeIn: (selector, text) =>
       check(shows(matching(selector), text), `expected to see \`${text}\` in ${describe(selector)}, but it isn't there or isn't visible`),
     dontSeeIn: (selector, text) =>
-      check(byText(matching(selector), text, false).length === 0, `expected not to see \`${text}\` in ${describe(selector)}, but it's there`),
+      check(containing(matching(selector), text).size === 0, `expected not to see \`${text}\` in ${describe(selector)}, but it's there`),
     seeAnythingIn: (selector) =>
       check(shownTextOf(first(selector)) !== '', `expected ${describe(selector)} to contain some text, but it's empty`),
     seeNothingIn: (selector) => {
