@@ -255,6 +255,10 @@ impl Driver {
             .map(drop)
     }
 
+    pub(super) fn current_tab(&self) -> Result<String, Failure> {
+        self.tab().map(|tab| tab.id)
+    }
+
     pub(super) fn tabs(&self) -> Vec<String> {
         self.visit.tabs()
     }
@@ -483,6 +487,13 @@ impl Driver {
             }
             _ => Ok(()),
         }
+    }
+
+    /// Find an element, and return `None` when moving the focus to it opens a dialog.
+    pub(super) async fn locate(&self, args: &Value) -> Result<Option<String>, Failure> {
+        let element = self.changed(self.page("locate", args)).await?;
+
+        Ok(element.as_str().map(str::to_owned))
     }
 
     pub(super) async fn select(&self, element: &str, options: &[String]) -> Result<(), Failure> {

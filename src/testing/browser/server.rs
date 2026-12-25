@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -11,6 +12,7 @@ use tokio::sync::OnceCell;
 use tokio::task::AbortHandle;
 use tower::ServiceExt;
 
+use super::action::Action;
 use super::chrome::Failure;
 use super::driver::Driver;
 use super::proxy::Proxy;
@@ -72,10 +74,20 @@ impl Browser {
     }
 }
 
+/// An action that hasn't run yet, since moving the focus to its element opened a dialog.
+#[derive(Debug)]
+pub(super) struct Interrupted {
+    pub(super) title: String,
+    pub(super) selector: String,
+    pub(super) action: Action,
+}
+
 #[derive(Debug)]
 pub(super) struct BrowserContext {
     pub(super) driver: Arc<Driver>,
     pub(super) site: Site,
+    /// The interrupted action of each tab, by the tab's ID.
+    interrupted: Mutex<HashMap<String, Interrupted>>,
     served: Arc<Served>,
     proxy: AbortHandle,
     _slot: Arc<Slot>,
@@ -103,10 +115,15 @@ impl BrowserContext {
         Self {
             driver,
             site,
+            interrupted: Mutex::default(),
             served,
             proxy,
             _slot: slot,
         }
+    }
+
+    pub(super) fn interrupted(&self) -> MutexGuard<'_, HashMap<String, Interrupted>> {
+        self.interrupted.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(super) fn login(&self, session: Map<String, Value>) {

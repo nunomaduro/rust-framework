@@ -1484,7 +1484,21 @@ app.visit("/posts")
     .await;
 ```
 
-If your test runs any other step while a dialog is open, that step fails with a message that names the dialog. An `alert` closes by itself, so you don't need to answer it, and `assert_dialog_opened` doesn't detect it.
+If your test runs any other step while a dialog is open, that step fails with a message that names the dialog.
+
+Moving to a field can open a dialog too, such as when the field that your test leaves asks to confirm a change. The step ends when the dialog opens, and goes on once your test answers it:
+
+```rust
+app.visit("/settings")
+    .type_in_slowly("email", "taylor@laravel.com")
+    .fill("name", "Taylor")
+    .assert_dialog_opened("Change your email address?")
+    .accept_dialog()
+    .assert_value("name", "Taylor")
+    .await;
+```
+
+An `alert` closes by itself, so you don't need to answer it, and `assert_dialog_opened` doesn't detect it.
 
 <a name="tabs"></a>
 #### Tabs

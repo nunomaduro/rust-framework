@@ -1875,6 +1875,98 @@ fn a_step_may_open_a_dialog_for_the_next_one_to_answer() {
     );
 }
 
+/// Leaving `a` after a change asks once, and leaving `twice` asks two questions in a row.
+const ASKS_WHEN_LEFT: &str = r#"
+    <input id="a" onchange="confirm('Keep it?')"><input id="b"><input id="c" value="x">
+    <input id="twice" onchange="confirm('Sure?'); confirm('Really?')">
+    <input id="gone" onchange="confirm('Remove?') && document.getElementById('b').remove()">
+    <select id="sort"><option>Added</option><option>Name</option></select>"#;
+
+#[test]
+fn a_step_that_a_dialog_interrupts_goes_on_once_it_is_answered() {
+    browse(html(ASKS_WHEN_LEFT), async |app: Application| {
+        app.visit("/")
+            .type_in_slowly("a", "hi")
+            .fill("b", "there")
+            .assert_dialog_opened("Keep it?")
+            .accept_dialog()
+            .assert_value("a", "hi")
+            .assert_value("b", "there")
+            .type_in_slowly("a", "!")
+            .select("sort", "Name")
+            .assert_dialog_opened("Keep it?")
+            .dismiss_dialog()
+            .assert_selected("sort", "Name")
+            .type_in_slowly("twice", "1")
+            .append("c", "y")
+            .assert_dialog_opened("Sure?")
+            .accept_dialog()
+            .assert_dialog_opened("Really?")
+            .accept_dialog()
+            .assert_value("c", "xy")
+            .await;
+    });
+}
+
+#[test]
+fn a_step_that_a_dialog_interrupts_fails_when_the_answer_removes_its_field() {
+    browse(html(ASKS_WHEN_LEFT), async |app: Application| {
+        let page = app
+            .visit("/")
+            .type_in_slowly("gone", "1")
+            .fill("b", "there")
+            .assert_dialog_opened("Remove?")
+            .await;
+        let (message, _) = failure(page.accept_dialog()).await;
+
+        assert!(
+            message
+                .contains("the dialog interrupted `fill(\"b\", \"there\")`, which then failed: no element matches `b`"),
+            "{message}"
+        );
+    });
+}
+
+#[test]
+fn a_step_that_a_dialog_interrupts_goes_on_in_its_own_tab() {
+    browse(html(ASKS_WHEN_LEFT), async |app: Application| {
+        app.visit("/")
+            .execute("window.open('/', '_blank', 'noopener')")
+            .assert_tab_count(2)
+            .switch_to_tab(0)
+            .type_in_slowly("a", "hi")
+            .fill("b", "first")
+            .assert_dialog_opened("Keep it?")
+            .switch_to_tab(1)
+            .type_in_slowly("a", "hi")
+            .fill("b", "second")
+            .accept_dialog()
+            .assert_value("b", "second")
+            .switch_to_tab(0)
+            .accept_dialog()
+            .assert_value("b", "first")
+            .await;
+    });
+}
+
+#[test]
+fn a_dialog_that_was_already_open_fails_a_step_for_good() {
+    browse(html(ASKS_WHEN_LEFT), async |app: Application| {
+        let page = app
+            .visit("/")
+            .execute("setTimeout(() => confirm('Still there?'))")
+            .assert_dialog_opened("Still there?")
+            .await;
+        let (message, _) = failure(page.fill("b", "there")).await;
+
+        assert!(
+            message.contains("a JavaScript confirm dialog is blocking the page"),
+            "{message}"
+        );
+        page.accept_dialog().assert_value("b", "").await;
+    });
+}
+
 #[test]
 fn a_step_behind_an_open_dialog_never_runs() {
     browse(dialogs(), async |app: Application| {

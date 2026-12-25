@@ -157,6 +157,10 @@ fn act<P: StepsInternals>(page: P, title: String, selector: &str, action: Action
 /// A JavaScript `confirm` or `prompt` dialog blocks the page until a step answers it. `alert`
 /// dialogs close by themselves.
 ///
+/// Moving the focus to a step's field can open a dialog, such as when the field that it leaves asks to
+/// confirm a change. The step then ends early, and the step that answers the dialog finishes it.
+/// When it can't, such as when the answer removed the field, the answering step fails.
+///
 /// # Tabs
 ///
 /// When a click opens a tab or window, the steps that follow run in it. To return to another tab,

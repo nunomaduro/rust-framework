@@ -4,7 +4,7 @@ use std::time::Duration;
 use super::chrome::Failure;
 use super::keyboard;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) enum Action {
     Click,
     DoubleClick,

@@ -14,7 +14,7 @@ use super::chrome::Failure;
 use super::comparison::{parse_url, query_string_has, query_string_missing};
 use super::driver;
 use super::report::bullets;
-use super::server::BrowserContext;
+use super::server::{BrowserContext, Interrupted};
 use super::steps::{Answer, Kind, Step, call};
 use crate::foundation::Application;
 
@@ -204,7 +204,7 @@ impl Page {
             Kind::Execute(script) => driver.execute(script).await,
             Kind::JavascriptErrors => expect_none("JavaScript errors", &driver.javascript_errors()),
             Kind::ConsoleLogs => expect_none("console messages", &driver.console_messages()),
-            Kind::Act { selector, action } => self.act(selector, action, deadline).await,
+            Kind::Act { selector, action } => self.act(&step.title, selector, action, deadline).await,
             Kind::Navigate(url) => driver.open(&self.context.site.resolve(url)).await,
             Kind::Back => self.traverse(-1, deadline).await,
             Kind::Forward => self.traverse(1, deadline).await,
@@ -289,10 +289,27 @@ impl Page {
             Answer::Accept if dialog.is_prompt() => Some(dialog.default.as_str()),
             Answer::Accept | Answer::Dismiss => None,
         };
+        let tab = driver.current_tab()?;
         driver.answer_dialog(!matches!(answer, Answer::Dismiss), text).await?;
         self.settle(deadline).await;
 
-        Ok(())
+        // The answer can open the next dialog, which holds the action up as well...
+        if driver.dialog().is_some() {
+            return Ok(());
+        }
+        let interrupted = self.context.interrupted().remove(&tab);
+        let Some(Interrupted {
+            title,
+            selector,
+            action,
+        }) = interrupted
+        else {
+            return Ok(());
+        };
+
+        self.act(&title, &selector, &action, Instant::now() + TIMEOUT)
+            .await
+            .map_err(|failure| format!("the dialog interrupted `{title}`, which then failed: {failure}"))
     }
 
     async fn switch_tab(&self, index: usize, deadline: Instant) -> Result<(), Failure> {
@@ -309,19 +326,33 @@ impl Page {
         driver.switch_tab(&id).await
     }
 
-    async fn act(&self, selector: &str, action: &Action, deadline: Instant) -> Result<(), Failure> {
+    async fn act(&self, title: &str, selector: &str, action: &Action, deadline: Instant) -> Result<(), Failure> {
         action.validate()?;
 
-        if action.is_repeatable() {
+        let has_run = if action.is_repeatable() {
             retry(deadline, || async {
-                let element = self.locate(selector, action).await?;
-                self.perform(action, &element, deadline).await
-            })
-            .await?;
-        } else {
-            self.act_once(selector, action, deadline).await?;
-        }
+                let Some(element) = self.locate(selector, action).await? else {
+                    return Ok(false);
+                };
 
+                self.perform(action, &element, deadline).await.map(|()| true)
+            })
+            .await?
+        } else {
+            self.act_once(selector, action, deadline).await?
+        };
+
+        if !has_run {
+            let interrupted = Interrupted {
+                title: title.to_owned(),
+                selector: selector.to_owned(),
+                action: action.clone(),
+            };
+            let tab = self.context.driver.current_tab()?;
+            self.context.interrupted().insert(tab, interrupted);
+
+            return Ok(());
+        }
         if action.may_navigate() {
             self.settle(deadline).await;
         }
@@ -329,34 +360,33 @@ impl Page {
         Ok(())
     }
 
-    async fn act_once(&self, selector: &str, action: &Action, deadline: Instant) -> Result<(), Failure> {
+    /// Run an action that can't repeat, and return whether it ran before a dialog opened.
+    async fn act_once(&self, selector: &str, action: &Action, deadline: Instant) -> Result<bool, Failure> {
         loop {
-            let element = retry(deadline, || self.locate(selector, action)).await?;
+            let Some(element) = retry(deadline, || self.locate(selector, action)).await? else {
+                return Ok(false);
+            };
             match self.perform(action, &element, deadline).await {
                 Err(failure) if is_gone(&failure, &element) && Instant::now() < deadline => {}
                 Err(failure) if is_missed(&failure) && Instant::now() < deadline => {
                     tokio::time::sleep(POLL_INTERVAL).await;
                 }
-                result => return result,
+                result => return result.map(|()| true),
             }
         }
     }
 
-    async fn locate(&self, selector: &str, action: &Action) -> Result<String, Failure> {
+    async fn locate(&self, selector: &str, action: &Action) -> Result<Option<String>, Failure> {
         let value = match action {
             Action::Radio(value) => Some(value),
             Action::Check(value) | Action::Uncheck(value) => value.as_ref(),
             _ => None,
         };
 
-        self.mark(json!([selector, value, action.needs(), action.target(), false]))
+        self.context
+            .driver
+            .locate(&json!([selector, value, action.needs(), action.target(), false]))
             .await
-    }
-
-    async fn mark(&self, args: Value) -> Result<String, Failure> {
-        let css = self.context.driver.page("locate", &args).await?;
-
-        Ok(css.as_str().unwrap_or_default().to_owned())
     }
 
     async fn perform(&self, action: &Action, element: &str, deadline: Instant) -> Result<(), Failure> {
@@ -399,9 +429,10 @@ impl Page {
             Action::Hover => driver.hover(element).await,
             Action::Drag(to) => {
                 // Keep the mark of the element being dragged...
-                let to = retry(deadline, || self.mark(json!([to, null, "visible", "element", true]))).await?;
+                let args = json!([to, null, "visible", "element", true]);
+                let to = retry(deadline, || driver.page("locate", &args)).await?;
 
-                driver.drag(element, &to).await
+                driver.drag(element, to.as_str().unwrap_or_default()).await
             }
             Action::Keys(keys) => {
                 for key in keys {
