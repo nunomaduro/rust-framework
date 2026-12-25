@@ -67,8 +67,9 @@ pub use laravel_http::auth::{__Page, __PageKind, __VerifiedUser, __authenticated
 #[doc(inline)]
 pub use laravel_http::auth::{
     Ability, Access, Auth, AuthConfig, Authenticatable, Authenticate, AuthenticateVia, Authenticated, Authorizable,
-    Decision, MustVerifyEmail, PendingAttempt, PendingLogin, RedirectIfAuthenticated, RememberToken, RequestGuard,
-    RequireVerifiedEmail, UserProvider, events, has_verified_email, page, policy,
+    Decision, MustVerifyEmail, PendingAttempt, PendingLogin, PendingTwoFactor, RedirectIfAuthenticated, RememberToken,
+    RequestGuard, RequirePassword, RequireScopes, RequireVerifiedEmail, Scopes, TwoFactor, TwoFactorAuthenticatable,
+    TwoFactorCredentials, TwoFactorRequired, TwoFactorUpdate, UserProvider, events, has_verified_email, page, policy,
 };
 
 pub use self::passwords::{Passwords, ResetPasswordEmail};
@@ -76,9 +77,7 @@ pub use self::verification::{EmailVerification, InvalidVerificationLink, Verific
 
 #[cfg(feature = "database")]
 #[doc(inline)]
-pub use laravel_http::auth::{
-    NewAccessToken, PendingAccessToken, PersonalAccessToken, RequireScopes, Scopes, TokenConfig,
-};
+pub use laravel_http::auth::{NewAccessToken, PendingAccessToken, PersonalAccessToken, TokenConfig};
 
 /// Define a migration that creates the `personal_access_tokens` table for users with integer IDs.
 ///
