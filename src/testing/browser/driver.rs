@@ -238,6 +238,10 @@ impl Driver {
         Ok(())
     }
 
+    pub(super) fn is_offline(&self) -> bool {
+        self.visit.is_offline()
+    }
+
     pub(super) fn dialog(&self) -> Option<Dialog> {
         self.visit.current()?.dialog
     }

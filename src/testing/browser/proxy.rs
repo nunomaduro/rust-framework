@@ -9,8 +9,8 @@ use axum::serve::Listener;
 use http::{Request, header};
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
+use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
-use hyper_util::service::TowerToHyperService;
 use rustls::ServerConfig;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
@@ -110,7 +110,8 @@ impl Proxy {
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
-        let service = self.router.map_request(move |mut request: Request<Incoming>| {
+        let driver = self.driver;
+        let router = self.router.map_request(move |mut request: Request<Incoming>| {
             request.extensions_mut().insert(ConnectInfo(address));
             // The application reads the scheme from the URI, which Chrome sends without one...
             let host = request.headers().get(header::HOST).and_then(|host| host.to_str().ok());
@@ -120,9 +121,22 @@ impl Proxy {
 
             request.map(Body::new)
         });
+        // Chrome lets a page send requests while a reload replaces it, even offline, and on a connection that's already open...
+        let service = service_fn(move |request| {
+            let is_offline = driver.upgrade().is_some_and(|driver| driver.is_offline());
+            let router = router.clone();
+
+            async move {
+                if is_offline {
+                    return Err(io::Error::other("the visit is offline"));
+                }
+
+                router.oneshot(request).await.map_err(|never| match never {})
+            }
+        });
 
         let _ = http1::Builder::new()
-            .serve_connection(TokioIo::new(stream), TowerToHyperService::new(service))
+            .serve_connection(TokioIo::new(stream), service)
             .with_upgrades()
             .await;
     }

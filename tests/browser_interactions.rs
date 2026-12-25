@@ -1,3 +1,5 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use laravel::Application;
@@ -2419,6 +2421,56 @@ fn a_service_worker_shows_its_offline_page() {
             .navigate("/")
             .assert_see_in("#title", "Home")
             .await;
+    });
+}
+
+/// Chrome fires `online` on the page that a reload replaces, and lets its requests out. A synchronous one leaves before the
+/// page is gone.
+#[test]
+fn a_page_that_reloads_offline_never_reaches_the_application() {
+    let sent = Arc::new(AtomicUsize::new(0));
+    let app = {
+        let sent = Arc::clone(&sent);
+        routes(move |route| {
+            route.get("/", || async {
+                Html(
+                    r#"<h1 id="title">Home</h1><p id="log"></p>
+                    <script>
+                        navigator.serviceWorker.oncontrollerchange = () => log.textContent = 'ready';
+                        navigator.serviceWorker.register('/worker.js');
+                        addEventListener('online', () => {
+                            const request = new XMLHttpRequest();
+                            request.open('GET', '/sync', false);
+                            request.send();
+                        });
+                    </script>"#,
+                )
+            });
+            route.get("/worker.js", || async {
+                (
+                    [("content-type", "text/javascript")],
+                    r#"const page = () => new Response('<h1 id="title">Offline</h1>', { headers: { 'content-type': 'text/html' } });
+                    onactivate = (event) => event.waitUntil(clients.claim());
+                    onfetch = (event) => event.request.mode === 'navigate' && event.respondWith(fetch(event.request).catch(page));"#,
+                )
+            });
+            route.get("/sync", move || {
+                sent.fetch_add(1, Ordering::SeqCst);
+                async { "Synced" }
+            });
+        })
+    };
+    browse(app, async |app: Application| {
+        let page = app
+            .visit("/")
+            .assert_see_in("#log", "ready")
+            .offline()
+            .refresh()
+            .assert_see_in("#title", "Offline")
+            .await;
+        assert_eq!(sent.load(Ordering::SeqCst), 0);
+
+        page.online().refresh().assert_see_in("#title", "Home").await;
     });
 }
 
