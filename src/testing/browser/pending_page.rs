@@ -7,11 +7,11 @@ use ::url::{Host, Url};
 use laravel_core::auth::CredentialsInternals;
 use serde_json::{Map, Value, json};
 
-use super::chrome::color_scheme;
+use super::chrome::{Failure, color_scheme};
 use super::city::City;
 use super::device::Device;
 use super::page::Page;
-use super::server::Browser;
+use super::server::{Browser, BrowserContext};
 use super::site::{Site, is_within};
 use super::steps::{Unrun, call};
 use crate::foundation::Application;
@@ -294,42 +294,40 @@ impl PendingPage {
 
         let site = Site::new(&self.application, self.host.as_ref());
         let url = site.resolve(&self.url);
-        let emulation = self.emulation();
         let page = Page {
             context: Browser::new_context(&self.application, site).await,
-            application: self.application,
+            application: self.application.clone(),
         };
 
-        if let Some(login) = self.login {
-            page.context.login(login);
-        }
-        let session_domain = page.application.config().session.domain.as_deref();
-        let domain = session_domain.and_then(|domain| cookie_domain(domain, &url));
-        for (name, value) in &self.cookies {
-            if let Err(failure) = page.context.cookie(name, value, &url, domain.as_deref()).await {
-                page.fail(&title, location, failure).await;
-            }
-        }
-        if let Some(device) = self.device
-            && let Err(failure) = page.context.driver.become_device(device).await
-        {
-            page.fail(&title, location, failure).await;
-        }
-        if self.geolocation.is_some()
-            && let Err(failure) = page.context.driver.grant_geolocation().await
-        {
-            page.fail(&title, location, failure).await;
-        }
-        for (method, params) in emulation {
-            if let Err(failure) = page.context.driver.emulate(method, params).await {
-                page.fail(&title, location, failure).await;
-            }
-        }
-        if let Err(failure) = page.context.driver.open(&url).await {
+        if let Err(failure) = self.load(&page.context, &url).await {
             page.fail(&title, location, failure).await;
         }
 
         page
+    }
+
+    async fn load(&self, context: &BrowserContext, url: &str) -> Result<(), Failure> {
+        if let Some(login) = &self.login {
+            context.login(login.clone());
+        }
+
+        let session_domain = self.application.config().session.domain.as_deref();
+        let domain = session_domain.and_then(|domain| cookie_domain(domain, url));
+        for (name, value) in &self.cookies {
+            context.cookie(name, value, url, domain.as_deref()).await?;
+        }
+
+        if let Some(device) = self.device {
+            context.driver.become_device(device).await?;
+        }
+        if self.geolocation.is_some() {
+            context.driver.grant_geolocation().await?;
+        }
+        for (method, params) in self.emulation() {
+            context.driver.emulate(method, params).await?;
+        }
+
+        context.driver.open(url).await
     }
 }
 
