@@ -13,7 +13,7 @@ use crate::browser_support::{browse, failure, html, routes};
 use crate::support::TempDir;
 
 #[test]
-fn may_append_text_to_an_input_field() {
+fn append_adds_text_after_what_an_input_field_holds() {
     browse(
         html(r#"<input id="name" name="name" type="text" value="John">"#),
         async |app: Application| {
@@ -25,7 +25,7 @@ fn may_append_text_to_an_input_field() {
 }
 
 #[test]
-fn may_append_text_to_an_empty_input_field() {
+fn append_fills_an_empty_input_field() {
     browse(
         html(r#"<input id="name" name="name" type="text">"#),
         async |app: Application| {
@@ -37,7 +37,7 @@ fn may_append_text_to_an_empty_input_field() {
 }
 
 #[test]
-fn may_append_text_to_a_textarea() {
+fn append_adds_text_after_what_a_textarea_holds() {
     browse(
         html(r#"<textarea id="message" name="message">Hello</textarea>"#),
         async |app: Application| {
@@ -76,7 +76,7 @@ fn typed_values_may_be_owned_strings() {
 }
 
 #[test]
-fn may_clear_an_input_field() {
+fn clear_empties_an_input_field() {
     browse(
         html(r#"<input id="name" name="name" type="text" value="John Doe">"#),
         async |app: Application| {
@@ -88,7 +88,7 @@ fn may_clear_an_input_field() {
 }
 
 #[test]
-fn may_clear_a_textarea() {
+fn clear_empties_a_textarea() {
     browse(
         html(r#"<textarea id="message" name="message">Hello World</textarea>"#),
         async |app: Application| {
@@ -100,7 +100,7 @@ fn may_clear_a_textarea() {
 }
 
 #[test]
-fn may_clear_a_field_and_then_fill_it() {
+fn a_cleared_field_can_be_filled() {
     browse(
         html(r#"<input id="name" name="name" type="text" value="John Doe">"#),
         async |app: Application| {
@@ -112,7 +112,7 @@ fn may_clear_a_field_and_then_fill_it() {
 }
 
 #[test]
-fn may_fill_text_in_an_input_field_and_a_textarea() {
+fn fill_sets_the_text_of_an_input_field_and_a_textarea() {
     browse(
         html(r#"<input id="name" name="name" type="text"><textarea id="message" name="message"></textarea>"#),
         async |app: Application| {
@@ -461,7 +461,7 @@ fn can_fill_an_input_with_exact_match_css_selectors() {
 }
 
 #[test]
-fn may_type_in_an_input_field_and_a_textarea() {
+fn type_in_replaces_the_text_of_an_input_field_and_fills_a_textarea() {
     browse(
         html(r#"<input id="name" name="name" type="text" value="Initial Value"><textarea id="message"></textarea>"#),
         async |app: Application| {
@@ -476,7 +476,7 @@ fn may_type_in_an_input_field_and_a_textarea() {
 }
 
 #[test]
-fn may_type_in_slowly_after_what_the_field_holds() {
+fn type_in_slowly_types_after_what_the_field_holds() {
     browse(
         html(
             r#"<input id="name" name="name" type="text" value="Hi ">
@@ -499,7 +499,7 @@ fn may_type_in_slowly_after_what_the_field_holds() {
 }
 
 #[test]
-fn may_type_with_a_custom_delay_between_the_keys() {
+fn type_in_every_waits_between_the_keys() {
     browse(
         html(r#"<input name="search" value="Hi ">"#),
         async |app: Application| {
@@ -597,7 +597,7 @@ fn steps_wait_for_an_element_that_a_script_adds_late() {
 }
 
 #[test]
-fn may_click_a_link() {
+fn clicking_a_link_opens_its_page() {
     browse(
         routes(|route| {
             route.get("/", || async { Html(r#"<a href="/about">About Us</a>"#) });
@@ -615,7 +615,7 @@ fn may_click_a_link() {
 }
 
 #[test]
-fn may_click_a_javascript_link_that_takes_a_few_milliseconds_to_redirect() {
+fn clicking_a_button_follows_the_link_its_script_clicks_later() {
     browse(
         routes(|route| {
             route.get("/", || async {
@@ -642,7 +642,7 @@ fn may_click_a_javascript_link_that_takes_a_few_milliseconds_to_redirect() {
 }
 
 #[test]
-fn may_click_a_link_with_an_id_selector() {
+fn clicking_a_link_by_its_id_opens_its_page() {
     browse(
         routes(|route| {
             route.get("/", || async {
@@ -831,7 +831,7 @@ fn can_assert_a_context_menu_opens_on_right_click() {
 }
 
 #[test]
-fn may_press_a_button_by_text_name_and_data_test() {
+fn buttons_are_pressed_by_text_name_and_data_test() {
     browse(
         html(
             r#"<form>
@@ -848,7 +848,7 @@ fn may_press_a_button_by_text_name_and_data_test() {
 }
 
 #[test]
-fn may_press_an_input_button_by_value_name_and_data_test() {
+fn input_buttons_are_pressed_by_value_name_and_data_test() {
     browse(
         html(
             r#"<form>
@@ -881,7 +881,7 @@ fn press_prefers_a_button_to_other_elements_with_the_same_text() {
 }
 
 #[test]
-fn may_submit_a_form() {
+fn submit_submits_the_form() {
     browse(
         html(
             r##"<form id="form" action="#"><button type="submit">Send</button></form>
@@ -927,7 +927,7 @@ fn submits_only_once_when_the_page_takes_longer_than_an_attempt_to_handle_the_su
 }
 
 #[test]
-fn may_check_a_checkbox_whether_or_not_it_is_checked() {
+fn check_checks_a_checkbox_whether_or_not_it_is_checked() {
     browse(
         html(
             r#"<input type="checkbox" id="terms" name="terms"><label for="terms">I agree to the terms</label>
@@ -949,7 +949,7 @@ fn may_check_a_checkbox_whether_or_not_it_is_checked() {
 }
 
 #[test]
-fn may_check_a_checkbox_with_a_specific_value() {
+fn check_checks_only_the_checkbox_with_the_given_value() {
     browse(
         html(
             r#"<input type="checkbox" id="option1" name="options[]" value="1"><label for="option1">Option 1</label>
@@ -965,7 +965,7 @@ fn may_check_a_checkbox_with_a_specific_value() {
 }
 
 #[test]
-fn may_uncheck_a_checkbox_whether_or_not_it_is_checked() {
+fn uncheck_unchecks_a_checkbox_whether_or_not_it_is_checked() {
     browse(
         html(r#"<input type="checkbox" id="terms" name="terms" checked><input type="checkbox" id="news" name="news">"#),
         async |app: Application| {
@@ -978,7 +978,7 @@ fn may_uncheck_a_checkbox_whether_or_not_it_is_checked() {
 }
 
 #[test]
-fn may_uncheck_a_checkbox_with_a_specific_value() {
+fn uncheck_unchecks_only_the_checkbox_with_the_given_value() {
     browse(
         html(
             r#"<input type="checkbox" id="option1" name="options" value="1" checked>
@@ -994,7 +994,7 @@ fn may_uncheck_a_checkbox_with_a_specific_value() {
 }
 
 #[test]
-fn may_select_a_radio_button_by_name_and_by_id() {
+fn radio_buttons_are_selected_by_name_and_by_id() {
     browse(
         html(
             r#"<input type="radio" id="male" name="gender" value="male"><label for="male">Male</label>
@@ -1013,7 +1013,7 @@ fn may_select_a_radio_button_by_name_and_by_id() {
 }
 
 #[test]
-fn may_select_an_option_by_value_or_label() {
+fn options_are_selected_by_value_or_label() {
     browse(
         html(
             r#"<select name="country" data-testid="my-country-field">
@@ -1035,7 +1035,7 @@ fn may_select_an_option_by_value_or_label() {
 }
 
 #[test]
-fn may_select_multiple_options() {
+fn a_multiple_select_box_takes_several_options() {
     browse(
         html(
             r#"<select id="countries" name="countries[]" multiple>
@@ -1058,7 +1058,7 @@ fn may_select_multiple_options() {
 }
 
 #[test]
-fn may_select_options_that_look_like_options() {
+fn options_that_look_like_command_line_flags_are_selected() {
     browse(
         html(
             r#"<select id="sizes" name="sizes[]" multiple>
@@ -1082,7 +1082,7 @@ fn may_select_options_that_look_like_options() {
 
 #[test]
 #[should_panic(expected = "the browser step `select(\"country\", [\"fr\"])` failed")]
-fn may_not_select_an_option_that_does_not_exist() {
+fn selecting_an_option_that_does_not_exist_fails() {
     browse(
         html(
             r#"<select name="country">
@@ -1097,7 +1097,7 @@ fn may_not_select_an_option_that_does_not_exist() {
 }
 
 #[test]
-fn may_send_keys_to_an_element() {
+fn keys_presses_a_key_in_an_element() {
     browse(
         html(
             r#"<input id="input" type="text">
@@ -1182,7 +1182,7 @@ fn select_never_changes_an_inert_select() {
 }
 
 #[test]
-fn may_send_multiple_keys_to_an_element() {
+fn keys_presses_several_keys_in_order() {
     browse(html(r#"<input id="input" type="text">"#), async |app: Application| {
         let page = app.visit("/").await;
         page.keys("#input", ["a", "b", "c"]).await;
@@ -1209,7 +1209,7 @@ fn keys_wait_for_the_navigation_they_start() {
 }
 
 #[test]
-fn may_hover_an_element() {
+fn hovering_an_element_applies_its_hover_styles() {
     browse(
         html(
             r#"<style>
@@ -1250,7 +1250,7 @@ const DRAG: &str = r#"<style>
     </script>"#;
 
 #[test]
-fn may_drag_an_element_to_another_element() {
+fn an_element_is_dragged_and_dropped_on_another() {
     browse(html(DRAG), async |app: Application| {
         let page = app.visit("/").await;
         page.drag("#source", "#target").await;
@@ -1259,7 +1259,7 @@ fn may_drag_an_element_to_another_element() {
 }
 
 #[test]
-fn may_drag_an_element_to_another_element_using_element_names() {
+fn elements_are_dragged_by_their_names() {
     browse(html(DRAG), async |app: Application| {
         let page = app.visit("/").await;
         page.drag("source", "target").await;
@@ -1285,7 +1285,7 @@ fn a_drag_reaches_a_target_that_only_its_last_move_is_over() {
 }
 
 #[test]
-fn may_drag_inside_a_shadow_root() {
+fn elements_are_dragged_inside_a_shadow_root() {
     let app = routes(|route| {
         route.get("/", || async {
             Html(format!(
@@ -1479,7 +1479,7 @@ fn a_window_that_closes_while_a_script_runs_returns_the_test_to_the_opener() {
 }
 
 #[test]
-fn may_attach_a_file_by_name_and_by_id() {
+fn files_are_attached_by_name_and_by_id() {
     browse(
         html(r#"<form><input type="file" id="avatar" name="avatar"><input type="file" id="cv" name="cv"></form>"#),
         async |app: Application| {
@@ -1515,7 +1515,7 @@ fn attach_resolves_a_relative_path_against_the_base_path() {
 }
 
 #[test]
-fn may_attach_several_files_to_a_multiple_file_input() {
+fn a_multiple_file_input_takes_several_files() {
     browse(
         html(r#"<input type="file" name="photos[]" multiple>"#),
         async |app: Application| {
@@ -1570,7 +1570,7 @@ fn attaching_a_missing_file_fails_at_once() {
 }
 
 #[test]
-fn may_get_the_text_of_an_element_with_nested_elements() {
+fn text_includes_the_text_of_nested_elements() {
     browse(
         html(r#"<div id="content">Hello World</div><div id="nested">Hello <span>World</span></div>"#),
         async |app: Application| {
@@ -1582,7 +1582,7 @@ fn may_get_the_text_of_an_element_with_nested_elements() {
 }
 
 #[test]
-fn may_get_an_attribute_of_an_element_or_none() {
+fn attribute_returns_the_value_or_none() {
     browse(
         html(r#"<a id="link" href="/about" title="About Us">About</a>"#),
         async |app: Application| {
@@ -1595,7 +1595,7 @@ fn may_get_an_attribute_of_an_element_or_none() {
 }
 
 #[test]
-fn may_run_a_script_on_the_page() {
+fn script_returns_values_and_awaits_promises() {
     browse(html(r#"<span id="value">Hello</span>"#), async |app: Application| {
         let page = app.visit("/").await;
         assert_eq!(
@@ -1609,7 +1609,7 @@ fn may_run_a_script_on_the_page() {
 }
 
 #[test]
-fn may_fail_when_a_script_returns_another_type() {
+fn script_fails_when_the_value_has_another_type() {
     browse(html("<p>Hello</p>"), async |app: Application| {
         let page = app.visit("/").await;
         let (message, _) = crate::browser_support::failure(async move {
@@ -1661,7 +1661,7 @@ fn a_page_whose_steps_all_ran_drops_quietly() {
 }
 
 #[test]
-fn may_set_the_viewport_size() {
+fn resize_sets_the_viewport_size() {
     browse(
         html(
             r#"<style>
@@ -1755,7 +1755,7 @@ fn dialogs() -> Application {
 }
 
 #[test]
-fn may_accept_or_dismiss_a_confirm_dialog() {
+fn a_confirm_dialog_is_accepted_or_dismissed() {
     browse(dialogs(), async |app: Application| {
         app.visit("/")
             .press("Delete")
@@ -1770,7 +1770,7 @@ fn may_accept_or_dismiss_a_confirm_dialog() {
 }
 
 #[test]
-fn may_type_in_a_prompt_or_keep_its_default() {
+fn a_prompt_is_answered_accepted_or_dismissed() {
     browse(dialogs(), async |app: Application| {
         app.visit("/")
             .press("Rename")
@@ -2053,7 +2053,7 @@ fn tabs() -> Application {
 }
 
 #[test]
-fn may_switch_between_the_tabs_a_test_opened() {
+fn switch_to_tab_moves_between_the_tabs_a_test_opened() {
     browse(tabs(), async |app: Application| {
         app.visit("/")
             .click("Read more")
@@ -2099,7 +2099,7 @@ fn switching_to_a_tab_that_isnt_open_fails() {
 }
 
 #[test]
-fn may_double_click_an_element() {
+fn double_click_sends_two_clicks_and_a_double_click() {
     browse(
         html(
             r#"<h1 id="title" onclick="log.textContent += 'click '" ondblclick="log.textContent += 'double'">Title</h1><p id="log"></p>"#,
@@ -2136,7 +2136,7 @@ const MAP: &str = r#"<div id="map" style="width: 3000px; height: 3000px" onclick
     <p id="log" style="position: fixed; top: 0; right: 0; pointer-events: none"></p>"#;
 
 #[test]
-fn may_click_at_a_position_in_an_element_larger_than_the_window() {
+fn click_at_clicks_a_position_in_an_element_larger_than_the_window() {
     browse(html(MAP), async |app: Application| {
         app.visit("/")
             .click_at("#map", 40, 120)
@@ -2201,7 +2201,7 @@ const HELD: &str = r#"<button id="row">Row</button><input name="code"><button id
     </script>"#;
 
 #[test]
-fn may_hold_a_key_while_other_steps_run() {
+fn with_key_down_holds_the_key_while_other_steps_run() {
     browse(html(HELD), async |app: Application| {
         app.visit("/")
             .with_key_down("Shift", |page| {
@@ -2251,7 +2251,7 @@ fn holding_an_unknown_key_fails() {
 }
 
 #[test]
-fn may_wait_for_a_length_of_time() {
+fn wait_pauses_for_the_given_time() {
     browse(
         html(r#"<button onclick="setTimeout(() => log.textContent = 'saved', 200)">Save</button><p id="log"></p>"#),
         async |app: Application| {
@@ -2276,7 +2276,7 @@ fn requests(script: &'static str) -> Application {
 }
 
 #[test]
-fn may_wait_until_the_network_is_idle() {
+fn wait_for_network_idle_waits_until_the_requests_finish() {
     browse(
         requests(
             r#"<button onclick="setTimeout(search, 200)">Search</button><p id="log"></p>
@@ -2348,7 +2348,7 @@ const CONNECTION: &str = r#"<p id="connection"></p><p id="log"></p><button oncli
     </script>"#;
 
 #[test]
-fn may_go_offline_and_back_online() {
+fn a_page_goes_offline_and_back_online() {
     browse(html(CONNECTION), async |app: Application| {
         app.visit("/")
             .assert_see_in("#connection", "connected")
@@ -2662,7 +2662,7 @@ fn an_unknown_key_fails_before_any_key_is_pressed() {
 }
 
 #[test]
-fn may_send_named_keys_chords_and_characters_to_an_element() {
+fn keys_accepts_named_keys_chords_and_characters() {
     browse(html(r#"<input id="input" value="old">"#), async |app: Application| {
         let page = app.visit("/").await;
         page.keys(
@@ -2744,7 +2744,7 @@ fn a_character_without_a_key_goes_to_the_focused_element() {
 }
 
 #[test]
-fn may_not_select_a_disabled_option() {
+fn selecting_a_disabled_option_fails() {
     browse(
         html(
             r#"<select name="plan">
@@ -2788,7 +2788,7 @@ fn a_script_may_end_in_a_semicolon_or_have_several_statements() {
 }
 
 #[test]
-fn may_execute_a_script_whose_value_is_not_json() {
+fn execute_runs_a_script_whose_value_is_not_json() {
     browse(html("<title>Home</title>"), async |app: Application| {
         let page = app.visit("/").await;
         page.execute("window")
@@ -3053,7 +3053,7 @@ fn filling_a_field_replaces_its_value_without_emptying_it_first() {
 }
 
 #[test]
-fn may_fill_a_textarea_with_thousands_of_lines() {
+fn fill_sets_thousands_of_lines_in_a_textarea() {
     let lines = (1..=5_000)
         .map(|line| format!("line {line}"))
         .collect::<Vec<_>>()
@@ -3078,7 +3078,7 @@ fn may_fill_a_textarea_with_thousands_of_lines() {
 }
 
 #[test]
-fn may_select_a_visually_hidden_radio_button_that_its_label_shows() {
+fn a_visually_hidden_radio_button_that_its_label_shows_is_selected() {
     browse(
         html(
             r#"<style>
@@ -3246,7 +3246,7 @@ fn rich_text_has_a_value_with_its_line_breaks() {
 }
 
 #[test]
-fn may_append_to_rich_text_and_keep_its_formatting() {
+fn append_keeps_the_formatting_of_rich_text() {
     browse(html(EDITOR), async |app: Application| {
         app.visit("/")
             .append("#editor", " again")
@@ -3266,7 +3266,7 @@ fn may_append_to_rich_text_and_keep_its_formatting() {
 }
 
 #[test]
-fn may_fill_rich_text_that_takes_the_focus_through_the_editor_around_it() {
+fn fill_replaces_rich_text_that_takes_the_focus_through_the_editor_around_it() {
     for page in [
         r#"<p id="first">Hello</p><p>Second</p><script>document.designMode = "on"</script>"#,
         r#"<div contenteditable><div id="first" contenteditable>Hello</div><p>Second</p></div>"#,

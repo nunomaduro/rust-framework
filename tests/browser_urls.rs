@@ -43,7 +43,7 @@ async fn origin(page: &laravel::testing::Page) -> String {
 }
 
 #[test]
-fn may_assert_the_current_url_in_full_by_path_and_with_wildcards() {
+fn assert_url_is_accepts_a_full_url_a_path_or_wildcards() {
     browse(pages(), async |app: Application| {
         let page = app.visit("/test-url?ignored=1#and-this").await;
         let origin = origin(&page).await;
@@ -58,7 +58,7 @@ fn may_assert_the_current_url_in_full_by_path_and_with_wildcards() {
 
 #[test]
 #[should_panic(expected = "expected the path to be `/wrong-path`, but it's `/login`")]
-fn may_fail_when_asserting_a_url_path_that_does_not_match() {
+fn asserting_the_path_of_a_url_fails_when_it_differs() {
     browse(pages(), async |app: Application| {
         app.visit("/login").assert_url_is("/wrong-path").await;
     });
@@ -66,14 +66,14 @@ fn may_fail_when_asserting_a_url_path_that_does_not_match() {
 
 #[test]
 #[should_panic(expected = "expected the URL to be `*://*/wrong-path`, but it's `http://localhost/login`")]
-fn may_fail_when_asserting_a_wildcard_url_that_does_not_match() {
+fn asserting_a_wildcard_url_fails_when_it_does_not_match() {
     browse(pages(), async |app: Application| {
         app.visit("/login").assert_url_is("*://*/wrong-path").await;
     });
 }
 
 #[test]
-fn may_fail_when_asserting_a_full_url_that_does_not_match() {
+fn asserting_a_full_url_fails_when_it_differs() {
     browse(pages(), async |app: Application| {
         let page = app.visit("/test-url").await;
         let expected = format!("{}/wrong-url", origin(&page).await);
@@ -134,7 +134,7 @@ fn an_https_app_url_keeps_the_session() {
 }
 
 #[test]
-fn may_assert_the_scheme_host_and_port() {
+fn scheme_host_and_port_assertions_check_the_current_url() {
     browse(pages(), async |app: Application| {
         app.visit("/test-url")
             .assert_scheme_is("http")
@@ -149,7 +149,7 @@ fn may_assert_the_scheme_host_and_port() {
 
 #[test]
 #[should_panic(expected = "expected the scheme to be `https`, but it's `http`")]
-fn may_fail_when_asserting_the_scheme_but_it_differs() {
+fn asserting_the_scheme_fails_when_it_differs() {
     browse(pages(), async |app: Application| {
         app.visit("/test-url").assert_scheme_is("https").await;
     });
@@ -157,7 +157,7 @@ fn may_fail_when_asserting_the_scheme_but_it_differs() {
 
 #[test]
 #[should_panic(expected = "expected the scheme not to be `http`, but it is")]
-fn may_fail_when_asserting_the_scheme_is_not_but_it_is() {
+fn asserting_the_scheme_differs_fails_when_it_matches() {
     browse(pages(), async |app: Application| {
         app.visit("/test-url").assert_scheme_is_not("http").await;
     });
@@ -165,7 +165,7 @@ fn may_fail_when_asserting_the_scheme_is_not_but_it_is() {
 
 #[test]
 #[should_panic(expected = "expected the host to be `wrong-host.com`, but it's `localhost`")]
-fn may_fail_when_asserting_the_host_but_it_differs() {
+fn asserting_the_host_fails_when_it_differs() {
     browse(pages(), async |app: Application| {
         app.visit("/test-url").assert_host_is("wrong-host.com").await;
     });
@@ -173,7 +173,7 @@ fn may_fail_when_asserting_the_host_but_it_differs() {
 
 #[test]
 #[should_panic(expected = "expected the host not to be `localhost`, but it is")]
-fn may_fail_when_asserting_the_host_is_not_but_it_is() {
+fn asserting_the_host_differs_fails_when_it_matches() {
     browse(pages(), async |app: Application| {
         app.visit("/test-url").assert_host_is_not("localhost").await;
     });
@@ -181,7 +181,7 @@ fn may_fail_when_asserting_the_host_is_not_but_it_is() {
 
 #[test]
 #[should_panic(expected = "expected the port to be `9999`, but it's `")]
-fn may_fail_when_asserting_the_port_but_it_differs() {
+fn asserting_the_port_fails_when_it_differs() {
     browse(pages(), async |app: Application| {
         app.visit("/test-url").assert_port_is(9999).await;
     });
@@ -189,14 +189,14 @@ fn may_fail_when_asserting_the_port_but_it_differs() {
 
 #[test]
 #[should_panic(expected = "expected the port not to be `80`, but it is")]
-fn may_fail_when_asserting_the_port_is_not_but_it_is() {
+fn asserting_the_port_differs_fails_when_it_matches() {
     browse(pages(), async |app: Application| {
         app.visit("/test-url").assert_port_is_not(80).await;
     });
 }
 
 #[test]
-fn may_assert_the_path() {
+fn path_assertions_check_the_whole_path_or_part_of_it() {
     browse(pages(), async |app: Application| {
         app.visit("/test/nested/path")
             .assert_path_is("/test/nested/path")
@@ -213,7 +213,7 @@ fn may_assert_the_path() {
 
 #[test]
 #[should_panic(expected = "expected the path to be `/wrong-path`, but it's `/test-path`")]
-fn may_fail_when_asserting_the_path_but_it_differs() {
+fn asserting_the_path_fails_when_it_differs() {
     browse(pages(), async |app: Application| {
         app.visit("/test-path").assert_path_is("/wrong-path").await;
     });
@@ -221,7 +221,7 @@ fn may_fail_when_asserting_the_path_but_it_differs() {
 
 #[test]
 #[should_panic(expected = "expected the path not to be `/test-path`, but it is")]
-fn may_fail_when_asserting_the_path_is_not_but_it_is() {
+fn asserting_the_path_differs_fails_when_it_matches() {
     browse(pages(), async |app: Application| {
         app.visit("/test-path").assert_path_is_not("/test-path").await;
     });
@@ -229,7 +229,7 @@ fn may_fail_when_asserting_the_path_is_not_but_it_is() {
 
 #[test]
 #[should_panic(expected = "expected the path to begin with `/wrong`, but it's `/test/nested/path`")]
-fn may_fail_when_asserting_the_path_begins_with_but_it_does_not() {
+fn asserting_the_start_of_the_path_fails_when_it_differs() {
     browse(pages(), async |app: Application| {
         app.visit("/test/nested/path").assert_path_begins_with("/wrong").await;
     });
@@ -237,7 +237,7 @@ fn may_fail_when_asserting_the_path_begins_with_but_it_does_not() {
 
 #[test]
 #[should_panic(expected = "expected the path to end with `/wrong`, but it's `/test/nested/path`")]
-fn may_fail_when_asserting_the_path_ends_with_but_it_does_not() {
+fn asserting_the_end_of_the_path_fails_when_it_differs() {
     browse(pages(), async |app: Application| {
         app.visit("/test/nested/path").assert_path_ends_with("/wrong").await;
     });
@@ -245,14 +245,14 @@ fn may_fail_when_asserting_the_path_ends_with_but_it_does_not() {
 
 #[test]
 #[should_panic(expected = "expected the path to contain `wrong`, but it's `/test/nested/path`")]
-fn may_fail_when_asserting_the_path_contains_but_it_does_not() {
+fn asserting_the_path_contains_text_fails_when_it_does_not() {
     browse(pages(), async |app: Application| {
         app.visit("/test/nested/path").assert_path_contains("wrong").await;
     });
 }
 
 #[test]
-fn may_assert_the_path_matches_a_route_with_or_without_parameters() {
+fn assert_route_matches_routes_with_or_without_parameters() {
     browse(pages(), async |app: Application| {
         app.visit("/test-path")
             .assert_route(test_path, ())
@@ -266,7 +266,7 @@ fn may_assert_the_path_matches_a_route_with_or_without_parameters() {
 #[should_panic(
     expected = "the browser step `assert_route(\"/test-path\")` failed: expected the path to be `/test-path`, but it's `/login`"
 )]
-fn may_fail_when_asserting_a_route_but_the_path_differs() {
+fn asserting_a_route_fails_when_the_path_differs() {
     browse(pages(), async |app: Application| {
         app.visit("/login").assert_route(test_path, ()).await;
     });
@@ -274,7 +274,7 @@ fn may_fail_when_asserting_a_route_but_the_path_differs() {
 
 #[test]
 #[should_panic(expected = "expected the path to be `/test-path/example`, but it's `/test-path/wrong-slug`")]
-fn may_fail_when_asserting_a_route_with_the_wrong_parameters() {
+fn asserting_a_route_fails_when_its_parameters_differ() {
     browse(pages(), async |app: Application| {
         app.visit("/test-path/wrong-slug")
             .assert_route(test_slug, "example")
@@ -283,7 +283,7 @@ fn may_fail_when_asserting_a_route_with_the_wrong_parameters() {
 }
 
 #[test]
-fn may_assert_the_query_string() {
+fn query_string_assertions_check_parameters_and_their_values() {
     browse(pages(), async |app: Application| {
         app.visit("/test-query?param=value&empty=")
             .assert_query_string_present("param")
@@ -296,7 +296,7 @@ fn may_assert_the_query_string() {
 
 #[test]
 #[should_panic(expected = "expected the query string to have `missing`, but the URL is `http://localhost/")]
-fn may_fail_when_asserting_a_query_string_parameter_is_present_but_it_is_not() {
+fn asserting_a_query_string_parameter_is_present_fails_when_it_is_not() {
     browse(pages(), async |app: Application| {
         app.visit("/test-query?param=value")
             .assert_query_string_present("missing")
@@ -306,7 +306,7 @@ fn may_fail_when_asserting_a_query_string_parameter_is_present_but_it_is_not() {
 
 #[test]
 #[should_panic(expected = "expected the query string's `param` to be `wrong`, but it's `value`")]
-fn may_fail_when_asserting_a_query_string_value_but_it_differs() {
+fn asserting_a_query_string_value_fails_when_it_differs() {
     browse(pages(), async |app: Application| {
         app.visit("/test-query?param=value")
             .assert_query_string_has("param", "wrong")
@@ -316,7 +316,7 @@ fn may_fail_when_asserting_a_query_string_value_but_it_differs() {
 
 #[test]
 #[should_panic(expected = "expected the query string not to have `param`, but the URL is `http://localhost/")]
-fn may_fail_when_asserting_a_query_string_parameter_is_missing_but_it_is_not() {
+fn asserting_a_query_string_parameter_is_missing_fails_when_it_is_not() {
     browse(pages(), async |app: Application| {
         app.visit("/test-query?param=value")
             .assert_query_string_missing("param")
@@ -325,7 +325,7 @@ fn may_fail_when_asserting_a_query_string_parameter_is_missing_but_it_is_not() {
 }
 
 #[test]
-fn may_assert_the_fragment() {
+fn fragment_assertions_check_the_whole_fragment_or_its_start() {
     browse(pages(), async |app: Application| {
         app.visit("/test-fragment")
             .assert_fragment_is("section1-subsection")
@@ -338,7 +338,7 @@ fn may_assert_the_fragment() {
 
 #[test]
 #[should_panic(expected = "expected the fragment to be `wrong-section`, but it's `section1-subsection`")]
-fn may_fail_when_asserting_the_fragment_but_it_differs() {
+fn asserting_the_fragment_fails_when_it_differs() {
     browse(pages(), async |app: Application| {
         app.visit("/test-fragment").assert_fragment_is("wrong-section").await;
     });
@@ -346,7 +346,7 @@ fn may_fail_when_asserting_the_fragment_but_it_differs() {
 
 #[test]
 #[should_panic(expected = "expected the fragment to begin with `wrong`, but it's `section1-subsection`")]
-fn may_fail_when_asserting_the_fragment_begins_with_but_it_does_not() {
+fn asserting_the_start_of_the_fragment_fails_when_it_differs() {
     browse(pages(), async |app: Application| {
         app.visit("/test-fragment").assert_fragment_begins_with("wrong").await;
     });
@@ -354,7 +354,7 @@ fn may_fail_when_asserting_the_fragment_begins_with_but_it_does_not() {
 
 #[test]
 #[should_panic(expected = "expected the fragment not to be `section1-subsection`, but it is")]
-fn may_fail_when_asserting_the_fragment_is_not_but_it_is() {
+fn asserting_the_fragment_differs_fails_when_it_matches() {
     browse(pages(), async |app: Application| {
         app.visit("/test-fragment")
             .assert_fragment_is_not("section1-subsection")
@@ -363,7 +363,7 @@ fn may_fail_when_asserting_the_fragment_is_not_but_it_is() {
 }
 
 #[test]
-fn may_navigate_back_and_forward() {
+fn back_and_forward_move_through_the_visited_pages() {
     browse(
         routes(|route| {
             route.get("/page-a", || async { Html("page 1") });
@@ -386,7 +386,7 @@ fn may_navigate_back_and_forward() {
 }
 
 #[test]
-fn may_navigate_back_and_forward_across_origins() {
+fn back_and_forward_work_across_origins() {
     browse(
         routes(|route| {
             route.get("/page-a", || async { Html("page 1") });
@@ -608,7 +608,7 @@ fn a_page_may_keep_the_user_from_going_back() {
 }
 
 #[test]
-fn may_refresh_the_page() {
+fn refresh_loads_the_page_again() {
     let loads = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&loads);
     browse(
@@ -686,7 +686,7 @@ fn goes_back_and_forward_only_once_when_the_page_is_slow() {
 }
 
 #[test]
-fn may_assert_a_full_url_that_ends_in_a_slash() {
+fn assert_url_is_accepts_the_home_page_with_or_without_its_slash() {
     browse(
         routes(|route| {
             route.get("/", || async { Html("Home") });
