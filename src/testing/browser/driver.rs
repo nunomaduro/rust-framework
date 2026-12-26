@@ -619,7 +619,7 @@ impl Driver {
                     const value = ({}\n);
                     return await (typeof value === 'function' ? value() : value);
                 }} catch (error) {{
-                    throw error instanceof SyntaxError ? new Error(String(error)) : error;
+                    throw String(error).startsWith('SyntaxError') ? new Error(String(error)) : error;
                 }}
             }})()",
             source.trim_end_matches(';')

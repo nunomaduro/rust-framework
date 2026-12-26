@@ -2787,10 +2787,17 @@ fn may_execute_a_script_whose_value_is_not_json() {
 fn a_script_that_throws_a_syntax_error_runs_only_once() {
     browse(html("<script>window.runs = 0;</script>"), async |app: Application| {
         let page = app.visit("/").await;
-        let (message, _) = crate::browser_support::failure(page.execute("(window.runs += 1, JSON.parse('{'))")).await;
+        for (runs, throws) in [
+            (1, "JSON.parse('{')"),
+            (2, "document.querySelector('!')"),
+            (3, "(() => { throw 'SyntaxError: broke' })()"),
+        ] {
+            let script = format!("(window.runs += 1, {throws})");
+            let (message, _) = crate::browser_support::failure(page.execute(&script)).await;
 
-        assert!(message.contains("SyntaxError"), "{message}");
-        assert_eq!(page.script::<u32>("window.runs").await, 1);
+            assert!(message.contains("SyntaxError"), "{message}");
+            assert_eq!(page.script::<u32>("window.runs").await, runs, "{throws}");
+        }
     });
 }
 
