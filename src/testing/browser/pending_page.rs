@@ -4,7 +4,8 @@ use std::panic::Location;
 use std::pin::Pin;
 
 use ::url::{Host, Url};
-use serde_json::{Value, json};
+use laravel_core::auth::CredentialsInternals;
+use serde_json::{Map, Value, json};
 
 use super::chrome::{Failure, color_scheme};
 use super::city::City;
@@ -14,7 +15,8 @@ use super::server::{Browser, BrowserContext};
 use super::site::{Site, is_within};
 use super::steps::{Unrun, call};
 use crate::foundation::Application;
-use crate::session::SessionSeed;
+
+const GENERATION_LENGTH: usize = 20;
 
 /// A page to visit, from [`Application::visit`].
 ///
@@ -33,7 +35,7 @@ pub struct PendingPage {
     pub(super) application: Application,
     url: String,
     host: Option<Host>,
-    login: Option<SessionSeed>,
+    login: Option<Map<String, Value>>,
     cookies: Vec<(String, String)>,
     device: Option<Device>,
     is_dark: bool,
@@ -88,9 +90,17 @@ impl PendingPage {
             .application
             .encrypter()
             .unwrap_or_else(|error| panic!("`acting_as` signs the user's session with `APP_KEY`: {error}"));
-        let login = SessionSeed::logged_in(user, encrypter)
-            .unwrap_or_else(|error| panic!("`acting_as` stores the user's ID in the session: {error}"));
-        self.login = Some(login);
+        // Match the session format that `Auth::login` stores...
+        let password = user.auth_password().map_or("", |hash| hash.as_str()).as_bytes();
+        let two_factor = match user.two_factor() {
+            Some(credentials) => credentials.identity(),
+            None => generation(user).unwrap_or_default().as_bytes(),
+        };
+        let stored = json!({
+            "id": user.auth_id(),
+            "fingerprint": crate::crypt::hmac::sign(encrypter.key(), [password, two_factor]),
+        });
+        self.login = Some(Map::from_iter([("_auth.web".to_owned(), stored)]));
         self
     }
 
@@ -328,6 +338,13 @@ impl PendingPage {
 
         context.driver.open(url).await
     }
+}
+
+/// Return what turning off two-factor authentication leaves at the start of the user's remember token.
+fn generation<U: crate::auth::Authenticatable>(user: &U) -> Option<&str> {
+    let (generation, _) = user.remember_token()?.split_once(':')?;
+
+    (generation.len() == GENERATION_LENGTH).then_some(generation)
 }
 
 /// Return the domain that shares a cookie of the page at `url`, when `session_domain` covers its host.

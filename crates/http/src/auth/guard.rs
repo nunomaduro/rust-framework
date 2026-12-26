@@ -32,7 +32,7 @@ use crate::http::Request;
 use crate::http::request::{client_ip, ip_network};
 use crate::lang;
 use crate::rate_limit::{self, Limit, LimitInternals as _, TooManyAttemptsInternals as _};
-use crate::session::{Session, SessionInternals as _, SessionSeed};
+use crate::session::{Session, SessionInternals as _};
 use crate::str::{Str as _, try_random};
 use crate::type_map::TypeMap;
 use crate::validation::InvalidInput;
@@ -383,28 +383,6 @@ enum Checked<U> {
 struct Stored<Id> {
     id: Id,
     fingerprint: String,
-}
-
-impl<Id> Stored<Id> {
-    fn new<U: Authenticatable<Id = Id>>(user: &U, encrypter: &Encrypter) -> Self {
-        Self {
-            id: user.auth_id(),
-            fingerprint: fingerprint(user, encrypter.key()),
-        }
-    }
-}
-
-impl SessionSeed {
-    /// Seed a session in which `user` is logged in, as [`Auth::login`] leaves it.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the user's ID can't be serialized as JSON.
-    pub fn logged_in<U: Authenticatable>(user: &U, encrypter: &Encrypter) -> Result<Self> {
-        let stored = serde_json::to_value(Stored::new(user, encrypter))?;
-
-        Ok(Self([(SESSION_KEY.to_owned(), stored)].into_iter().collect()))
-    }
 }
 
 /// A remember cookie's value.
@@ -1120,7 +1098,13 @@ impl<U: Authenticatable> Auth<U> {
 
     fn start_session(&self, state: &Stateful<U>, user: &U) -> Result<()> {
         state.session.regenerate()?;
-        state.session.put(SESSION_KEY, Stored::new(user, &state.encrypter));
+        state.session.put(
+            SESSION_KEY,
+            Stored {
+                id: user.auth_id(),
+                fingerprint: fingerprint(user, state.encrypter.key()),
+            },
+        );
 
         Ok(())
     }

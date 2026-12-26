@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use axum::body::Body;
 use axum::response::Response;
 use http::header;
+use serde_json::{Map, Value};
 use tokio::net::TcpListener;
 use tokio::sync::OnceCell;
 use tokio::task::AbortHandle;
@@ -124,8 +125,8 @@ impl BrowserContext {
         self.interrupted.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(super) fn login(&self, login: SessionSeed) {
-        *self.served.login() = Some(login);
+    pub(super) fn login(&self, session: Map<String, Value>) {
+        *self.served.login() = Some(session);
     }
 
     pub(super) async fn cookie(&self, name: &str, value: &str, url: &str, domain: Option<&str>) -> Result<(), Failure> {
@@ -152,13 +153,13 @@ impl Drop for BrowserContext {
 
 #[derive(Debug, Default)]
 struct Served {
-    login: Mutex<Option<SessionSeed>>,
+    login: Mutex<Option<Map<String, Value>>>,
     cookies: Mutex<Vec<(String, String)>>,
     reports: RecordReports,
 }
 
 impl Served {
-    fn login(&self) -> MutexGuard<'_, Option<SessionSeed>> {
+    fn login(&self) -> MutexGuard<'_, Option<Map<String, Value>>> {
         self.login.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -208,7 +209,7 @@ impl Served {
         let login = self.login().clone();
         let logs_in = login.is_some();
         if let Some(login) = login {
-            extensions.insert(login);
+            extensions.insert(SessionSeed(login));
         }
 
         let response = router.oneshot(request).await.unwrap_or_else(|never| match never {});
