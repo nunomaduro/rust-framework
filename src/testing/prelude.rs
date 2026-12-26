@@ -1,9 +1,8 @@
 //! The imports most tests need.
 //!
 //! This module re-exports the [prelude](crate::prelude), the traits that give an
-//! [`Application`] its test methods, the [`Device`] and [`City`] of browser tests, and
-//! `serde_json`'s [`json!`] macro. With one import, a test can send requests, run commands, jobs,
-//! and workflows, and check the database:
+//! [`Application`] its test methods, and `serde_json`'s [`json!`] macro. With one import, a test
+//! can send requests, run commands, jobs, and workflows, and check the database:
 //!
 //! ```
 //! use laravel::testing::prelude::*;
@@ -21,7 +20,5 @@ pub use crate::prelude::*;
 pub use crate::queue::Job as _;
 #[cfg(feature = "database")]
 pub use crate::testing::InteractsWithDatabase;
-pub use crate::testing::{
-    City, Device, InteractsWithBrowser, MakesConsoleRequests, MakesHttpRequests, RunsJobs, RunsWorkflows,
-};
+pub use crate::testing::{InteractsWithBrowser, MakesConsoleRequests, MakesHttpRequests, RunsJobs, RunsWorkflows};
 pub use serde_json::json;

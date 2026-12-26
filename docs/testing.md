@@ -1274,6 +1274,8 @@ The browser sends the cookie to the host you visit. If your application sets `SE
 To visit a page on a phone, a tablet, or a larger screen, pass a `Device` to `on`. The page gets the device's screen size and pixel ratio. On phones and tablets, it also gets touch and the layout of a mobile browser:
 
 ```rust
+use laravel::testing::Device;
+
 app.visit("/").on(Device::IPhone15).assert_see("Menu").await;
 ```
 
@@ -1338,6 +1340,8 @@ Without `geolocation`, the browser denies the location, so you may test that cas
 To visit a page as someone in a city does, pass a `City` to `from`. It sets the city's position, time zone, and language:
 
 ```rust
+use laravel::testing::City;
+
 app.visit("/stores").from(City::Tokyo).assert_see("渋谷").await;
 ```
 

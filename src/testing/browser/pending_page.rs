@@ -140,6 +140,8 @@ impl PendingPage {
     ///
     /// ```no_run
     /// # use laravel::testing::prelude::*;
+    /// use laravel::testing::Device;
+    ///
     /// # async fn test(app: Application) {
     /// app.visit("/").on(Device::IPhone15).assert_see("Menu").await;
     /// # }
@@ -171,6 +173,8 @@ impl PendingPage {
     ///
     /// ```no_run
     /// # use laravel::testing::prelude::*;
+    /// use laravel::testing::City;
+    ///
     /// # async fn test(app: Application) {
     /// app.visit("/stores").from(City::Tokyo).locale("en-US").assert_see("Shibuya").await;
     /// # }
