@@ -20,14 +20,15 @@ const GENERATION_LENGTH: usize = 20;
 
 /// A page to visit, from [`Application::visit`].
 ///
-/// Its own methods set up this visit only, such as signing in a user or adding cookies. The steps of
+/// Its own methods set up this visit only, such as its user, cookies, or device, and apply to the
+/// tabs that open later in it too. The steps of
 /// [`InteractsWithBrowser`](super::InteractsWithBrowser) chain after them. Awaiting the chain opens
 /// the page, runs the steps, and returns the [`Page`]:
 ///
 /// ```no_run
 /// # use laravel::testing::prelude::*;
 /// # async fn test(app: Application) {
-/// let page = app.visit("/").cookie("theme", "dark").assert_see("Dark mode").await;
+/// let page = app.visit("/").locale("pt-BR").in_dark_mode().assert_see("Bem-vindo").await;
 /// # }
 /// ```
 #[must_use = "a visit does nothing unless awaited"]
@@ -74,12 +75,11 @@ impl PendingPage {
         }
     }
 
-    /// Visit the page signed in as `user`.
+    /// Visit the page as a logged-in user.
     ///
-    /// Laravel logs the user in to the first session that the browser starts, as
-    /// [`Auth::login`](crate::auth::Auth::login) does. The user stays signed in through that
-    /// session, so logging out in the browser signs the user out. Each host has its own session,
-    /// unless `SESSION_DOMAIN` covers them.
+    /// The first session that the browser starts holds the login, as with
+    /// [`Auth::login`](crate::auth::Auth::login), so the user may log out in the browser. Each host
+    /// has its own session, unless `SESSION_DOMAIN` covers them.
     ///
     /// # Panics
     ///
@@ -139,8 +139,7 @@ impl PendingPage {
 
     /// Visit the page on `device`, with its screen size, pixel ratio, touch, and mobile mode.
     ///
-    /// Tabs that open later in the visit are on the same device. The browser keeps its own user agent,
-    /// unless [`user_agent`](Self::user_agent) chooses another.
+    /// The browser keeps its own user agent, unless [`user_agent`](Self::user_agent) chooses another.
     ///
     /// ```no_run
     /// # use laravel::testing::prelude::*;
@@ -156,15 +155,6 @@ impl PendingPage {
     }
 
     /// Visit the page in dark mode, so `prefers-color-scheme: dark` matches from the first load.
-    ///
-    /// Tabs that open later in the visit are dark too. Other visits stay in light mode.
-    ///
-    /// ```no_run
-    /// # use laravel::testing::prelude::*;
-    /// # async fn test(app: Application) {
-    /// app.visit("/").in_dark_mode().assert_see("Switch to light mode").await;
-    /// # }
-    /// ```
     pub fn in_dark_mode(mut self) -> Self {
         self.is_dark = true;
         self
@@ -192,16 +182,8 @@ impl PendingPage {
 
     /// Visit the page from the position at `latitude` and `longitude`, in degrees.
     ///
-    /// The browser shares the position with every page of the visit, without asking the user. In
-    /// other visits, a page that asks for it is denied. Browsers share a position only over `https`
-    /// or on `localhost` and its subdomains.
-    ///
-    /// ```no_run
-    /// # use laravel::testing::prelude::*;
-    /// # async fn test(app: Application) {
-    /// app.visit("/stores").geolocation(38.7223, -9.1393).assert_see("Lisbon").await;
-    /// # }
-    /// ```
+    /// The browser shares the position without asking the user, and denies it when the visit has
+    /// none. Browsers share a position only over `https` or on `localhost` and its subdomains.
     pub fn geolocation(mut self, latitude: f64, longitude: f64) -> Self {
         self.geolocation = Some((latitude, longitude));
         self
@@ -210,14 +192,7 @@ impl PendingPage {
     /// Visit the page in the language `locale`, such as `pt-BR` or `pt_BR`, instead of `en-US`.
     ///
     /// The browser asks for this language in the `Accept-Language` header, and JavaScript formats
-    /// numbers and dates for it. Tabs that open later in the visit use it too.
-    ///
-    /// ```no_run
-    /// # use laravel::testing::prelude::*;
-    /// # async fn test(app: Application) {
-    /// app.visit("/").locale("pt-BR").assert_see("Bem-vindo").await;
-    /// # }
-    /// ```
+    /// numbers and dates for it.
     pub fn locale(mut self, locale: &str) -> Self {
         self.locale = Some(locale.replace('_', "-"));
         self
@@ -225,15 +200,7 @@ impl PendingPage {
 
     /// Visit the page in the time zone `timezone`, such as `Asia/Tokyo`, instead of `UTC`.
     ///
-    /// This changes the browser's time zone, and leaves the application's own as it is. Tabs that open
-    /// later in the visit use it too.
-    ///
-    /// ```no_run
-    /// # use laravel::testing::prelude::*;
-    /// # async fn test(app: Application) {
-    /// app.visit("/events/1").timezone("Asia/Tokyo").assert_see("9:00 PM").await;
-    /// # }
-    /// ```
+    /// The application's own time zone stays the same.
     ///
     /// # Panics
     ///
@@ -246,17 +213,7 @@ impl PendingPage {
         self
     }
 
-    /// Visit the page with `user_agent` as the browser's user agent.
-    ///
-    /// The browser sends it in the `User-Agent` header, and JavaScript reads it from
-    /// `navigator.userAgent`. Tabs that open later in the visit use it too.
-    ///
-    /// ```no_run
-    /// # use laravel::testing::prelude::*;
-    /// # async fn test(app: Application) {
-    /// app.visit("/").user_agent("Googlebot/2.1").assert_dont_see("Install our app").await;
-    /// # }
-    /// ```
+    /// Visit the page with `user_agent` as the browser's user agent, such as `Googlebot/2.1`.
     pub fn user_agent(mut self, user_agent: &str) -> Self {
         self.user_agent = Some(user_agent.to_owned());
         self

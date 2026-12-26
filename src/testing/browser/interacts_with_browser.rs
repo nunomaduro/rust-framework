@@ -231,12 +231,8 @@ pub trait InteractsWithBrowser: StepsInternals {
     ///
     /// Numbers compare by value, so `2` equals `2.0`.
     ///
-    /// The script may be an expression, such as `document.title`, a function, or a body that
-    /// starts with `return`. It may also be several statements, which return the value of the last
-    /// one. When the value is a promise, the step waits for it to resolve.
-    ///
-    /// The script runs again each time the assertion retries. To run a script once, use
-    /// [`execute`](Self::execute).
+    /// The script may take any form that [`Page::script`](super::Page::script) accepts. It runs again
+    /// each time the assertion retries, so to run a script once, use [`execute`](Self::execute).
     ///
     /// ```no_run
     /// # use laravel::testing::prelude::*;
@@ -395,19 +391,10 @@ pub trait InteractsWithBrowser: StepsInternals {
         /// Assert that no element matching `selector` has the focus.
         assert_not_focused(selector) => "notFocused";
         /// Assert that every image on the page loads, including lazy ones out of view.
-        ///
-        /// ```no_run
-        /// # use laravel::testing::prelude::*;
-        /// # async fn test(app: Application) {
-        /// app.visit("/gallery").assert_no_broken_images().await;
-        /// # }
-        /// ```
         assert_no_broken_images() => "noBrokenImages";
     }
 
     /// Assert that the visit's pages have thrown no uncaught JavaScript error so far.
-    ///
-    /// Errors only accumulate, so this assertion doesn't retry.
     #[track_caller]
     fn assert_no_javascript_errors(self) -> Steps<Self::On> {
         then(self, "assert_no_javascript_errors()".to_owned(), Kind::JavascriptErrors)
@@ -416,21 +403,12 @@ pub trait InteractsWithBrowser: StepsInternals {
     /// Assert that the visit's pages have written nothing to the console so far.
     ///
     /// The browser writes there too when something fails to load, such as a missing script.
-    ///
-    /// Messages only accumulate, so this assertion doesn't retry.
     #[track_caller]
     fn assert_no_console_logs(self) -> Steps<Self::On> {
         then(self, "assert_no_console_logs()".to_owned(), Kind::ConsoleLogs)
     }
 
     /// Assert that the page has no broken images, JavaScript errors, or console messages.
-    ///
-    /// ```no_run
-    /// # use laravel::testing::prelude::*;
-    /// # async fn test(app: Application) {
-    /// app.visit("/").assert_see("Welcome").assert_no_smoke().await;
-    /// # }
-    /// ```
     #[track_caller]
     fn assert_no_smoke(self) -> Steps<Self::On> {
         self.assert_no_broken_images()
@@ -640,21 +618,13 @@ pub trait InteractsWithBrowser: StepsInternals {
 
     /// Click the element matching `selector`, such as a link's text.
     ///
-    /// If needed, the step scrolls the element into view first, inside any container that scrolls
-    /// it. After the click, the step waits for any navigation that the click started.
+    /// If needed, the step scrolls the element into view first.
     #[track_caller]
     fn click(self, selector: &str) -> Steps<Self::On> {
         act(self, call("click", &[selector]), selector, Action::Click)
     }
 
     /// Click the element matching `selector` twice in a row, as a double click.
-    ///
-    /// ```no_run
-    /// # use laravel::testing::prelude::*;
-    /// # async fn test(page: laravel::testing::Page) {
-    /// page.double_click("#title").fill("title", "Hello World").await;
-    /// # }
-    /// ```
     #[track_caller]
     fn double_click(self, selector: &str) -> Steps<Self::On> {
         act(self, call("double_click", &[selector]), selector, Action::DoubleClick)
@@ -668,26 +638,12 @@ pub trait InteractsWithBrowser: StepsInternals {
 
     /// Click the element matching `selector` with the middle mouse button, which opens a link in a
     /// new tab.
-    ///
-    /// ```no_run
-    /// # use laravel::testing::prelude::*;
-    /// # async fn test(page: laravel::testing::Page) {
-    /// page.middle_click("Open report").assert_tab_count(2).await;
-    /// # }
-    /// ```
     #[track_caller]
     fn middle_click(self, selector: &str) -> Steps<Self::On> {
         act(self, call("middle_click", &[selector]), selector, Action::MiddleClick)
     }
 
     /// Click the element matching `selector` at a position, in pixels from its top left corner.
-    ///
-    /// ```no_run
-    /// # use laravel::testing::prelude::*;
-    /// # async fn test(page: laravel::testing::Page) {
-    /// page.click_at("#map", 40, 120).assert_see("Lisbon").await;
-    /// # }
-    /// ```
     #[track_caller]
     fn click_at(self, selector: &str, x: u32, y: u32) -> Steps<Self::On> {
         act(
@@ -890,7 +846,7 @@ pub trait InteractsWithBrowser: StepsInternals {
     /// Focus the element matching `selector` and press one or more keys.
     ///
     /// A key is a character such as `"a"`, a name such as `"Enter"`, or a chord such as
-    /// `"Control+a"`. After the last key, the step waits for any navigation that the keys started.
+    /// `"Control+a"`.
     #[track_caller]
     fn keys(self, selector: &str, keys: impl IntoValues) -> Steps<Self::On> {
         let keys = keys.into_values();
@@ -941,16 +897,8 @@ pub trait InteractsWithBrowser: StepsInternals {
 
     /// Run JavaScript in the page once, and ignore its value.
     ///
-    /// The script may be an expression, a function, a body that starts with `return`, or several
-    /// statements. When the value is a promise, the step waits for it to resolve. To read the
-    /// script's value, use [`Page::script`](super::Page::script).
-    ///
-    /// ```no_run
-    /// # use laravel::testing::prelude::*;
-    /// # async fn test(page: laravel::testing::Page) {
-    /// page.execute("window.scrollTo(0, 0)").click("Load more").await;
-    /// # }
-    /// ```
+    /// The script may take any form that [`Page::script`](super::Page::script) accepts. Use that method
+    /// to read the script's value.
     #[track_caller]
     fn execute(self, script: &str) -> Steps<Self::On> {
         then(self, call("execute", &[script]), Kind::Execute(script.to_owned()))
@@ -997,18 +945,10 @@ pub trait InteractsWithBrowser: StepsInternals {
         then(self, format!("resize({width}, {height})"), Kind::Resize(width, height))
     }
 
-    /// Wait for `duration`.
+    /// Wait for `duration`, such as `2.seconds()`.
     ///
     /// Steps and assertions already wait for the page, so use this only for something that the page
     /// doesn't show.
-    ///
-    /// ```no_run
-    /// # use laravel::testing::prelude::*;
-    /// # use laravel::time::ToSpan;
-    /// # async fn test(page: laravel::testing::Page) {
-    /// page.wait(2.seconds()).assert_dont_see("Session expired").await;
-    /// # }
-    /// ```
     #[track_caller]
     fn wait(self, duration: impl Into<ZonedDateTimeArithmetic>) -> Steps<Self::On> {
         let duration = crate::clock::exact_duration(duration);

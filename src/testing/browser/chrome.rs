@@ -585,7 +585,7 @@ fn environment_arguments() -> Vec<String> {
     arguments
 }
 
-/// Return whether tabs could fill `/dev/shm` and crash, as in a Docker container, where it has 64 MB.
+/// Whether tabs could fill `/dev/shm` and crash, as in a Docker container, where it has 64 MB.
 fn has_little_shared_memory() -> bool {
     let Ok(mounts) = std::fs::read_to_string("/proc/mounts") else {
         return false;

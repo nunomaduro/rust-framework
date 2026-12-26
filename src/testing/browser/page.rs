@@ -61,21 +61,21 @@ impl fmt::Debug for Page {
 /// The methods that read an element wait up to 5 seconds for it to appear. Every method panics when
 /// it can't read the page, with the same report as a failed step.
 impl Page {
-    /// Return the `textContent` of the first element matching `selector`.
+    /// The `textContent` of the first element matching `selector`.
     #[track_caller]
     pub fn text(&self, selector: &str) -> impl Future<Output = String> + Send + '_ {
         self.read_string(call("text", &[selector]), "text", json!([selector]))
     }
 
-    /// Return the value of the input, text area, or select box matching `selector`, or the text that a
+    /// The value of the input, text area, or select box matching `selector`, or the text that a
     /// `contenteditable` element shows.
     #[track_caller]
     pub fn value(&self, selector: &str) -> impl Future<Output = String> + Send + '_ {
         self.read_string(call("value", &[selector]), "value", json!([selector]))
     }
 
-    /// Return the attribute `attribute` of the first element matching `selector`, or `None` when
-    /// the element doesn't have it.
+    /// An attribute of the first element matching `selector`, or `None` when the element doesn't
+    /// have it.
     #[track_caller]
     pub fn attribute(&self, selector: &str, attribute: &str) -> impl Future<Output = Option<String>> + Send + '_ {
         let title = call("attribute", &[selector, attribute]);
@@ -84,13 +84,13 @@ impl Page {
         async move { read.await.as_str().map(str::to_owned) }
     }
 
-    /// Return the page's URL.
+    /// The page's URL.
     #[track_caller]
     pub fn url(&self) -> impl Future<Output = String> + Send + '_ {
         self.read_string("url()".to_owned(), "url", json!([]))
     }
 
-    /// Return the page's HTML, as the browser serializes it.
+    /// The page's HTML, as the browser serializes it.
     #[track_caller]
     pub fn content(&self) -> impl Future<Output = String> + Send + '_ {
         self.read_string("content()".to_owned(), "content", json!([]))

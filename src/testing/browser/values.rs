@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
     note = "pass a field such as `\"terms\"`, or a pair such as `(\"roles[]\", \"admin\")`"
 )]
 pub trait IntoField: Debug {
-    /// Return the field, and its value when it has one.
+    /// Convert into a field, and its value when it has one.
     fn into_field(self) -> (String, Option<String>);
 }
 
@@ -45,7 +45,7 @@ impl<T: AsRef<str> + Debug, V: AsRef<str> + Debug> IntoField for (T, V) {
     note = "pass a value such as `\"Enter\"`, or a list such as `[\"ArrowDown\", \"Enter\"]`"
 )]
 pub trait IntoValues {
-    /// Return the values, in order.
+    /// Convert into a list of values, in order.
     fn into_values(self) -> Vec<String>;
 }
 

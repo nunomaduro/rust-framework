@@ -50,18 +50,16 @@ const DIRECTORY: &str = ".laravel/browser-tests";
 impl Application {
     /// Visit a page of the application in a browser.
     ///
-    /// The visit is the first step of the page's chain. Awaiting the chain starts a browser, opens
-    /// the page, and runs the steps that follow. The browser opens a path at `APP_URL`. The test's
-    /// own application answers there, on its subdomains, and on the
-    /// [domains](crate::routing::Router::domain) of its routes, even when another server runs at the
-    /// same address. A URL on one of these hosts needs no scheme, as in
-    /// `visit("admin.example.com/users")`. Requests to other servers, such as Vite's, reach the
-    /// real ones.
+    /// Awaiting the visit starts a browser, opens the page, and runs the steps that follow. A path
+    /// opens at `APP_URL`. The test's own application answers there, on its subdomains, and on the
+    /// [domains](crate::routing::Router::domain) of its routes, so the browser sees the rows that the
+    /// test created, the fakes that it swapped in, and its clock. A URL on one of these hosts needs no
+    /// scheme, as in `visit("admin.example.com/users")`. Requests to other servers, such as Vite's,
+    /// reach the real ones.
     ///
     /// Each visit acts as a new person, with its own cookies, storage, session, and tabs. Only the
-    /// clipboard is shared, as between windows on one computer. The pages that a test opened
-    /// earlier stay open, so several people can use the application at once. To
-    /// take the same person to another page, use [`navigate`](InteractsWithBrowser::navigate):
+    /// clipboard is shared. To take the same person to another page, use
+    /// [`navigate`](InteractsWithBrowser::navigate):
     ///
     /// ```no_run
     /// # use laravel::testing::prelude::*;
@@ -74,13 +72,8 @@ impl Application {
     /// # }
     /// ```
     ///
-    /// The browser's requests reach the test's own application, so they see the rows that the test
-    /// created, the fakes that it swapped in, and its clock.
-    ///
     /// Browser tests need Chrome headless shell. To install it, check out the
     /// [testing guide](https://github.com/laravel/rust-framework/blob/0.x/docs/testing.md#browser-installation).
-    /// Set `BROWSER_HEADED=true` to watch the browser, and `BROWSER_PAUSE_ON_FAILURE=true` to keep it
-    /// open on a failure until you press Enter.
     ///
     /// # Panics
     ///
