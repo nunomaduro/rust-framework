@@ -221,7 +221,6 @@ impl Driver {
         self.tab().map(drop)
     }
 
-    /// Check that the tab has sent and received nothing for a while, counting from `since` at the earliest.
     pub(super) fn expect_idle(&self, since: Instant) -> Result<(), Failure> {
         let tab = self.tab()?;
         if let Some(request) = tab.requests.values().next() {
@@ -277,7 +276,6 @@ impl Driver {
 
     pub(super) async fn resize(&self, width: u32, height: u32) -> Result<(), Failure> {
         let tab = self.tab()?;
-        // Keep the pixel ratio and mobile mode of the visit's device...
         let mut size = self
             .visit
             .size()
@@ -316,7 +314,6 @@ impl Driver {
         Ok(())
     }
 
-    /// Run an emulation command on the visit's tab, and on each tab and worker that starts later.
     pub(super) async fn emulate(&self, method: &'static str, params: Value) -> Result<(), Failure> {
         self.call(&self.tab()?, method, &params)
             .await
@@ -576,7 +573,6 @@ impl Driver {
         }
     }
 
-    /// Return whether the tab's history has an entry `delta` pages from the one it shows.
     pub(super) async fn has_history(&self, delta: i32) -> Result<bool, Failure> {
         let history = self.call(&self.tab()?, "Page.getNavigationHistory", &json!({})).await?;
         let index = history["currentIndex"].as_i64().unwrap_or_default() + i64::from(delta);
@@ -585,7 +581,6 @@ impl Driver {
         Ok(usize::try_from(index).is_ok_and(|index| index < entries))
     }
 
-    /// Return whether Chrome dropped the tab's navigation, which the page saw begin at `since`.
     pub(super) fn has_dropped_navigation_since(&self, since: f64) -> bool {
         self.visit
             .current()

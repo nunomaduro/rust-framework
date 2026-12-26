@@ -85,7 +85,6 @@ pub(super) struct Interrupted {
 pub(super) struct BrowserContext {
     pub(super) driver: Arc<Driver>,
     pub(super) site: Site,
-    /// The interrupted action of each tab, by the tab's ID.
     interrupted: Mutex<HashMap<String, Interrupted>>,
     served: Arc<Served>,
     proxy: AbortHandle,

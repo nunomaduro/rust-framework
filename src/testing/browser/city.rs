@@ -31,7 +31,6 @@ pub enum City {
 }
 
 impl City {
-    /// Return the city's latitude and longitude.
     pub(super) const fn position(self) -> (f64, f64) {
         match self {
             Self::Amsterdam => (52.3676, 4.9041),

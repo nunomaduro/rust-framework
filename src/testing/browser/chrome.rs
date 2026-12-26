@@ -247,7 +247,6 @@ impl Chrome {
         self.connection().visits.insert(context.to_owned(), visit);
     }
 
-    /// Return the sessions of a visit's tabs, and of its shared and service workers.
     pub(super) fn sessions_of(&self, visit: &Arc<Visit>) -> Vec<String> {
         self.connection()
             .sessions
@@ -558,7 +557,6 @@ fn piped_command(
     Ok(command)
 }
 
-/// Create a locked profile and remove the slot's unused profiles.
 fn new_profile(directory: &Path, slot: usize) -> std::io::Result<(PathBuf, File)> {
     let prefix = format!("profile-{slot}-");
     for entry in std::fs::read_dir(directory).into_iter().flatten().flatten() {

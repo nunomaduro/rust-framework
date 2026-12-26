@@ -144,7 +144,6 @@ async fn dashboard<I: Id>(user: Authenticated<User<I>>, request: Request) -> Htm
     ))
 }
 
-/// Show what the session stores for the logged-in user.
 async fn show_session(session: Session) -> Html<String> {
     let login = session.get::<Value>("_auth.web").unwrap_or_default();
 
@@ -226,7 +225,6 @@ fn token_of_generation(generation: char, token: char) -> String {
     format!("{generation}:{token}")
 }
 
-/// Return a user for each combination of a password, two-factor authentication, and a remember token.
 fn every_kind_of_user() -> Vec<User> {
     let mut users = Vec::new();
     for (password_name, password) in [

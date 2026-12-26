@@ -547,7 +547,6 @@ fn a_history_move_that_never_happens_fails() {
     );
 }
 
-/// Pages that react to the back button themselves, as an editor with unsaved changes does.
 #[test]
 fn a_page_may_keep_the_user_from_going_back() {
     const WARN: &str = "document.getElementById('warning').textContent = 'Unsaved changes'";
@@ -787,7 +786,6 @@ fn a_page_may_start_dedicated_and_shared_workers() {
     );
 }
 
-/// Pages of a main site and its tenants. The greeting says which host the application saw.
 fn tenants(app_url: &'static str, tenant_domain: &'static str, session_domain: Option<&'static str>) -> Application {
     configure()
         .with_envs([("APP_URL", app_url)])

@@ -169,7 +169,6 @@ pub(super) fn call(name: &str, arguments: &[&str]) -> String {
     format!("{name}({})", arguments.join(", "))
 }
 
-/// Return `value` as a step's title shows it, cut when it's long.
 pub(super) fn argument(value: impl Debug) -> String {
     let shown = format!("{value:?}");
 

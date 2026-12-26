@@ -113,7 +113,6 @@ fn every_way_to_load_a_page_waits_for_inertia_to_save_it() {
     });
 }
 
-/// Time a visit to `/`, whose page has `script`.
 fn time_visit(script: &'static str) -> Duration {
     let app = routes(move |route| {
         route.get("/", move || async move { page("/", script) });

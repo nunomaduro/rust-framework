@@ -17,7 +17,6 @@ const MANIFEST_NOT_FOUND: &str = "<!-- Vite manifest not found -->";
 
 const SCRIPT_END: &str = "</script>";
 
-/// The Vite assets of the application's pages, which use the built ones unless Vite is running.
 #[derive(Clone, Debug)]
 pub(super) struct Assets(Vite);
 
@@ -26,17 +25,14 @@ impl Assets {
         Self(Vite::with_public_dir(config.app.public_path("")).watch(config.app.debug))
     }
 
-    /// Return whether pages load their assets from Vite, which may have stopped.
     pub(super) fn are_hot(&self) -> bool {
         self.0.is_running_hot()
     }
 
-    /// Return whether the application's pages already use built assets, so they need no changes.
     pub(super) fn are_built(&self) -> bool {
         !self.are_hot() && self.0.manifest_path().exists()
     }
 
-    /// Give a page the assets that a browser test uses, and return an error when they aren't built.
     pub(super) async fn apply(&self, response: Response) -> (Response, Option<Error>) {
         let headers = response.headers();
         let is_html = headers
@@ -93,7 +89,6 @@ impl Assets {
         }
     }
 
-    /// Replace each group of tags that load from Vite at `url` with the tags of the same entries' built files.
     fn with_built_tags(&self, page: &str, url: &str) -> String {
         const CLIENT: &str = "@vite/client";
 
@@ -153,7 +148,6 @@ async fn answers(url: &str) -> bool {
     false
 }
 
-/// Remove the scripts whose source contains `source`.
 fn without_script(mut page: String, source: &str) -> String {
     while let Some(index) = page.find(source) {
         let (Some(start), Some(end)) = (page[..index].rfind("<script"), page[index..].find(SCRIPT_END)) else {

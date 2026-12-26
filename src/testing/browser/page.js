@@ -462,7 +462,6 @@ window.__laravelBrowser ??= (() => {
     const lines = [element, ...labels, ...parts].flatMap((target) => [...call(target, 'getClientRects')]).filter((box) => box.width > 0 && box.height > 0).map(middle);
     return [middle(call(element, 'getBoundingClientRect')), ...lines].find((point) => reaches(element, point)) ?? null;
   };
-  // Leave the scroll alone when a click already reaches the element...
   const reveal = (element, position) => {
     if (hitPoint(element, position) !== null) return;
     if (!position) return call(element, 'scrollIntoView', { block: 'center', inline: 'center', behavior: 'instant' });
@@ -758,7 +757,6 @@ window.__laravelBrowser ??= (() => {
     },
   };
 
-  // Runs one operation of a browser test step, and returns `{ ok: value }` or `{ fail: message }`...
   state.run = async (name, args) => {
     // Never answer from a closing tab, so the driver goes on in the next one...
     if (window.closed) return new Promise(() => {});

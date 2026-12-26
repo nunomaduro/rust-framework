@@ -358,7 +358,6 @@ fn a_visit_in_dark_mode_is_dark_from_its_first_load_and_in_new_tabs() {
     });
 }
 
-/// A page that shows its time zone, language, number format, and user agent, and the headers of its request.
 fn settings() -> Application {
     routes(|route| {
         route.get("/", |request: Request| async move {

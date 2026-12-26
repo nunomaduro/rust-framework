@@ -2,10 +2,8 @@ use ::url::{Host, Url};
 
 use crate::foundation::Application;
 
-/// The addresses where the test's own application answers.
 #[derive(Clone, Debug)]
 pub(super) struct Site {
-    /// The URL that a visit's paths open at.
     pub(super) url: Url,
     app_host: String,
     /// The hosts beyond `APP_URL`'s and its subdomains, such as `{account}.example.com`.
@@ -49,7 +47,6 @@ impl Site {
             .map_or_else(|| url.to_owned(), String::from)
     }
 
-    /// Complete a URL that starts with one of the application's hosts, such as `example.com/about`.
     fn with_scheme(&self, input: &str) -> Option<Url> {
         // The parser would take the first part of a path for a host...
         if input.starts_with('/') {
@@ -74,7 +71,6 @@ impl Site {
     }
 }
 
-/// Return whether `host` is `parent` or one of its subdomains.
 pub(super) fn is_within(host: &str, parent: &str) -> bool {
     host.strip_suffix(parent)
         .is_some_and(|subdomain| subdomain.is_empty() || subdomain.ends_with('.'))

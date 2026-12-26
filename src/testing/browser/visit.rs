@@ -39,9 +39,7 @@ pub(super) struct Tab {
     navigation: String,
     /// When Chrome dropped that request without opening a page, in milliseconds since the Unix epoch.
     pub(super) dropped_at: Option<f64>,
-    /// The sessions of the workers that the tab's page started.
     workers: Vec<String>,
-    /// The requests of the tab and its workers that haven't finished, by their IDs.
     pub(super) requests: HashMap<String, Request>,
     pub(super) requested_at: Option<Instant>,
 }
@@ -155,7 +153,6 @@ impl Visit {
         }
     }
 
-    /// Return whether a session is of a worker that a tab's page started.
     pub(super) fn has_worker(&self, session: &str) -> bool {
         self.state()
             .tabs

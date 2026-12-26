@@ -3207,7 +3207,6 @@ fn submit_clicks_the_first_button_that_submits_a_form() {
     );
 }
 
-/// An editor whose text has a bold word, a line break, and two paragraphs.
 const EDITOR: &str = r#"<label id="label">Body</label>
 <div id="editor" contenteditable aria-labelledby="label" oninput="inputs++"><p>Hello <b>bold</b></p><p>Second<br>line</p></div>
 <div id="empty" contenteditable style="min-height: 20px"></div>

@@ -379,7 +379,6 @@ fn two_visits_stay_signed_in_as_their_own_users() {
     });
 }
 
-/// A dashboard on each tenant's domain, which reports an error when it's asked for a report.
 fn tenant_dashboards(session_domain: Option<&'static str>, users: Vec<User>) -> Application {
     configure()
         .with_envs([("APP_URL", "http://app.localhost")])
@@ -594,7 +593,6 @@ async fn wait_for(reports: &AtomicUsize, count: usize) {
     .unwrap_or_else(|_| panic!("expected {count} reports, but only {reports:?} got there"));
 }
 
-/// Leave a page five times while its request to `/report`, which runs `report`, is still running.
 fn leave_during_a_report<F>(url: &str, report: fn() -> F)
 where
     F: Future<Output = laravel::Result<()>> + Send + 'static,

@@ -347,7 +347,6 @@ fn generation<U: crate::auth::Authenticatable>(user: &U) -> Option<&str> {
     (generation.len() == GENERATION_LENGTH).then_some(generation)
 }
 
-/// Return the domain that shares a cookie of the page at `url`, when `session_domain` covers its host.
 fn cookie_domain(session_domain: &str, url: &str) -> Option<String> {
     let domain = session_domain.trim_start_matches('.').to_ascii_lowercase();
     let url = Url::parse(url).ok()?;
