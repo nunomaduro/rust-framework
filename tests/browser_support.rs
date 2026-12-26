@@ -29,15 +29,6 @@ pub async fn show_login() -> Html<&'static str> {
     Html("<h1>Log in</h1>")
 }
 
-pub fn browse(app: Application, test: impl AsyncFnOnce(Application)) {
-    let scoped = app.clone();
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("the test runtime should start")
-        .block_on(scoped.scope(async move || test(app).await));
-}
-
 pub async fn failure(steps: impl IntoFuture) -> (String, Duration) {
     let started = Instant::now();
     let message = crate::support::awaited_failure(steps).await;

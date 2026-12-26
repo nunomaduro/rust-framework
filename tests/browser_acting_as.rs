@@ -14,11 +14,12 @@ use laravel::http::{Redirect, Request};
 use laravel::routing::Params;
 use laravel::session::Session;
 use laravel::testing::InteractsWithBrowser;
+use rstest::rstest;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::browser_support::{browse, configure, show_login};
+use crate::browser_support::{configure, show_login};
 use crate::support::TempDir;
 
 trait Id: Serialize + DeserializeOwned + Clone + Debug + PartialEq + Send + Sync + 'static {}
@@ -253,43 +254,43 @@ fn every_kind_of_user() -> Vec<User> {
     users
 }
 
-#[test]
-fn acting_as_logs_in_every_kind_of_user() {
+#[tokio::test]
+async fn acting_as_logs_in_every_kind_of_user() {
     let users = every_kind_of_user();
     assert_eq!(users.len(), 20);
 
-    browse(with_users(configure(), &users), async |app: Application| {
-        for user in &users {
-            app.visit("/dashboard")
-                .acting_as(user)
-                .assert_path_is("/dashboard")
-                .assert_see_in("#user", &user.name)
-                .refresh()
-                .assert_path_is("/dashboard")
-                .assert_see_in("#user", &user.name)
-                .await;
-        }
-    });
+    let app = with_users(configure(), &users);
+
+    for user in &users {
+        app.visit("/dashboard")
+            .acting_as(user)
+            .assert_path_is("/dashboard")
+            .assert_see_in("#user", &user.name)
+            .refresh()
+            .assert_path_is("/dashboard")
+            .assert_see_in("#user", &user.name)
+            .await;
+    }
 }
 
-#[test]
-fn acting_as_stores_the_same_login_as_logging_in() {
+#[tokio::test]
+async fn acting_as_stores_the_same_login_as_logging_in() {
     let users = every_kind_of_user();
 
-    browse(with_users(configure(), &users), async |app: Application| {
-        for user in &users {
-            let acting = app.visit("/session").acting_as(user).await;
-            let logged_in = app.visit(format!("/login-as/{}", user.id)).await;
-            let login = logged_in.assert_path_is("/session").await.text("#login").await;
+    let app = with_users(configure(), &users);
 
-            assert!(login.contains("fingerprint"), "{}: {login}", user.name);
-            assert_eq!(acting.text("#login").await, login, "{}", user.name);
-        }
-    });
+    for user in &users {
+        let acting = app.visit("/session").acting_as(user).await;
+        let logged_in = app.visit(format!("/login-as/{}", user.id)).await;
+        let login = logged_in.assert_path_is("/session").await.text("#login").await;
+
+        assert!(login.contains("fingerprint"), "{}: {login}", user.name);
+        assert_eq!(acting.text("#login").await, login, "{}", user.name);
+    }
 }
 
-#[test]
-fn acting_as_ends_when_the_users_credentials_change() {
+#[tokio::test]
+async fn acting_as_ends_when_the_users_credentials_change() {
     let taylor = taylor();
     let with_password = User {
         password: Some(PasswordHash::from("$2y$04$old")),
@@ -344,34 +345,31 @@ fn acting_as_ends_when_the_users_credentials_change() {
         ),
     ];
 
-    browse(
-        with_users(configure(), std::slice::from_ref(&taylor)),
-        async |app: Application| {
-            let users = app.resolve::<Users>().await;
-            for (change, before, after) in changes {
-                users.save(before);
-                let page = app.visit("/dashboard").acting_as(before).await;
-                assert_eq!(page.text("#user").await, "Taylor", "before a user {change}");
+    let app = with_users(configure(), std::slice::from_ref(&taylor));
 
-                users.save(&after);
-                page.refresh().await;
-                assert!(page.url().await.ends_with("/login"), "after a user {change}");
+    let users = app.resolve::<Users>().await;
+    for (change, before, after) in changes {
+        users.save(before);
+        let page = app.visit("/dashboard").acting_as(before).await;
+        assert_eq!(page.text("#user").await, "Taylor", "before a user {change}");
 
-                // The test may also hold a user that it loaded before the change...
-                let page = app.visit("/dashboard").acting_as(before).await;
-                assert!(
-                    page.url().await.ends_with("/login"),
-                    "an old copy of a user who {change}"
-                );
-                let page = app.visit("/dashboard").acting_as(&after).await;
-                assert_eq!(page.text("#user").await, "Taylor", "a new copy of a user who {change}");
-            }
-        },
-    );
+        users.save(&after);
+        page.refresh().await;
+        assert!(page.url().await.ends_with("/login"), "after a user {change}");
+
+        // The test may also hold a user that it loaded before the change...
+        let page = app.visit("/dashboard").acting_as(before).await;
+        assert!(
+            page.url().await.ends_with("/login"),
+            "an old copy of a user who {change}"
+        );
+        let page = app.visit("/dashboard").acting_as(&after).await;
+        assert_eq!(page.text("#user").await, "Taylor", "a new copy of a user who {change}");
+    }
 }
 
-#[test]
-fn acting_as_lasts_when_other_details_of_the_user_change() {
+#[tokio::test]
+async fn acting_as_lasts_when_other_details_of_the_user_change() {
     let taylor = taylor();
     let with_two_factor = User {
         two_factor: Some(authenticator()),
@@ -411,193 +409,176 @@ fn acting_as_lasts_when_other_details_of_the_user_change() {
         ),
     ];
 
-    browse(with_users(configure(), &[taylor]), async |app: Application| {
-        let users = app.resolve::<Users>().await;
-        for (detail, before, after) in changes {
-            users.save(&before);
-            let page = app.visit("/dashboard").acting_as(&before).await;
-            users.save(&after);
-            page.refresh().await;
+    let app = with_users(configure(), &[taylor]);
 
-            assert!(page.url().await.ends_with("/dashboard"), "a new {detail}");
-            assert_eq!(page.text("#user").await, after.name, "a new {detail}");
-        }
-    });
+    let users = app.resolve::<Users>().await;
+    for (detail, before, after) in changes {
+        users.save(&before);
+        let page = app.visit("/dashboard").acting_as(&before).await;
+        users.save(&after);
+        page.refresh().await;
+
+        assert!(page.url().await.ends_with("/dashboard"), "a new {detail}");
+        assert_eq!(page.text("#user").await, after.name, "a new {detail}");
+    }
 }
 
-#[test]
-fn acting_as_follows_a_user_who_turns_two_factor_authentication_off() {
+#[tokio::test]
+async fn acting_as_follows_a_user_who_turns_two_factor_authentication_off() {
     let taylor = User {
         two_factor: Some(authenticator()),
         ..taylor()
     };
-    browse(
-        with_users(configure(), std::slice::from_ref(&taylor)),
-        async |app: Application| {
-            let users = app.resolve::<Users>().await;
-            let laptop = app.visit("/dashboard").acting_as(&taylor).await;
-            let phone = app.visit("/dashboard").acting_as(&taylor).await;
+    let app = with_users(configure(), std::slice::from_ref(&taylor));
 
-            laptop
-                .press("Replace recovery codes")
-                .assert_path_is("/dashboard")
-                .await;
-            phone.refresh().assert_path_is("/dashboard").await;
-            let with_new_codes = users.get(&1).unwrap();
-            app.visit("/dashboard")
-                .acting_as(&with_new_codes)
-                .assert_path_is("/dashboard")
-                .await;
+    let users = app.resolve::<Users>().await;
+    let laptop = app.visit("/dashboard").acting_as(&taylor).await;
+    let phone = app.visit("/dashboard").acting_as(&taylor).await;
 
-            laptop.press("Turn off two-factor").assert_path_is("/dashboard").await;
-            phone.refresh().assert_path_is("/login").await;
-            let without_two_factor = users.get(&1).unwrap();
-            assert!(without_two_factor.two_factor.is_none());
-            let page = app
-                .visit("/dashboard")
-                .acting_as(&without_two_factor)
-                .assert_path_is("/dashboard")
-                .await;
+    laptop
+        .press("Replace recovery codes")
+        .assert_path_is("/dashboard")
+        .await;
+    phone.refresh().assert_path_is("/dashboard").await;
+    let with_new_codes = users.get(&1).unwrap();
+    app.visit("/dashboard")
+        .acting_as(&with_new_codes)
+        .assert_path_is("/dashboard")
+        .await;
 
-            // Logging out replaces the remember token, but keeps its generation...
-            page.press("Log out")
-                .assert_path_is("/login")
-                .navigate("/dashboard")
-                .assert_path_is("/login")
-                .await;
-            let logged_out = users.get(&1).unwrap();
-            assert_ne!(logged_out.remember_token, without_two_factor.remember_token);
-            app.visit("/dashboard")
-                .acting_as(&logged_out)
-                .assert_path_is("/dashboard")
-                .await;
-        },
-    );
+    laptop.press("Turn off two-factor").assert_path_is("/dashboard").await;
+    phone.refresh().assert_path_is("/login").await;
+    let without_two_factor = users.get(&1).unwrap();
+    assert!(without_two_factor.two_factor.is_none());
+    let page = app
+        .visit("/dashboard")
+        .acting_as(&without_two_factor)
+        .assert_path_is("/dashboard")
+        .await;
+
+    // Logging out replaces the remember token, but keeps its generation...
+    page.press("Log out")
+        .assert_path_is("/login")
+        .navigate("/dashboard")
+        .assert_path_is("/login")
+        .await;
+    let logged_out = users.get(&1).unwrap();
+    assert_ne!(logged_out.remember_token, without_two_factor.remember_token);
+    app.visit("/dashboard")
+        .acting_as(&logged_out)
+        .assert_path_is("/dashboard")
+        .await;
 }
 
-#[test]
-fn acting_as_a_user_the_application_cannot_find_is_a_guest() {
+#[tokio::test]
+async fn acting_as_a_user_the_application_cannot_find_is_a_guest() {
     let (taylor, abigail) = (taylor(), abigail());
-    browse(
-        with_users(configure(), std::slice::from_ref(&taylor)),
-        async |app: Application| {
-            app.visit("/dashboard")
-                .acting_as(&abigail)
-                .assert_path_is("/login")
-                .await;
+    let app = with_users(configure(), std::slice::from_ref(&taylor));
 
-            let page = app.visit("/dashboard").acting_as(&taylor).await;
-            page.assert_path_is("/dashboard").await;
-            app.resolve::<Users>().await.delete(&1);
-            page.refresh().assert_path_is("/login").await;
-        },
-    );
+    app.visit("/dashboard")
+        .acting_as(&abigail)
+        .assert_path_is("/login")
+        .await;
+
+    let page = app.visit("/dashboard").acting_as(&taylor).await;
+    page.assert_path_is("/dashboard").await;
+    app.resolve::<Users>().await.delete(&1);
+    page.refresh().assert_path_is("/login").await;
 }
 
-fn acts_as_users_with_ids<I: Id>(ids: impl IntoIterator<Item = I>) {
+#[rstest]
+#[case::unsigned(vec![0, 1, u64::MAX])]
+#[case::signed(vec![i64::MIN, -1, i64::MAX])]
+#[case::text(["", "1", "01981f2e-7c1a-7cc0-9d0e-6f1f3c2b8a55", "Zoë \"<b>\" ; \\ 渋谷"].map(str::to_owned).to_vec())]
+#[case::composite(vec![("acme".to_owned(), 1), ("globex".to_owned(), 1)])]
+#[tokio::test]
+async fn acting_as_accepts_ids_of_every_type<I: Id>(#[case] ids: Vec<I>) {
     let users: Vec<_> = ids
         .into_iter()
         .enumerate()
         .map(|(index, id)| User::new(id, &format!("User {index}.")))
         .collect();
-    browse(with_users(configure(), &users), async |app: Application| {
-        for user in &users {
-            let page = app.visit("/dashboard").acting_as(user).refresh().await;
+    let app = with_users(configure(), &users);
 
-            assert!(page.url().await.ends_with("/dashboard"), "{:?}", user.id);
-            assert_eq!(page.text("#user").await, user.name, "{:?}", user.id);
-        }
-    });
-}
+    for user in &users {
+        let page = app.visit("/dashboard").acting_as(user).refresh().await;
 
-#[test]
-fn acting_as_accepts_ids_of_every_type() {
-    acts_as_users_with_ids([0, 1, u64::MAX]);
-    acts_as_users_with_ids([i64::MIN, -1, i64::MAX]);
-    acts_as_users_with_ids(
-        ["", "1", "01981f2e-7c1a-7cc0-9d0e-6f1f3c2b8a55", "Zoë \"<b>\" ; \\ 渋谷"].map(str::to_owned),
-    );
-    acts_as_users_with_ids([("acme".to_owned(), 1), ("globex".to_owned(), 1)]);
-}
-
-#[test]
-fn acting_as_works_with_every_session_driver_that_needs_no_server() {
-    let taylor = taylor();
-    for driver in ["memory", "file", "cookie"] {
-        let directory = TempDir::new("browser-session");
-        let app = Application::configure()
-            .for_testing(&directory)
-            .with_env("SESSION_DRIVER", driver);
-        browse(
-            with_users(app, std::slice::from_ref(&taylor)),
-            async |app: Application| {
-                let page = app.visit("/dashboard").acting_as(&taylor).refresh().await;
-                assert!(page.url().await.ends_with("/dashboard"), "{driver}");
-
-                page.press("Log out").navigate("/dashboard").await;
-                assert!(page.url().await.ends_with("/login"), "{driver}");
-            },
-        );
+        assert!(page.url().await.ends_with("/dashboard"), "{:?}", user.id);
+        assert_eq!(page.text("#user").await, user.name, "{:?}", user.id);
     }
 }
 
-#[test]
-fn acting_as_keeps_the_last_user_and_combines_with_other_settings_in_any_order() {
+#[rstest]
+#[case::memory("memory")]
+#[case::file("file")]
+#[case::cookie("cookie")]
+#[tokio::test]
+async fn acting_as_works_with_every_session_driver_that_needs_no_server(#[case] driver: &str) {
+    let taylor = taylor();
+    let directory = TempDir::new("browser-session");
+    let app = Application::configure()
+        .for_testing(&directory)
+        .with_env("SESSION_DRIVER", driver);
+    let app = with_users(app, std::slice::from_ref(&taylor));
+
+    let page = app.visit("/dashboard").acting_as(&taylor).refresh().await;
+    assert!(page.url().await.ends_with("/dashboard"));
+
+    page.press("Log out").navigate("/dashboard").await;
+    assert!(page.url().await.ends_with("/login"));
+}
+
+#[tokio::test]
+async fn acting_as_keeps_the_last_user_and_combines_with_other_settings_in_any_order() {
     let (taylor, abigail) = (taylor(), abigail());
     let users = [taylor.clone(), abigail.clone()];
-    browse(with_users(configure(), &users), async |app: Application| {
+    let app = with_users(configure(), &users);
+
+    app.visit("/dashboard")
+        .acting_as(&taylor)
+        .acting_as(&abigail)
+        .assert_see_in("#user", "Abigail")
+        .await;
+
+    for visit in [
         app.visit("/dashboard")
             .acting_as(&taylor)
-            .acting_as(&abigail)
-            .assert_see_in("#user", "Abigail")
+            .cookie("theme", "dark")
+            .host("admin.localhost"),
+        app.visit("/dashboard")
+            .host("admin.localhost")
+            .cookie("theme", "dark")
+            .acting_as(&taylor),
+    ] {
+        visit
+            .assert_host_is("admin.localhost")
+            .assert_see_in("#user", "Taylor")
+            .assert_see_in("#theme", "dark")
             .await;
-
-        for visit in [
-            app.visit("/dashboard")
-                .acting_as(&taylor)
-                .cookie("theme", "dark")
-                .host("admin.localhost"),
-            app.visit("/dashboard")
-                .host("admin.localhost")
-                .cookie("theme", "dark")
-                .acting_as(&taylor),
-        ] {
-            visit
-                .assert_host_is("admin.localhost")
-                .assert_see_in("#user", "Taylor")
-                .assert_see_in("#theme", "dark")
-                .await;
-        }
-    });
+    }
 }
 
-#[test]
-fn acting_as_logs_in_on_pages_that_do_not_need_a_user() {
+#[tokio::test]
+async fn acting_as_logs_in_on_pages_that_do_not_need_a_user() {
     let taylor = taylor();
-    browse(
-        with_users(configure(), std::slice::from_ref(&taylor)),
-        async |app: Application| {
-            app.visit("/register").assert_path_is("/register").await;
-            app.visit("/register").acting_as(&taylor).assert_path_is("/").await;
-            app.visit("/")
-                .acting_as(&taylor)
-                .assert_see("Home")
-                .navigate("/dashboard")
-                .assert_see_in("#user", "Taylor")
-                .await;
-        },
-    );
+    let app = with_users(configure(), std::slice::from_ref(&taylor));
+
+    app.visit("/register").assert_path_is("/register").await;
+    app.visit("/register").acting_as(&taylor).assert_path_is("/").await;
+    app.visit("/")
+        .acting_as(&taylor)
+        .assert_see("Home")
+        .navigate("/dashboard")
+        .assert_see_in("#user", "Taylor")
+        .await;
 }
 
-#[test]
+#[tokio::test]
 #[should_panic(expected = "`acting_as` signs the user's session with `APP_KEY`")]
-fn acting_as_needs_an_encryption_key() {
+async fn acting_as_needs_an_encryption_key() {
     let taylor = taylor();
     let app = configure().with_config(|config, _| config.app.key = None);
-    browse(
-        with_users(app, std::slice::from_ref(&taylor)),
-        async |app: Application| {
-            app.visit("/dashboard").acting_as(&taylor).await;
-        },
-    );
+    let app = with_users(app, std::slice::from_ref(&taylor));
+
+    app.visit("/dashboard").acting_as(&taylor).await;
 }

@@ -16,9 +16,10 @@ use laravel::model::create;
 use laravel::routing::Params;
 use laravel::testing::{InteractsWithBrowser, MakesHttpRequests};
 use laravel::validation::{Valid, Validate};
+use rstest::rstest;
 use serde::Deserialize;
 
-use crate::browser_support::{browse, configure, failure, html, routes, show_login};
+use crate::browser_support::{configure, failure, html, routes, show_login};
 use crate::support::TempDir;
 
 db::migrations!(fn users_table = "tests/fixtures/migrations/users");
@@ -59,9 +60,11 @@ fn members() -> Application {
         .create()
 }
 
-#[test]
-fn the_browser_sees_a_row_the_test_created_in_its_transaction() {
-    browse(members(), async |app: Application| {
+#[tokio::test]
+async fn the_browser_sees_a_row_the_test_created_in_its_transaction() {
+    let app = members();
+
+    app.scope(async || {
         create!(rows::User {
             email: "taylor@laravel.com"
         })
@@ -78,12 +81,15 @@ fn the_browser_sees_a_row_the_test_created_in_its_transaction() {
             .assert_see_in("#members", "taylor@laravel.com")
             .assert_see_in("#members", "abigail@laravel.com")
             .await;
-    });
+    })
+    .await;
 }
 
-#[test]
-fn every_visit_sees_a_row_the_test_created_in_its_transaction() {
-    browse(members(), async |app: Application| {
+#[tokio::test]
+async fn every_visit_sees_a_row_the_test_created_in_its_transaction() {
+    let app = members();
+
+    app.scope(async || {
         let first = app.visit("/members").assert_count("#members li", 0).await;
         let second = app.visit("/members").assert_count("#members li", 0).await;
         create!(rows::User {
@@ -94,7 +100,8 @@ fn every_visit_sees_a_row_the_test_created_in_its_transaction() {
 
         first.refresh().assert_see_in("#members", "taylor@laravel.com").await;
         second.refresh().assert_see_in("#members", "taylor@laravel.com").await;
-    });
+    })
+    .await;
 }
 
 struct OrderPlaced {
@@ -106,8 +113,8 @@ async fn place_order() -> laravel::Result<Redirect> {
     Ok(Redirect::to("/placed"))
 }
 
-#[test]
-fn an_event_fake_records_what_a_browser_request_dispatched() {
+#[tokio::test]
+async fn an_event_fake_records_what_a_browser_request_dispatched() {
     let app = routes(|route| {
         route.get("/", || async {
             Html(r#"<form method="post" action="/orders"><button>Place order</button></form>"#)
@@ -115,7 +122,8 @@ fn an_event_fake_records_what_a_browser_request_dispatched() {
         route.post("/orders", place_order);
         route.get("/placed", || async { Html("<p>Order placed</p>") });
     });
-    browse(app, async |app: Application| {
+
+    app.scope(async || {
         let events = event::fake();
         app.visit("/")
             .press("Place order")
@@ -125,7 +133,8 @@ fn an_event_fake_records_what_a_browser_request_dispatched() {
         events
             .assert_dispatched_times::<OrderPlaced>(1)
             .assert_dispatched_where::<OrderPlaced>(|event| event.id == 42);
-    });
+    })
+    .await;
 }
 
 #[derive(Default)]
@@ -144,8 +153,8 @@ async fn saved(saves: Inject<Saves>) -> Html<String> {
     ))
 }
 
-#[test]
-fn a_click_on_a_slow_form_posts_once_to_a_swapped_service() {
+#[tokio::test]
+async fn a_click_on_a_slow_form_posts_once_to_a_swapped_service() {
     let app = configure()
         .with_services(|services| {
             services.instance(Saves::default());
@@ -160,14 +169,13 @@ fn a_click_on_a_slow_form_posts_once_to_a_swapped_service() {
             });
         })
         .create();
-    browse(app, async |app: Application| {
-        let saves = app.swap(Saves::default());
-        let page = app.visit("/").await;
-        page.click("Save").await;
-        assert_eq!(page.script::<String>("location.pathname").await, "/saved");
-        page.assert_see("Saved 1 times").await;
-        assert_eq!(saves.0.load(Ordering::SeqCst), 1);
-    });
+
+    let saves = app.swap(Saves::default());
+    let page = app.visit("/").await;
+    page.click("Save").await;
+    assert_eq!(page.script::<String>("location.pathname").await, "/saved");
+    page.assert_see("Saved 1 times").await;
+    assert_eq!(saves.0.load(Ordering::SeqCst), 1);
 }
 
 #[derive(Clone, Debug)]
@@ -242,8 +250,8 @@ fn taylor() -> User {
     }
 }
 
-#[test]
-fn acting_as_reaches_a_protected_route_and_logging_out_signs_the_user_out() {
+#[tokio::test]
+async fn acting_as_reaches_a_protected_route_and_logging_out_signs_the_user_out() {
     let app = configure()
         .with_services(|services| {
             services.instance(Users(Mutex::new(vec![taylor()])));
@@ -260,25 +268,24 @@ fn acting_as_reaches_a_protected_route_and_logging_out_signs_the_user_out() {
             });
         })
         .create();
-    browse(app, async |app: Application| {
-        app.visit("/dashboard")
-            .acting_as(&taylor())
-            .assert_path_is("/dashboard")
-            .assert_see("Hello, taylor@laravel.com")
-            .refresh()
-            .assert_see("Hello, taylor@laravel.com")
-            .press("Log out")
-            .assert_path_is("/goodbye")
-            .navigate("/dashboard")
-            .assert_path_is("/login")
-            .assert_see("Log in")
-            .assert_dont_see("taylor@laravel.com")
-            .await;
-    });
+
+    app.visit("/dashboard")
+        .acting_as(&taylor())
+        .assert_path_is("/dashboard")
+        .assert_see("Hello, taylor@laravel.com")
+        .refresh()
+        .assert_see("Hello, taylor@laravel.com")
+        .press("Log out")
+        .assert_path_is("/goodbye")
+        .navigate("/dashboard")
+        .assert_path_is("/login")
+        .assert_see("Log in")
+        .assert_dont_see("taylor@laravel.com")
+        .await;
 }
 
-#[test]
-fn acting_as_signs_in_a_user_with_two_factor_authentication() {
+#[tokio::test]
+async fn acting_as_signs_in_a_user_with_two_factor_authentication() {
     let user = User {
         two_factor: Some(TwoFactorCredentials::generate().unwrap()),
         ..taylor()
@@ -298,17 +305,16 @@ fn acting_as_signs_in_a_user_with_two_factor_authentication() {
             });
         })
         .create();
-    browse(app, async |app: Application| {
-        app.visit("/dashboard")
-            .acting_as(&user)
-            .assert_path_is("/dashboard")
-            .assert_see("Hello, taylor@laravel.com")
-            .await;
-    });
+
+    app.visit("/dashboard")
+        .acting_as(&user)
+        .assert_path_is("/dashboard")
+        .assert_see("Hello, taylor@laravel.com")
+        .await;
 }
 
-#[test]
-fn acting_as_signs_the_user_in_on_the_host_the_visit_opens_on() {
+#[tokio::test]
+async fn acting_as_signs_the_user_in_on_the_host_the_visit_opens_on() {
     let app = configure()
         .with_env("APP_URL", "http://localhost:8000")
         .with_services(|services| {
@@ -324,25 +330,24 @@ fn acting_as_signs_the_user_in_on_the_host_the_visit_opens_on() {
             });
         })
         .create();
-    browse(app, async |app: Application| {
-        let admin = app
-            .visit("/dashboard")
-            .host("admin.localhost")
-            .acting_as(&taylor())
-            .await;
-        let guest = app.visit("/dashboard").host("admin.localhost").await;
 
-        admin.refresh().assert_see("Hello, taylor@laravel.com").await;
-        guest.assert_path_is("/login").await;
-        admin
-            .navigate("http://localhost:8000/dashboard")
-            .assert_path_is("/login")
-            .await;
-    });
+    let admin = app
+        .visit("/dashboard")
+        .host("admin.localhost")
+        .acting_as(&taylor())
+        .await;
+    let guest = app.visit("/dashboard").host("admin.localhost").await;
+
+    admin.refresh().assert_see("Hello, taylor@laravel.com").await;
+    guest.assert_path_is("/login").await;
+    admin
+        .navigate("http://localhost:8000/dashboard")
+        .assert_path_is("/login")
+        .await;
 }
 
-#[test]
-fn two_visits_stay_signed_in_as_their_own_users() {
+#[tokio::test]
+async fn two_visits_stay_signed_in_as_their_own_users() {
     let abigail = User {
         id: 2,
         email: "abigail@laravel.com".to_owned(),
@@ -365,18 +370,17 @@ fn two_visits_stay_signed_in_as_their_own_users() {
             });
         })
         .create();
-    browse(app, async |app: Application| {
-        let first = app.visit("/dashboard").acting_as(&taylor()).await;
-        let second = app.visit("/dashboard").acting_as(&abigail).await;
-        let guest = app.visit("/dashboard").assert_path_is("/login").await;
 
-        first.assert_see("Hello, taylor@laravel.com").await;
-        second.assert_see("Hello, abigail@laravel.com").await;
-        first.refresh().assert_see("Hello, taylor@laravel.com").await;
-        first.press("Log out").assert_path_is("/goodbye").await;
-        second.refresh().assert_see("Hello, abigail@laravel.com").await;
-        guest.navigate("/dashboard").assert_path_is("/login").await;
-    });
+    let first = app.visit("/dashboard").acting_as(&taylor()).await;
+    let second = app.visit("/dashboard").acting_as(&abigail).await;
+    let guest = app.visit("/dashboard").assert_path_is("/login").await;
+
+    first.assert_see("Hello, taylor@laravel.com").await;
+    second.assert_see("Hello, abigail@laravel.com").await;
+    first.refresh().assert_see("Hello, taylor@laravel.com").await;
+    first.press("Log out").assert_path_is("/goodbye").await;
+    second.refresh().assert_see("Hello, abigail@laravel.com").await;
+    guest.navigate("/dashboard").assert_path_is("/login").await;
 }
 
 fn tenant_dashboards(session_domain: Option<&'static str>, users: Vec<User>) -> Application {
@@ -410,27 +414,28 @@ fn tenant_dashboards(session_domain: Option<&'static str>, users: Vec<User>) -> 
         .create()
 }
 
-#[test]
-fn acting_as_signs_the_user_in_to_the_first_host_unless_hosts_share_the_session() {
-    for (session_domain, at_beta) in [(None, "Log in"), (Some("app.localhost"), "taylor@laravel.com at beta")] {
-        browse(
-            tenant_dashboards(session_domain, vec![taylor()]),
-            async |app: Application| {
-                app.visit("http://acme.app.localhost/dashboard")
-                    .acting_as(&taylor())
-                    .assert_see("taylor@laravel.com at acme")
-                    .refresh()
-                    .assert_see("taylor@laravel.com at acme")
-                    .navigate("http://beta.app.localhost/dashboard")
-                    .assert_see(at_beta)
-                    .await;
-            },
-        );
-    }
+#[rstest]
+#[case::session_of_one_host(None, "Log in")]
+#[case::shared_session(Some("app.localhost"), "taylor@laravel.com at beta")]
+#[tokio::test]
+async fn acting_as_signs_the_user_in_to_the_first_host_unless_hosts_share_the_session(
+    #[case] session_domain: Option<&'static str>,
+    #[case] at_beta: &str,
+) {
+    let app = tenant_dashboards(session_domain, vec![taylor()]);
+
+    app.visit("http://acme.app.localhost/dashboard")
+        .acting_as(&taylor())
+        .assert_see("taylor@laravel.com at acme")
+        .refresh()
+        .assert_see("taylor@laravel.com at acme")
+        .navigate("http://beta.app.localhost/dashboard")
+        .assert_see(at_beta)
+        .await;
 }
 
-#[test]
-fn acting_as_survives_a_redirect_from_http_to_https() {
+#[tokio::test]
+async fn acting_as_survives_a_redirect_from_http_to_https() {
     let app = configure()
         .with_envs([("APP_URL", "https://shop.test")])
         .with_services(|services| {
@@ -449,56 +454,54 @@ fn acting_as_survives_a_redirect_from_http_to_https() {
             });
         })
         .create();
-    browse(app, async |app: Application| {
-        app.visit("http://shop.test/")
-            .acting_as(&taylor())
-            .assert_url_is("https://shop.test/dashboard")
-            .assert_see("Hello, taylor@laravel.com")
-            .press("Log out")
-            .assert_path_is("/goodbye")
-            .navigate("/dashboard")
-            .assert_path_is("/login")
-            .await;
-    });
+
+    app.visit("http://shop.test/")
+        .acting_as(&taylor())
+        .assert_url_is("https://shop.test/dashboard")
+        .assert_see("Hello, taylor@laravel.com")
+        .press("Log out")
+        .assert_path_is("/goodbye")
+        .navigate("/dashboard")
+        .assert_path_is("/login")
+        .await;
 }
 
-#[test]
-fn two_visits_stay_apart_on_every_host() {
+#[tokio::test]
+async fn two_visits_stay_apart_on_every_host() {
     let abigail = User {
         id: 2,
         email: "abigail@laravel.com".to_owned(),
         ..taylor()
     };
     let app = tenant_dashboards(None, vec![taylor(), abigail.clone()]);
-    browse(app, async |app: Application| {
-        let first = app
-            .visit("http://acme.app.localhost/dashboard")
-            .acting_as(&taylor())
-            .await;
-        let second = app
-            .visit("http://beta.app.localhost/dashboard")
-            .acting_as(&abigail)
-            .await;
-        first.refresh().assert_see("taylor@laravel.com at acme").await;
-        second.refresh().assert_see("abigail@laravel.com at beta").await;
 
-        // A script goes to a host that neither visit opened before...
-        first
-            .execute("location.host = location.host.replace('acme', 'gamma')")
-            .assert_url_is("http://gamma.app.localhost/login")
-            .navigate("http://gamma.app.localhost/report")
-            .await;
-        let ((first, _), (second, _)) = tokio::join!(
-            failure(first.assert_title("Missing")),
-            failure(second.assert_title("Missing"))
-        );
-        assert!(first.contains("gamma is unbalanced"), "{first}");
-        assert!(!second.contains("is unbalanced"), "{second}");
-    });
+    let first = app
+        .visit("http://acme.app.localhost/dashboard")
+        .acting_as(&taylor())
+        .await;
+    let second = app
+        .visit("http://beta.app.localhost/dashboard")
+        .acting_as(&abigail)
+        .await;
+    first.refresh().assert_see("taylor@laravel.com at acme").await;
+    second.refresh().assert_see("abigail@laravel.com at beta").await;
+
+    // A script goes to a host that neither visit opened before...
+    first
+        .execute("location.host = location.host.replace('acme', 'gamma')")
+        .assert_url_is("http://gamma.app.localhost/login")
+        .navigate("http://gamma.app.localhost/report")
+        .await;
+    let ((first, _), (second, _)) = tokio::join!(
+        failure(first.assert_title("Missing")),
+        failure(second.assert_title("Missing"))
+    );
+    assert!(first.contains("gamma is unbalanced"), "{first}");
+    assert!(!second.contains("is unbalanced"), "{second}");
 }
 
-#[test]
-fn a_guest_is_sent_to_the_login_page() {
+#[tokio::test]
+async fn a_guest_is_sent_to_the_login_page() {
     let app = configure()
         .with_services(|services| {
             services.instance(Users::default());
@@ -513,36 +516,33 @@ fn a_guest_is_sent_to_the_login_page() {
             });
         })
         .create();
-    browse(app, async |app: Application| {
-        app.visit("/dashboard").assert_path_is("/login").await;
-    });
+
+    app.visit("/dashboard").assert_path_is("/login").await;
 }
 
-#[test]
-fn the_application_reads_a_cookie_the_test_set() {
+#[tokio::test]
+async fn the_application_reads_a_cookie_the_test_set() {
     let app = routes(|route| {
         route.get("/", |request: laravel::http::Request| async move {
             Html(format!("<p>Theme: {}</p>", request.cookie("theme").unwrap_or_default()))
         });
     });
-    browse(app, async |app: Application| {
-        app.visit("/").cookie("theme", "dark").assert_see("Theme: dark").await;
-    });
+
+    app.visit("/").cookie("theme", "dark").assert_see("Theme: dark").await;
 }
 
-#[test]
-fn the_application_reads_a_cookie_whose_value_looks_like_an_option() {
+#[tokio::test]
+async fn the_application_reads_a_cookie_whose_value_looks_like_an_option() {
     let app = routes(|route| {
         route.get("/", |request: laravel::http::Request| async move {
             Html(format!("<p>Theme: {}</p>", request.cookie("theme").unwrap_or_default()))
         });
     });
-    browse(app, async |app: Application| {
-        app.visit("/")
-            .cookie("theme", "--headed")
-            .assert_see("Theme: --headed")
-            .await;
-    });
+
+    app.visit("/")
+        .cookie("theme", "--headed")
+        .assert_see("Theme: --headed")
+        .await;
 }
 
 /// Find the users in the database, so a user is gone once the test's records are.
@@ -593,7 +593,7 @@ async fn wait_for(reports: &AtomicUsize, count: usize) {
     .unwrap_or_else(|_| panic!("expected {count} reports, but only {reports:?} got there"));
 }
 
-fn leave_during_a_report<F>(url: &str, report: fn() -> F)
+async fn leave_during_a_report<F>(url: &str, report: fn() -> F)
 where
     F: Future<Output = laravel::Result<()>> + Send + 'static,
 {
@@ -628,7 +628,8 @@ where
             });
         })
         .create();
-    browse(app, async |app: Application| {
+
+    app.scope(async || {
         let user = create!(rows::User {
             email: "taylor@laravel.com"
         })
@@ -653,11 +654,12 @@ where
             assert_eq!(rows::User::query().count().await.unwrap(), 1);
         }
         wait_for(&reports.finished, 5).await;
-    });
+    })
+    .await;
 }
 
-#[test]
-fn leaving_a_page_during_a_transaction_keeps_the_tests_records() {
+#[tokio::test]
+async fn leaving_a_page_during_a_transaction_keeps_the_tests_records() {
     let files = TempDir::new("browser-left");
     let url = format!("sqlite://{}", files.join("database.sqlite").display());
     leave_during_a_report(&url, || async {
@@ -671,13 +673,14 @@ fn leaving_a_page_during_a_transaction_keeps_the_tests_records() {
         })
         .await
         .map(drop)
-    });
+    })
+    .await;
 }
 
 #[cfg(feature = "database-postgres")]
-#[test]
+#[tokio::test]
 #[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database"]
-fn leaving_a_page_between_queries_keeps_the_tests_records() {
+async fn leaving_a_page_between_queries_keeps_the_tests_records() {
     let url = std::env::var("LARAVEL_TEST_POSTGRES_URL").unwrap();
     leave_during_a_report(&url, || async {
         for _ in 0..200 {
@@ -685,7 +688,8 @@ fn leaving_a_page_between_queries_keeps_the_tests_records() {
         }
 
         Ok(())
-    });
+    })
+    .await;
 }
 
 async fn show_post(Params(id): Params<u64>) -> Html<String> {
@@ -703,8 +707,8 @@ async fn store_post(Valid(post): Valid<NewPost>) -> Redirect {
     Redirect::route(show_post, post.title.len() as u64).with("status", "Created")
 }
 
-#[test]
-fn a_redirect_after_a_form_post_lands_on_the_named_route() {
+#[tokio::test]
+async fn a_redirect_after_a_form_post_lands_on_the_named_route() {
     let app = routes(|route| {
         route.get("/posts/create", || async {
             Html(r#"<form method="post" action="/posts"><input name="title"><button>Create</button></form>"#)
@@ -712,15 +716,14 @@ fn a_redirect_after_a_form_post_lands_on_the_named_route() {
         route.post("/posts", store_post);
         route.get("/posts/{id}", show_post);
     });
-    browse(app, async |app: Application| {
-        app.visit("/posts/create")
-            .fill("title", "Hello, browser")
-            .press("Create")
-            .assert_path_is("/posts/14")
-            .assert_route(show_post, 14)
-            .assert_see("Post 14")
-            .await;
-    });
+
+    app.visit("/posts/create")
+        .fill("title", "Hello, browser")
+        .press("Create")
+        .assert_path_is("/posts/14")
+        .assert_route(show_post, 14)
+        .assert_see("Post 14")
+        .await;
 }
 
 #[derive(Deserialize, Validate)]
@@ -741,8 +744,8 @@ async fn upload(Valid(upload): Valid<Upload>) -> laravel::Result<Html<String>> {
     )))
 }
 
-#[test]
-fn an_attached_file_reaches_the_handler() {
+#[tokio::test]
+async fn an_attached_file_reaches_the_handler() {
     let app = routes(|route| {
         route.get("/", || async {
             Html(
@@ -755,71 +758,67 @@ fn an_attached_file_reaches_the_handler() {
         });
         route.post("/upload", upload);
     });
-    browse(app, async |app: Application| {
-        let files = TempDir::with_files("browser-upload", &[("avatar.txt", "test content")]);
-        app.visit("/")
-            .attach("avatar", files.join("avatar.txt"))
-            .click("Upload")
-            .assert_path_is("/upload")
-            .assert_see("received avatar.txt (12 bytes, test content) labelled my avatar")
-            .await;
-    });
+
+    let files = TempDir::with_files("browser-upload", &[("avatar.txt", "test content")]);
+    app.visit("/")
+        .attach("avatar", files.join("avatar.txt"))
+        .click("Upload")
+        .assert_path_is("/upload")
+        .assert_see("received avatar.txt (12 bytes, test content) labelled my avatar")
+        .await;
 }
 
-#[test]
-fn a_failed_step_reports_the_step_and_the_page_after_five_seconds() {
-    browse(
-        html(
-            r#"<html><head><title>Sign in</title></head><body style="height: 3000px"><h1>Sign in</h1><script>console.log("Hello from the page"); console.error("Boom from the page")</script></body></html>"#,
-        ),
-        async |app: Application| {
-            let page = app.visit("/").await;
-            page.assert_see("Sign in").await;
-            let (message, elapsed) = failure(async move {
-                page.assert_see("Welcome back").await;
-            })
-            .await;
+#[tokio::test]
+async fn a_failed_step_reports_the_step_and_the_page_after_five_seconds() {
+    let app = html(
+        r#"<html><head><title>Sign in</title></head><body style="height: 3000px"><h1>Sign in</h1><script>console.log("Hello from the page"); console.error("Boom from the page")</script></body></html>"#,
+    );
 
-            assert!(
-                message.starts_with(
-                    "the browser step `assert_see(\"Welcome back\")` failed: expected to see `Welcome back`, but it isn't on the page or isn't visible"
-                ),
-                "{message}"
-            );
-            assert!(message.contains("\nPage: http://localhost/ (Sign in)"), "{message}");
-            assert!(message.contains("Console messages:"), "{message}");
-            assert!(message.contains("[log] Hello from the page"), "{message}");
-            assert!(message.contains("[error] Boom from the page"), "{message}");
-            let screenshot = message
-                .lines()
-                .find_map(|line| line.strip_prefix("Screenshot: "))
-                .unwrap_or_else(|| panic!("no screenshot in {message}"));
-            let png = std::fs::read(screenshot).unwrap();
-            // A PNG keeps its height in these bytes...
-            let height = u32::from_be_bytes(png[20..24].try_into().unwrap());
-            assert!(height >= 3000, "the screenshot is only {height} pixels high");
-            assert!(message.contains("browser_application.rs:"), "{message}");
-            assert!(
-                elapsed >= Duration::from_millis(4900) && elapsed < Duration::from_secs(9),
-                "the failed assertion took {elapsed:?}, not about 5 seconds"
-            );
-        },
+    let page = app.visit("/").await;
+    page.assert_see("Sign in").await;
+    let (message, elapsed) = failure(async move {
+        page.assert_see("Welcome back").await;
+    })
+    .await;
+
+    assert!(
+        message.starts_with(
+            "the browser step `assert_see(\"Welcome back\")` failed: expected to see `Welcome back`, but it isn't on the page or isn't visible"
+        ),
+        "{message}"
+    );
+    assert!(message.contains("\nPage: http://localhost/ (Sign in)"), "{message}");
+    assert!(message.contains("Console messages:"), "{message}");
+    assert!(message.contains("[log] Hello from the page"), "{message}");
+    assert!(message.contains("[error] Boom from the page"), "{message}");
+    let screenshot = message
+        .lines()
+        .find_map(|line| line.strip_prefix("Screenshot: "))
+        .unwrap_or_else(|| panic!("no screenshot in {message}"));
+    let png = std::fs::read(screenshot).unwrap();
+    // A PNG keeps its height in these bytes...
+    let height = u32::from_be_bytes(png[20..24].try_into().unwrap());
+    assert!(height >= 3000, "the screenshot is only {height} pixels high");
+    assert!(message.contains("browser_application.rs:"), "{message}");
+    assert!(
+        elapsed >= Duration::from_millis(4900) && elapsed < Duration::from_secs(9),
+        "the failed assertion took {elapsed:?}, not about 5 seconds"
     );
 }
 
 #[test]
 fn each_project_keeps_its_own_screenshots_for_a_week() {
+    // An application keeps its browser slot for as long as its runtime runs...
     let screenshot_of = |project: &TempDir| {
-        let mut screenshot = PathBuf::new();
-        let app = Application::configure().for_testing(project).create();
-        browse(app, async |app: Application| {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let app = Application::configure().for_testing(project).create();
+
             let page = app.visit("/").await;
             let (message, _) = failure(page.execute("Promise.reject()")).await;
             let path = message.lines().find_map(|line| line.strip_prefix("Screenshot: "));
-            screenshot = path.unwrap_or_else(|| panic!("no screenshot in {message}")).into();
-        });
 
-        screenshot
+            PathBuf::from(path.unwrap_or_else(|| panic!("no screenshot in {message}")))
+        })
     };
 
     let (blog, shop) = (TempDir::new("blog"), TempDir::new("shop"));
@@ -842,25 +841,24 @@ fn each_project_keeps_its_own_screenshots_for_a_week() {
     std::fs::remove_dir_all(second.parent().unwrap()).unwrap();
 }
 
-#[test]
-fn a_failed_step_reports_errors_the_application_reported() {
+#[tokio::test]
+async fn a_failed_step_reports_errors_the_application_reported() {
     let app = routes(|route| {
         route.get("/", || async { Html(r#"<a href="/broken">Broken</a>"#) });
         route.get("/broken", || async {
             Err::<Html<&str>, _>(laravel::Error::msg("the ledger is unbalanced"))
         });
     });
-    browse(app, async |app: Application| {
-        let page = app.visit("/").await;
-        page.click("Broken").await;
-        let (message, _) = failure(page.assert_see("Account settled")).await;
-        assert!(message.contains("Errors the application reported:"), "{message}");
-        assert!(message.contains("the ledger is unbalanced"), "{message}");
-    });
+
+    let page = app.visit("/").await;
+    page.click("Broken").await;
+    let (message, _) = failure(page.assert_see("Account settled")).await;
+    assert!(message.contains("Errors the application reported:"), "{message}");
+    assert!(message.contains("the ledger is unbalanced"), "{message}");
 }
 
-#[test]
-fn a_failed_step_names_a_missing_vite_manifest() {
+#[tokio::test]
+async fn a_failed_step_names_a_missing_vite_manifest() {
     let directory = TempDir::new("vite-manifest");
     let app = Application::configure()
         .for_testing(&directory)
@@ -870,23 +868,22 @@ fn a_failed_step_names_a_missing_vite_manifest() {
             });
         })
         .create();
-    browse(app, async |app: Application| {
-        let page = app.visit("/").refresh().await;
-        let (message, _) = failure(page.assert_see("Welcome")).await;
-        assert_eq!(
-            message
-                .matches("manifest.json` is missing: run `npm run build`")
-                .count(),
-            1,
-            "{message}"
-        );
 
-        app.get("/").await.assert_nothing_reported();
-    });
+    let page = app.visit("/").refresh().await;
+    let (message, _) = failure(page.assert_see("Welcome")).await;
+    assert_eq!(
+        message
+            .matches("manifest.json` is missing: run `npm run build`")
+            .count(),
+        1,
+        "{message}"
+    );
+
+    app.get("/").await.assert_nothing_reported();
 }
 
-#[test]
-fn pages_use_the_built_assets_unless_vite_is_running() {
+#[tokio::test]
+async fn pages_use_the_built_assets_unless_vite_is_running() {
     let directory = TempDir::with_files(
         "vite-hot",
         &[
@@ -914,55 +911,53 @@ fn pages_use_the_built_assets_unless_vite_is_running() {
             });
         })
         .create();
-    browse(app, async |app: Application| {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        drop(listener);
-        directory.write("public/hot", &format!("http://{address}"));
-        let page = app
-            .visit("/")
-            .assert_see("Built")
-            .assert_see("Chat")
-            .assert_script(
-                &format!("document.documentElement.outerHTML.includes('{address}')"),
-                false,
-            )
-            .await;
 
-        let vite = laravel::axum::Router::new().fallback(|| async {
-            (
-                [
-                    ("access-control-allow-origin", "*"),
-                    ("content-type", "text/javascript"),
-                ],
-                "document.body.append('Hot')",
-            )
-        });
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        directory.write("public/hot", &format!("http://{}", listener.local_addr().unwrap()));
-        tokio::spawn(laravel::axum::serve(listener, vite).into_future());
-        page.refresh()
-            .assert_see("Hot")
-            .assert_script("document.documentElement.outerHTML.includes('/_laravel/reload')", false)
-            .await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    drop(listener);
+    directory.write("public/hot", &format!("http://{address}"));
+    let page = app
+        .visit("/")
+        .assert_see("Built")
+        .assert_see("Chat")
+        .assert_script(
+            &format!("document.documentElement.outerHTML.includes('{address}')"),
+            false,
+        )
+        .await;
+
+    let vite = laravel::axum::Router::new().fallback(|| async {
+        (
+            [
+                ("access-control-allow-origin", "*"),
+                ("content-type", "text/javascript"),
+            ],
+            "document.body.append('Hot')",
+        )
     });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    directory.write("public/hot", &format!("http://{}", listener.local_addr().unwrap()));
+    tokio::spawn(laravel::axum::serve(listener, vite).into_future());
+    page.refresh()
+        .assert_see("Hot")
+        .assert_script("document.documentElement.outerHTML.includes('/_laravel/reload')", false)
+        .await;
 }
 
-#[test]
-fn the_application_may_compress_its_pages_without_vite() {
+#[tokio::test]
+async fn the_application_may_compress_its_pages_without_vite() {
     let app = routes(|route| {
         route.get("/", |request: Request| async move {
             let encodings = request.headers().get("accept-encoding");
             Html(format!("<body>{encodings:?}</body>"))
         });
     });
-    browse(app, async |app: Application| {
-        app.visit("/").assert_see("gzip").await;
-    });
+
+    app.visit("/").assert_see("gzip").await;
 }
 
-#[test]
-fn a_server_error_shows_no_debug_details() {
+#[tokio::test]
+async fn a_server_error_shows_no_debug_details() {
     let app = routes(|route| {
         route.get("/broken", || async {
             Err::<Html<&str>, _>(laravel::Error::msg("the ledger is unbalanced"))
@@ -977,15 +972,14 @@ fn a_server_error_shows_no_debug_details() {
             )
         });
     });
-    browse(app, async |app: Application| {
-        app.visit("/broken")
-            .await
-            .assert_see("Server Error")
-            .assert_dont_see("the ledger is unbalanced")
-            .await;
-        app.visit("/json")
-            .await
-            .assert_see(r#"{"message":"Server Error"}"#)
-            .await;
-    });
+
+    app.visit("/broken")
+        .await
+        .assert_see("Server Error")
+        .assert_dont_see("the ledger is unbalanced")
+        .await;
+    app.visit("/json")
+        .await
+        .assert_see(r#"{"message":"Server Error"}"#)
+        .await;
 }

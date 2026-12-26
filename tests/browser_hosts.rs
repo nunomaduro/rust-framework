@@ -14,7 +14,7 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio_rustls::TlsAcceptor;
 
-use crate::browser_support::{browse, configure, failure};
+use crate::browser_support::{configure, failure};
 
 async fn show(request: Request) -> Html<String> {
     let theme = request.cookie("theme").unwrap_or_default();
@@ -51,42 +51,44 @@ fn shop(app_url: &str, session_domain: &str) -> Application {
 #[case("http://localhost:8000", "http://admin.localhost/dashboard")]
 #[case("http://localhost:8000", "http://admin.localhost:8000/dashboard")]
 #[case("https://shop.test", "https://taylor.shop.test/dashboard")]
-fn domain_routes_answer_on_their_hosts(#[case] app_url: &str, #[case] url: &str) {
-    browse(shop(app_url, "null"), async |app: Application| {
-        app.visit("/")
-            .navigate(url)
-            .assert_url_is(url)
-            .assert_see(&format!("{url} with"))
-            .await;
-    });
+#[tokio::test]
+async fn domain_routes_answer_on_their_hosts(#[case] app_url: &str, #[case] url: &str) {
+    let app = shop(app_url, "null");
+
+    app.visit("/")
+        .navigate(url)
+        .assert_url_is(url)
+        .assert_see(&format!("{url} with"))
+        .await;
 }
 
 #[rstest]
 #[case("http://shop.test", "http://admin.shop.test/visits")]
 #[case("https://shop.test", "https://admin.shop.test/visits")]
-fn a_session_domain_shares_each_visits_session_between_hosts(#[case] app_url: &str, #[case] admin_url: &str) {
-    browse(shop(app_url, ".shop.test"), async |app: Application| {
-        let first = app.visit("/visits").assert_see("Visit 1").await;
-        let second = app.visit("/visits").assert_see("Visit 1").await;
+#[tokio::test]
+async fn a_session_domain_shares_each_visits_session_between_hosts(#[case] app_url: &str, #[case] admin_url: &str) {
+    let app = shop(app_url, ".shop.test");
 
-        first.navigate(admin_url).assert_see("Visit 2").await;
-        first.navigate("/visits").assert_see("Visit 3").await;
-        second.navigate(admin_url).assert_see("Visit 2").await;
-    });
+    let first = app.visit("/visits").assert_see("Visit 1").await;
+    let second = app.visit("/visits").assert_see("Visit 1").await;
+
+    first.navigate(admin_url).assert_see("Visit 2").await;
+    first.navigate("/visits").assert_see("Visit 3").await;
+    second.navigate(admin_url).assert_see("Visit 2").await;
 }
 
-#[test]
-fn a_visit_opens_on_the_chosen_host() {
-    browse(shop("http://localhost:8000", "null"), async |app: Application| {
-        app.visit("/")
-            .host("blog.example.com")
-            .assert_see("http://blog.example.com:8000/ with")
-            .navigate("/about")
-            .assert_see("http://blog.example.com:8000/about with")
-            .navigate("http://localhost:8000/about")
-            .assert_see("http://localhost:8000/about with")
-            .await;
-    });
+#[tokio::test]
+async fn a_visit_opens_on_the_chosen_host() {
+    let app = shop("http://localhost:8000", "null");
+
+    app.visit("/")
+        .host("blog.example.com")
+        .assert_see("http://blog.example.com:8000/ with")
+        .navigate("/about")
+        .assert_see("http://blog.example.com:8000/about with")
+        .navigate("http://localhost:8000/about")
+        .assert_see("http://localhost:8000/about with")
+        .await;
 }
 
 #[test]
@@ -97,43 +99,43 @@ fn a_chosen_host_may_not_be_a_url() {
         .host("http://admin.localhost");
 }
 
-#[test]
-fn a_cookie_stays_on_the_host_the_visit_opens_on() {
-    browse(shop("http://localhost:8000", "null"), async |app: Application| {
-        app.visit("http://admin.localhost:8000/dashboard")
-            .cookie("theme", "dark")
-            .assert_see("with theme [dark]")
-            .navigate("/about")
-            .assert_see("with theme []")
-            .await;
-        app.visit("/about")
-            .host("admin.localhost")
-            .cookie("theme", "dark")
-            .assert_see("with theme [dark]")
-            .await;
-    });
+#[tokio::test]
+async fn a_cookie_stays_on_the_host_the_visit_opens_on() {
+    let app = shop("http://localhost:8000", "null");
+
+    app.visit("http://admin.localhost:8000/dashboard")
+        .cookie("theme", "dark")
+        .assert_see("with theme [dark]")
+        .navigate("/about")
+        .assert_see("with theme []")
+        .await;
+    app.visit("/about")
+        .host("admin.localhost")
+        .cookie("theme", "dark")
+        .assert_see("with theme [dark]")
+        .await;
 }
 
-#[test]
-fn a_session_domain_shares_a_cookie_between_hosts() {
-    browse(shop("http://shop.test", ".shop.test"), async |app: Application| {
-        app.visit("/about")
-            .cookie("theme", "dark")
-            .assert_see("with theme [dark]")
-            .navigate("http://admin.shop.test/dashboard")
-            .assert_see("with theme [dark]")
-            .await;
-    });
+#[tokio::test]
+async fn a_session_domain_shares_a_cookie_between_hosts() {
+    let app = shop("http://shop.test", ".shop.test");
+
+    app.visit("/about")
+        .cookie("theme", "dark")
+        .assert_see("with theme [dark]")
+        .navigate("http://admin.shop.test/dashboard")
+        .assert_see("with theme [dark]")
+        .await;
 }
 
-#[test]
-fn a_cookie_reaches_a_host_that_the_session_domain_does_not_cover() {
-    browse(shop("http://localhost:8000", ".shop.test"), async |app: Application| {
-        app.visit("/about")
-            .cookie("theme", "dark")
-            .assert_see("with theme [dark]")
-            .await;
-    });
+#[tokio::test]
+async fn a_cookie_reaches_a_host_that_the_session_domain_does_not_cover() {
+    let app = shop("http://localhost:8000", ".shop.test");
+
+    app.visit("/about")
+        .cookie("theme", "dark")
+        .assert_see("with theme [dark]")
+        .await;
 }
 
 #[rstest]
@@ -151,14 +153,15 @@ fn a_cookie_reaches_a_host_that_the_session_domain_does_not_cover() {
 #[case("http://localhost:8000", "localhost:8000/about", "http://localhost:8000/about")]
 #[case("http://localhost:8000", "about", "http://localhost:8000/about")]
 #[case("http://about", "/about", "http://about/about")]
-fn a_host_of_the_application_needs_no_scheme(#[case] app_url: &str, #[case] url: &str, #[case] opened: &str) {
-    browse(shop(app_url, "null"), async |app: Application| {
-        app.visit(url).assert_see(&format!("{opened} with")).await;
-    });
+#[tokio::test]
+async fn a_host_of_the_application_needs_no_scheme(#[case] app_url: &str, #[case] url: &str, #[case] opened: &str) {
+    let app = shop(app_url, "null");
+
+    app.visit(url).assert_see(&format!("{opened} with")).await;
 }
 
-#[test]
-fn application_pages_can_use_the_clipboard_as_soon_as_they_open() {
+#[tokio::test]
+async fn application_pages_can_use_the_clipboard_as_soon_as_they_open() {
     async fn copy() -> Html<&'static str> {
         Html(
             r#"<script>
@@ -181,16 +184,14 @@ fn application_pages_can_use_the_clipboard_as_soon_as_they_open() {
         })
         .create();
 
-    browse(app, async |app: Application| {
-        app.visit("/")
-            .assert_host_is("admin.shop.test")
-            .assert_title("granted")
-            .click("Open")
-            .assert_tab_count(2)
-            .assert_host_is("other.test")
-            .assert_title("granted")
-            .await;
-    });
+    app.visit("/")
+        .assert_host_is("admin.shop.test")
+        .assert_title("granted")
+        .click("Open")
+        .assert_tab_count(2)
+        .assert_host_is("other.test")
+        .assert_title("granted")
+        .await;
 }
 
 async fn serve_another_site(certificate: CertificateDer<'static>, key: PrivateKeyDer<'static>) -> u16 {
@@ -223,33 +224,32 @@ async fn serve_another_site(certificate: CertificateDer<'static>, key: PrivateKe
     port
 }
 
-#[test]
-fn the_browser_rejects_another_sites_untrusted_certificate() {
-    browse(shop("https://shop.test", "null"), async |app: Application| {
-        let certificate = CertificateDer::from_pem_file("crates/reverb/src/reverb/testdata/localhost.pem").unwrap();
-        let key = PrivateKeyDer::from_pem_file("crates/reverb/src/reverb/testdata/localhost-key.pem").unwrap();
-        let port = serve_another_site(certificate, key).await;
+#[tokio::test]
+async fn the_browser_rejects_another_sites_untrusted_certificate() {
+    let app = shop("https://shop.test", "null");
 
-        let page = app.visit("/").assert_see("https://shop.test/").await;
-        let (message, _) = failure(page.navigate(format!("https://localhost:{port}/"))).await;
-        assert!(message.contains("net::ERR_CERT_AUTHORITY_INVALID"), "{message}");
-    });
+    let certificate = CertificateDer::from_pem_file("crates/reverb/src/reverb/testdata/localhost.pem").unwrap();
+    let key = PrivateKeyDer::from_pem_file("crates/reverb/src/reverb/testdata/localhost-key.pem").unwrap();
+    let port = serve_another_site(certificate, key).await;
+
+    let page = app.visit("/").assert_see("https://shop.test/").await;
+    let (message, _) = failure(page.navigate(format!("https://localhost:{port}/"))).await;
+    assert!(message.contains("net::ERR_CERT_AUTHORITY_INVALID"), "{message}");
 }
 
-#[test]
-fn another_site_on_the_same_host_does_not_get_the_applications_clipboard_permission() {
-    browse(shop("https://localhost", "null"), async |app: Application| {
-        let certificate = CertificateDer::from_slice(include_bytes!("../src/testing/browser/certificate.der"));
-        let key =
-            PrivateKeyDer::try_from(include_bytes!("../src/testing/browser/certificate.key.der").as_slice()).unwrap();
-        let port = serve_another_site(certificate, key).await;
-        let permission = "navigator.permissions.query({name: 'clipboard-read'}).then(p => p.state === 'granted')";
+#[tokio::test]
+async fn another_site_on_the_same_host_does_not_get_the_applications_clipboard_permission() {
+    let app = shop("https://localhost", "null");
 
-        app.visit("/")
-            .assert_script(permission, true)
-            .navigate(format!("https://localhost:{port}/"))
-            .assert_see("Another site")
-            .assert_script(permission, false)
-            .await;
-    });
+    let certificate = CertificateDer::from_slice(include_bytes!("../src/testing/browser/certificate.der"));
+    let key = PrivateKeyDer::try_from(include_bytes!("../src/testing/browser/certificate.key.der").as_slice()).unwrap();
+    let port = serve_another_site(certificate, key).await;
+    let permission = "navigator.permissions.query({name: 'clipboard-read'}).then(p => p.state === 'granted')";
+
+    app.visit("/")
+        .assert_script(permission, true)
+        .navigate(format!("https://localhost:{port}/"))
+        .assert_see("Another site")
+        .assert_script(permission, false)
+        .await;
 }

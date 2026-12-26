@@ -3,8 +3,9 @@ use std::time::{Duration, Instant};
 use laravel::Application;
 use laravel::axum::response::Html;
 use laravel::testing::{InteractsWithBrowser, Page};
+use rstest::rstest;
 
-use crate::browser_support::{browse, routes};
+use crate::browser_support::routes;
 
 /// Do what `@inertiajs/core` does with the history, but save the first page late, as it does when the
 /// component's own script takes long to load.
@@ -62,25 +63,25 @@ fn app() -> Application {
     })
 }
 
-#[test]
-fn going_back_returns_to_a_first_page_that_inertia_saves_late() {
-    browse(app(), async |app: Application| {
-        app.visit("/")
-            .press("Create your account")
-            .assert_path_is("/register")
-            .back()
-            .assert_path_is("/")
-            .await;
-    });
+#[tokio::test]
+async fn going_back_returns_to_a_first_page_that_inertia_saves_late() {
+    let app = app();
+
+    app.visit("/")
+        .press("Create your account")
+        .assert_path_is("/register")
+        .back()
+        .assert_path_is("/")
+        .await;
 }
 
-#[test]
-fn a_fragment_stays_in_the_url_of_a_page_that_inertia_saves_late() {
-    browse(app(), async |app: Application| {
-        let page = app.visit("/").click("Privacy").assert_fragment_is("privacy").await;
-        tokio::time::sleep(Duration::from_millis(600)).await;
-        page.assert_fragment_is("privacy").await;
-    });
+#[tokio::test]
+async fn a_fragment_stays_in_the_url_of_a_page_that_inertia_saves_late() {
+    let app = app();
+
+    let page = app.visit("/").click("Privacy").assert_fragment_is("privacy").await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    page.assert_fragment_is("privacy").await;
 }
 
 /// Click a link to a fragment as soon as the page loads, and return once Inertia has saved the page.
@@ -93,59 +94,54 @@ async fn assert_keeps_fragment(page: &Page, load: &str) {
     assert_eq!(page.script::<String>("location.hash").await, "#privacy", "{load}");
 }
 
-#[test]
-fn every_way_to_load_a_page_waits_for_inertia_to_save_it() {
-    browse(app(), async |app: Application| {
-        let page = app.visit("/plain").await;
+#[tokio::test]
+async fn every_way_to_load_a_page_waits_for_inertia_to_save_it() {
+    let app = app();
 
-        page.navigate("/").await;
-        assert_keeps_fragment(&page, "navigate").await;
-        page.navigate("/plain").navigate("/").refresh().await;
-        assert_keeps_fragment(&page, "refresh").await;
-        page.click("About").await;
-        assert_keeps_fragment(&page, "link").await;
-        page.press("Search").await;
-        assert_keeps_fragment(&page, "form").await;
-        page.navigate("/").navigate("/plain").back().await;
-        assert_keeps_fragment(&page, "back").await;
-        page.navigate("/plain").navigate("/").back().forward().await;
-        assert_keeps_fragment(&page, "forward").await;
-    });
+    let page = app.visit("/plain").await;
+
+    page.navigate("/").await;
+    assert_keeps_fragment(&page, "navigate").await;
+    page.navigate("/plain").navigate("/").refresh().await;
+    assert_keeps_fragment(&page, "refresh").await;
+    page.click("About").await;
+    assert_keeps_fragment(&page, "link").await;
+    page.press("Search").await;
+    assert_keeps_fragment(&page, "form").await;
+    page.navigate("/").navigate("/plain").back().await;
+    assert_keeps_fragment(&page, "back").await;
+    page.navigate("/plain").navigate("/").back().forward().await;
+    assert_keeps_fragment(&page, "forward").await;
 }
 
-fn time_visit(script: &'static str) -> Duration {
+async fn time_visit(script: &'static str) -> Duration {
     let app = routes(move |route| {
         route.get("/", move || async move { page("/", script) });
         route.get("/throws.js", || async {
             ([("content-type", "text/javascript")], "throw new Error('Boom')")
         });
     });
-    let mut elapsed = Duration::ZERO;
-    browse(app, async |app: Application| {
-        let page = app.visit("/").await;
-        let started = Instant::now();
-        page.refresh().assert_see("Privacy").await;
-        elapsed = started.elapsed();
-    });
 
-    elapsed
+    let page = app.visit("/").await;
+    let started = Instant::now();
+    page.refresh().assert_see("Privacy").await;
+
+    started.elapsed()
 }
 
-#[test]
-fn a_page_without_a_working_inertia_doesnt_wait_for_it() {
-    for script in [
-        "",
-        r#"<script type="module" src="/missing.js"></script>"#,
-        r#"<script type="module" src="/throws.js"></script>"#,
-        r#"<script type="module">await Promise.reject(new Error("Boom"))</script>"#,
-    ] {
-        let elapsed = time_visit(script);
-        assert!(elapsed < Duration::from_secs(2), "`{script}` took {elapsed:?}");
-    }
+#[rstest]
+#[case::no_script("")]
+#[case::missing_script(r#"<script type="module" src="/missing.js"></script>"#)]
+#[case::script_that_throws(r#"<script type="module" src="/throws.js"></script>"#)]
+#[case::inline_script_that_rejects(r#"<script type="module">await Promise.reject(new Error("Boom"))</script>"#)]
+#[tokio::test]
+async fn a_page_without_a_working_inertia_doesnt_wait_for_it(#[case] script: &'static str) {
+    let elapsed = time_visit(script).await;
+    assert!(elapsed < Duration::from_secs(2), "the visit took {elapsed:?}");
 }
 
-#[test]
-fn a_page_whose_inertia_never_starts_still_runs_its_steps() {
-    let elapsed = time_visit(r#"<script type="module">console.log("Hello")</script>"#);
+#[tokio::test]
+async fn a_page_whose_inertia_never_starts_still_runs_its_steps() {
+    let elapsed = time_visit(r#"<script type="module">console.log("Hello")</script>"#).await;
     assert!(elapsed < Duration::from_secs(8), "the visit took {elapsed:?}");
 }
