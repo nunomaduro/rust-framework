@@ -13,6 +13,7 @@ use tokio::task::AbortHandle;
 use tower::ServiceExt;
 
 use super::action::Action;
+use super::assets::Assets;
 use super::chrome::Failure;
 use super::driver::Driver;
 use super::proxy::Proxy;
@@ -23,7 +24,6 @@ use crate::cookie::PlaintextCookies;
 use crate::errors::{Handled, HideErrorDetails, RecordReports};
 use crate::foundation::Application;
 use crate::session::SessionSeed;
-use crate::view::BrowserTest;
 
 #[derive(Debug, Default)]
 pub(super) struct Browser {
@@ -58,7 +58,6 @@ impl Browser {
 
         let browser = Arc::new(Self::default());
         application.services().insert(Arc::clone(&browser));
-        application.services().insert(Arc::new(BrowserTest));
 
         browser
     }
@@ -177,6 +176,7 @@ impl Served {
         router: axum::Router,
         mut request: http::Request<Body>,
         session_cookie: String,
+        assets: Assets,
     ) -> Response {
         // The session keeps the user from here on, so logging out works...
         let is_secure = request.uri().scheme_str() == Some("https");
@@ -189,6 +189,12 @@ impl Served {
             .any(|cookie| cookie.starts_with(&session_cookie));
         if has_session {
             *self.login() = None;
+        }
+
+        let are_built = assets.are_built();
+        if assets.are_hot() {
+            // The assets of a compressed page couldn't be changed...
+            request.headers_mut().remove(header::ACCEPT_ENCODING);
         }
 
         let extensions = request.extensions_mut();
@@ -227,6 +233,13 @@ impl Served {
             *self.login() = None;
         }
 
+        if are_built {
+            return response;
+        }
+
+        let (response, missing) = assets.apply(response).await;
+        self.reports().extend(missing.map(Arc::new));
+
         response
     }
 }
@@ -234,9 +247,10 @@ impl Served {
 fn router(application: &Application, served: Arc<Served>) -> axum::Router {
     let inner = application.router().clone();
     let session_cookie = format!("{}=", application.config().session.cookie);
+    let assets = Assets::new(application.config());
 
     axum::Router::new().fallback_service(tower::service_fn(move |request: http::Request<Body>| {
-        let answer = Arc::clone(&served).answer(inner.clone(), request, session_cookie.clone());
+        let answer = Arc::clone(&served).answer(inner.clone(), request, session_cookie.clone(), assets.clone());
 
         async {
             // Finish a request that the browser gives up, or it could stop in the middle of a transaction...

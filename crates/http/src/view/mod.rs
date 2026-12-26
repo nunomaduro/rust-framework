@@ -11,10 +11,8 @@ pub mod reload;
 mod routes;
 
 use std::borrow::Cow;
-use std::net::TcpStream;
 use std::panic::Location;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 
 #[cfg(feature = "minijinja")]
 pub use minijinja;
@@ -624,11 +622,6 @@ fn nonce_in(context: &Context) -> Option<String> {
         .clone()
 }
 
-/// The service that marks an application whose test opened a browser.
-#[doc(hidden)]
-#[derive(Debug)]
-pub struct BrowserTest;
-
 /// Returns the `<script>` and `<link>` tags for Vite entry points, such as
 /// `vite(["resources/js/app.ts"])`. In templates, the helper is `vite(..)`.
 ///
@@ -653,16 +646,8 @@ where
     let nonce = nonce_in(&context);
     let assets = assets_for(&context, nonce.as_deref());
 
-    let is_browser_test = is_browser_test(&context);
-    if is_browser_test && !assets.is_running_hot() && !assets.manifest_path().exists() {
-        crate::error::report_from_framework(crate::error::fail(format!(
-            "the Vite manifest `{}` is missing: run `npm run build`",
-            assets.manifest_path().display()
-        )));
-    }
-
     let mut tags = assets.tags(entries);
-    if context.config().app.debug && !is_browser_test && assets.is_running_hot() {
+    if context.config().app.debug && assets.is_running_hot() {
         tags.push_str(&reload::script(nonce.as_deref()));
     }
 
@@ -732,31 +717,11 @@ pub(crate) fn assets(config: &Config) -> ::vite::Vite {
 }
 
 fn assets_for(context: &Context, nonce: Option<&str>) -> ::vite::Vite {
-    let mut vite = assets(context.config());
-    // Vite leaves its hot file behind when it's killed...
-    if is_browser_test(context) && !vite.hot_url().is_some_and(|url| answers(&url)) {
-        vite = vite.hot_file("");
-    }
-
+    let vite = assets(context.config());
     match nonce {
         Some(nonce) => vite.csp_nonce(nonce),
         None => vite,
     }
-}
-
-fn is_browser_test(context: &Context) -> bool {
-    context.services().built::<BrowserTest>().is_some()
-}
-
-fn answers(url: &str) -> bool {
-    let addresses = ::url::Url::parse(url)
-        .ok()
-        .and_then(|url| url.socket_addrs(|| None).ok())
-        .unwrap_or_default();
-
-    addresses
-        .iter()
-        .any(|address| TcpStream::connect_timeout(address, Duration::from_millis(250)).is_ok())
 }
 
 /// Converts a view into event data, which renders the view when the event is sent.

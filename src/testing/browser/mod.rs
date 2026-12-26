@@ -1,4 +1,5 @@
 mod action;
+mod assets;
 mod chrome;
 mod city;
 mod comparison;

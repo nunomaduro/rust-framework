@@ -11,10 +11,10 @@ use laravel::container::Inject;
 use laravel::db;
 use laravel::event;
 use laravel::hash::PasswordHash;
-use laravel::http::{Redirect, UploadedFile};
+use laravel::http::{Redirect, Request, UploadedFile};
 use laravel::model::create;
 use laravel::routing::Params;
-use laravel::testing::InteractsWithBrowser;
+use laravel::testing::{InteractsWithBrowser, MakesHttpRequests};
 use laravel::validation::{Valid, Validate};
 use serde::Deserialize;
 
@@ -887,6 +887,8 @@ fn a_failed_step_names_a_missing_vite_manifest() {
             1,
             "{message}"
         );
+
+        app.get("/").await.assert_nothing_reported();
     });
 }
 
@@ -897,8 +899,9 @@ fn pages_use_the_built_assets_unless_vite_is_running() {
         &[
             (
                 "public/build/.vite/manifest.json",
-                r#"{"resources/js/app.js": {"file": "assets/app.js"}}"#,
+                r#"{"resources/js/app.js": {"file": "assets/app.js"}, "resources/js/chat.js": {"file": "assets/chat.js"}}"#,
             ),
+            ("public/build/assets/chat.js", "document.body.append('Chat')"),
             ("public/build/assets/app.js", "document.body.append('Built')"),
         ],
     );
@@ -907,7 +910,14 @@ fn pages_use_the_built_assets_unless_vite_is_running() {
         .with_env("APP_DEBUG", "true")
         .with_routing(|routing, _| {
             routing.web(|route| {
-                route.get("/", || async { laravel::view::vite(["resources/js/app.js"]) });
+                route.get("/", || async {
+                    Html(format!(
+                        "{}\n{}\n{}",
+                        laravel::view::vite_react_refresh(),
+                        laravel::view::vite(["resources/js/app.js"]),
+                        laravel::view::vite(["resources/js/chat.js"])
+                    ))
+                });
             });
         })
         .create();
@@ -916,7 +926,15 @@ fn pages_use_the_built_assets_unless_vite_is_running() {
         let address = listener.local_addr().unwrap();
         drop(listener);
         directory.write("public/hot", &format!("http://{address}"));
-        let page = app.visit("/").assert_see("Built").await;
+        let page = app
+            .visit("/")
+            .assert_see("Built")
+            .assert_see("Chat")
+            .assert_script(
+                &format!("document.documentElement.outerHTML.includes('{address}')"),
+                false,
+            )
+            .await;
 
         let vite = laravel::axum::Router::new().fallback(|| async {
             (
@@ -934,6 +952,19 @@ fn pages_use_the_built_assets_unless_vite_is_running() {
             .assert_see("Hot")
             .assert_script("document.documentElement.outerHTML.includes('/_laravel/reload')", false)
             .await;
+    });
+}
+
+#[test]
+fn the_application_may_compress_its_pages_without_vite() {
+    let app = routes(|route| {
+        route.get("/", |request: Request| async move {
+            let encodings = request.headers().get("accept-encoding");
+            Html(format!("<body>{encodings:?}</body>"))
+        });
+    });
+    browse(app, async |app: Application| {
+        app.visit("/").assert_see("gzip").await;
     });
 }
 
