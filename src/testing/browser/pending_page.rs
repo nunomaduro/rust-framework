@@ -4,6 +4,7 @@ use std::panic::Location;
 use std::pin::Pin;
 
 use ::url::{Host, Url};
+use laravel_core::auth::CredentialsInternals;
 use serde_json::{Map, Value, json};
 
 use super::chrome::color_scheme;
@@ -88,10 +89,11 @@ impl PendingPage {
             .encrypter()
             .unwrap_or_else(|error| panic!("`acting_as` signs the user's session with `APP_KEY`: {error}"));
         // Match the session format that `Auth::login` stores...
-        let password = user.auth_password().map_or("", |hash| hash.as_str());
+        let password = user.auth_password().map_or("", |hash| hash.as_str()).as_bytes();
+        let two_factor = user.two_factor().map_or(&[][..], CredentialsInternals::identity);
         let stored = json!({
             "id": user.auth_id(),
-            "fingerprint": crate::crypt::hmac::sign(encrypter.key(), [password]),
+            "fingerprint": crate::crypt::hmac::sign(encrypter.key(), [password, two_factor]),
         });
         self.login = Some(Map::from_iter([("_auth.web".to_owned(), stored)]));
         self

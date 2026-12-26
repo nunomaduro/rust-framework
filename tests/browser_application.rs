@@ -5,7 +5,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use laravel::Application;
-use laravel::auth::{self, Auth, Authenticatable, Authenticate, Authenticated, RememberToken, UserProvider};
+use laravel::auth::{self, Auth, Authenticatable, Authenticate, Authenticated, TwoFactorCredentials, UserProvider};
 use laravel::axum::response::Html;
 use laravel::container::Inject;
 use laravel::db;
@@ -170,12 +170,31 @@ fn a_click_on_a_slow_form_posts_once_to_a_swapped_service() {
     });
 }
 
-#[derive(Clone, Debug, Authenticatable)]
+#[derive(Clone, Debug)]
 struct User {
     id: u64,
     email: String,
-    password: Option<PasswordHash>,
-    remember_token: Option<RememberToken>,
+    two_factor: Option<TwoFactorCredentials>,
+}
+
+impl Authenticatable for User {
+    type Id = u64;
+
+    fn auth_id(&self) -> u64 {
+        self.id
+    }
+
+    fn auth_password(&self) -> Option<&PasswordHash> {
+        None
+    }
+
+    fn remember_token(&self) -> Option<&str> {
+        None
+    }
+
+    fn two_factor(&self) -> Option<&TwoFactorCredentials> {
+        self.two_factor.as_ref()
+    }
 }
 
 #[derive(Default)]
@@ -224,8 +243,7 @@ fn taylor() -> User {
     User {
         id: 1,
         email: "taylor@laravel.com".to_owned(),
-        password: None,
-        remember_token: None,
+        two_factor: None,
     }
 }
 
@@ -260,6 +278,36 @@ fn acting_as_reaches_a_protected_route_and_logging_out_signs_the_user_out() {
             .assert_path_is("/login")
             .assert_see("Log in")
             .assert_dont_see("taylor@laravel.com")
+            .await;
+    });
+}
+
+#[test]
+fn acting_as_signs_in_a_user_with_two_factor_authentication() {
+    let user = User {
+        two_factor: Some(TwoFactorCredentials::generate().unwrap()),
+        ..taylor()
+    };
+    let users = vec![user.clone()];
+    let app = configure()
+        .with_services(|services| {
+            services.instance(Users(Mutex::new(users)));
+        })
+        .with_auth(|auth, _| {
+            auth.session::<Users>().discover(env!("CARGO_CRATE_NAME"));
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.get("/login", show_login);
+                route.get("/dashboard", dashboard).middleware(Authenticate);
+            });
+        })
+        .create();
+    browse(app, async |app: Application| {
+        app.visit("/dashboard")
+            .acting_as(&user)
+            .assert_path_is("/dashboard")
+            .assert_see("Hello, taylor@laravel.com")
             .await;
     });
 }
