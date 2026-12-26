@@ -3,22 +3,15 @@ use serde_json::{Value, json};
 /// A device to visit a page on, with [`PendingPage::on`](super::PendingPage::on).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[expect(missing_docs, reason = "the variants name their devices")]
 pub enum Device {
-    /// A desktop computer with a sharp screen of 1728 by 1117 pixels.
     Desktop,
-    /// A phone of 375 by 812 pixels.
     Mobile,
-    /// An iPhone 15, of 393 by 852 pixels.
     IPhone15,
-    /// An iPhone SE, of 375 by 667 pixels.
     IPhoneSe,
-    /// An iPad Pro with a 12.9-inch screen, of 1024 by 1366 pixels.
     IPadPro,
-    /// An iPad mini, of 744 by 1133 pixels.
     IPadMini,
-    /// A Pixel 8, of 412 by 915 pixels.
     Pixel8,
-    /// A Galaxy S24 Ultra, of 412 by 891 pixels.
     GalaxyS24Ultra,
 }
 
