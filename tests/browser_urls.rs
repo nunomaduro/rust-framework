@@ -1018,7 +1018,7 @@ fn invitations(app_url: &'static str) -> Application {
             routing.web(move |route| {
                 route.get("/", move || async move {
                     Html(format!(
-                        "<script>fetch('{app_url}/invitation').then(async (r) => document.body.append(await r.text()))</script>"
+                        "<body><script>fetch('{app_url}/invitation').then(async (r) => document.body.append(await r.text()))</script>"
                     ))
                 });
                 route.get("/invitation", || async { "You're invited" });
