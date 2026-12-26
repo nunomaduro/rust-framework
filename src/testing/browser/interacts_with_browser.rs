@@ -118,11 +118,15 @@ fn act<P: StepsInternals>(page: P, title: String, selector: &str, action: Action
 ///
 /// A selector finds elements by the first of these rules that applies:
 ///
-/// - A string that looks like CSS, such as `#total`, `.alert`, or `input[type=email]`, is CSS.
+/// - A string with CSS punctuation, such as `#total`, `.alert`, or `input[type=email]`, is CSS.
 /// - `@name` finds elements whose `data-test` or `data-testid` attribute is `name`.
 /// - Any other string finds the elements whose `id` is the string. When there are none, it finds the
 ///   elements whose `name` is the string, and then the elements whose text is exactly the string,
 ///   such as a button's label.
+///
+/// Text with CSS punctuation, such as `Total: 42`, is CSS too, so find its element another way. A
+/// field's name such as `roles[]` isn't CSS, and neither is a tag name on its own. To find a tag,
+/// write `:is(h1)`.
 ///
 /// For steps and assertions that use a field, the text of a `<label>` stands for its field, except
 /// for a checkbox or radio button found by its value. Attribute assertions check the `<label>` itself.
@@ -130,20 +134,31 @@ fn act<P: StepsInternals>(page: P, title: String, selector: &str, action: Action
 /// When several elements match, a step uses the first one that it can. For example, a click uses
 /// the first element that is visible and enabled. [`press`](Self::press) prefers buttons and links.
 ///
+/// An assertion on a field or a button checks the first visible one, or the first one when all are
+/// hidden. An assertion that reads one element, such as
+/// [`assert_attribute`](Self::assert_attribute), checks the first match.
+///
 /// # Waiting
 ///
 /// An assertion retries for up to 5 seconds until it passes, and a step looks for its element for
 /// up to 5 seconds. A test therefore waits for content that a script or a slow response adds. The
 /// assertions on console messages and JavaScript errors don't retry, since those only accumulate.
 ///
-/// Steps that fill, select, check, or hover retry until they succeed, since repeating them is
-/// harmless. Clicks, key presses, drags, [`append`](Self::append),
-/// [`type_in_slowly`](Self::type_in_slowly), [`type_in_every`](Self::type_in_every), and
-/// [`navigate`](Self::navigate) run once, so a slow page can't make them run twice. When a re-render
-/// replaces a step's element before the step uses it, the step finds the new one.
+/// An assertion that something is missing passes right away, even when a request is about to add it.
+/// To let the requests finish first, use [`wait_for_network_idle`](Self::wait_for_network_idle).
 ///
-/// After a click, the page waits for any navigation the click started. [`back`](Self::back) and
-/// [`forward`](Self::forward) wait for the page they go to.
+/// Steps that fill, select, check, attach, or hover retry until they succeed, since repeating them
+/// is harmless. Clicks, key presses, drags, [`append`](Self::append),
+/// [`type_in_slowly`](Self::type_in_slowly), [`type_in_every`](Self::type_in_every),
+/// [`execute`](Self::execute), and steps that open a page, such as [`navigate`](Self::navigate), run
+/// once, so a slow page can't make them run twice. When a re-render replaces a step's element before
+/// the step uses it, the step finds the new one.
+///
+/// After a click, a drag, or [`keys`](Self::keys), the step waits for any navigation it started.
+/// [`check`](Self::check), [`uncheck`](Self::uncheck), and [`radio`](Self::radio) don't, so when one
+/// of them opens a page, follow it with an assertion that only the new page passes.
+/// [`navigate`](Self::navigate) and [`refresh`](Self::refresh) wait up to 15 seconds for the page to
+/// load. [`back`](Self::back) and [`forward`](Self::forward) wait for the page they go to.
 ///
 /// # URLs
 ///
@@ -162,8 +177,8 @@ fn act<P: StepsInternals>(page: P, title: String, selector: &str, action: Action
 ///
 /// # Tabs
 ///
-/// When a click opens a tab or window, the steps that follow run in it. To return to another tab,
-/// use [`switch_to_tab`](Self::switch_to_tab).
+/// When a click opens a tab or window, the steps that follow run in it. When it closes, they run in
+/// the tab that opened it. To go to another tab, use [`switch_to_tab`](Self::switch_to_tab).
 ///
 /// # Panics
 ///
@@ -179,21 +194,26 @@ pub trait InteractsWithBrowser: StepsInternals {
     checks! {
         /// Assert that the page shows `text` in a visible element.
         ///
-        /// The comparison ignores letter case and extra whitespace.
+        /// The comparison ignores letter case and extra whitespace. It also ignores what a field
+        /// holds, so check that with [`assert_value`](Self::assert_value).
         assert_see(text) => "see";
         /// Assert that no visible element shows `text`.
         assert_dont_see(text) => "dontSee";
         /// Assert that an element matching `selector` shows `text`.
         assert_see_in(selector, text) => "seeIn";
-        /// Assert that no element matching `selector` contains `text`, visible or not.
+        /// Assert that no element matching `selector` contains `text`, even as hidden text.
+        ///
+        /// The assertion fails when no element matches.
         assert_dont_see_in(selector, text) => "dontSeeIn";
-        /// Assert that the element matching `selector` contains some text.
+        /// Assert that the element matching `selector` shows some text.
         assert_see_anything_in(selector) => "seeAnythingIn";
-        /// Assert that the element matching `selector` contains no text.
+        /// Assert that the element matching `selector` shows no text.
+        ///
+        /// The assertion passes when all of the element's text is hidden.
         assert_see_nothing_in(selector) => "seeNothingIn";
     }
 
-    /// Assert that exactly `count` elements match `selector`.
+    /// Assert that exactly `count` elements match `selector`, visible or not.
     #[track_caller]
     fn assert_count(self, selector: &str, count: usize) -> Steps<Self::On> {
         expect(
@@ -207,7 +227,11 @@ pub trait InteractsWithBrowser: StepsInternals {
     /// Assert that a JavaScript expression evaluates to `expected`, compared as JSON.
     ///
     /// The script may be an expression, such as `document.title`, a function, or a body that
-    /// starts with `return`. When the value is a promise, the step waits for it to resolve.
+    /// starts with `return`. It may also be several statements, which return the value of the last
+    /// one. When the value is a promise, the step waits for it to resolve.
+    ///
+    /// The script runs again each time the assertion retries. To run a script once, use
+    /// [`execute`](Self::execute).
     ///
     /// ```no_run
     /// # use laravel::testing::prelude::*;
@@ -257,7 +281,7 @@ pub trait InteractsWithBrowser: StepsInternals {
         assert_dont_see_link(link) => "dontSeeLink";
     }
 
-    /// Assert that the checkbox matching `field`, such as by its label's text, is checked.
+    /// Assert that the checkbox matching `field` is checked.
     ///
     /// To assert one checkbox of a group, pass its value too, as in
     /// `assert_checked(("roles[]", "admin"))`.
@@ -266,7 +290,7 @@ pub trait InteractsWithBrowser: StepsInternals {
         expect_field(self, "assert_checked", field, "checked")
     }
 
-    /// Assert that the checkbox matching `field`, such as by its label's text, isn't checked.
+    /// Assert that the checkbox matching `field` isn't checked.
     #[track_caller]
     fn assert_not_checked(self, field: impl IntoField) -> Steps<Self::On> {
         expect_field(self, "assert_not_checked", field, "notChecked")
@@ -281,20 +305,22 @@ pub trait InteractsWithBrowser: StepsInternals {
 
     /// Assert that no radio button matching `field` is selected.
     ///
-    /// To assert only the radio button with a value, pass the value too, as in
-    /// `assert_radio_not_selected(("size", "large"))`.
+    /// The assertion fails when no radio button matches. To assert only the radio button with a
+    /// value, pass the value too, as in `assert_radio_not_selected(("size", "large"))`.
     #[track_caller]
     fn assert_radio_not_selected(self, field: impl IntoField) -> Steps<Self::On> {
         expect_field(self, "assert_radio_not_selected", field, "radioNotSelected")
     }
 
     checks! {
-        /// Assert that the radio button matching `field` with the value `value` is selected.
+        /// Assert that the radio button matching `field` whose value is `value` is selected.
         assert_radio_selected(field, value) => "radioSelected";
-        /// Assert that the select box matching `field` has the option with the value `value`
+        /// Assert that the select box matching `field` has the option whose value is `value`
         /// selected.
+        ///
+        /// Pass the option's value here, even when [`select`](Self::select) chose it by its label.
         assert_selected(field, value) => "selected";
-        /// Assert that the select box matching `field` doesn't have the option with the value
+        /// Assert that the select box matching `field` doesn't have the option whose value is
         /// `value` selected.
         assert_not_selected(field, value) => "notSelected";
         /// Assert that the input, text area, or select box matching `field` has the value `value`.
@@ -305,16 +331,14 @@ pub trait InteractsWithBrowser: StepsInternals {
         /// Assert that the input, text area, or select box matching `field` doesn't have the value
         /// `value`.
         assert_value_is_not(field, value) => "valueIsNot";
-        /// Assert that the element matching `selector` has the attribute `attribute` set to
-        /// `value`.
+        /// Assert that the element matching `selector` has `attribute` set to `value`.
         assert_attribute(selector, attribute, value) => "hasAttribute";
-        /// Assert that the element matching `selector` doesn't have the attribute `attribute`.
+        /// Assert that the element matching `selector` doesn't have `attribute`.
         assert_attribute_missing(selector, attribute) => "attributeMissing";
-        /// Assert that the element matching `selector` has the attribute `attribute`, and that it
-        /// contains `value`.
-        assert_attribute_contains(selector, attribute, value) => "attributeContains";
-        /// Assert that the attribute `attribute` of the element matching `selector` doesn't contain
+        /// Assert that the element matching `selector` has `attribute`, and that its value contains
         /// `value`.
+        assert_attribute_contains(selector, attribute, value) => "attributeContains";
+        /// Assert that `attribute` of the element matching `selector` doesn't contain `value`.
         ///
         /// The assertion passes when the element doesn't have the attribute.
         assert_attribute_doesnt_contain(selector, attribute, value) => "attributeDoesntContain";
@@ -376,7 +400,7 @@ pub trait InteractsWithBrowser: StepsInternals {
         assert_no_broken_images() => "noBrokenImages";
     }
 
-    /// Assert that no JavaScript error was thrown on the visit's pages so far.
+    /// Assert that the visit's pages have thrown no uncaught JavaScript error so far.
     ///
     /// Errors only accumulate, so this assertion doesn't retry.
     #[track_caller]
@@ -384,9 +408,9 @@ pub trait InteractsWithBrowser: StepsInternals {
         then(self, "assert_no_javascript_errors()".to_owned(), Kind::JavascriptErrors)
     }
 
-    /// Assert that nothing was written to the console on the visit's pages so far.
+    /// Assert that the visit's pages have written nothing to the console so far.
     ///
-    /// The browser writes there too when something fails to load, such as a script that's missing.
+    /// The browser writes there too when something fails to load, such as a missing script.
     ///
     /// Messages only accumulate, so this assertion doesn't retry.
     #[track_caller]
@@ -528,6 +552,8 @@ pub trait InteractsWithBrowser: StepsInternals {
 
     /// Assert that the page's path is the path of `handler`'s route, filled in with `parameters`.
     ///
+    /// The assertion doesn't compare the host, even for a route on a domain.
+    ///
     /// ```no_run
     /// # use laravel::testing::prelude::*;
     /// # mod users { pub async fn show() {} }
@@ -561,6 +587,8 @@ pub trait InteractsWithBrowser: StepsInternals {
     }
 
     /// Assert that the page's query string has `name` set to `value`.
+    ///
+    /// When the query string repeats `name`, the assertion checks the first value.
     #[track_caller]
     fn assert_query_string_has(self, name: &str, value: &str) -> Steps<Self::On> {
         then(
@@ -607,8 +635,8 @@ pub trait InteractsWithBrowser: StepsInternals {
 
     /// Click the element matching `selector`, such as a link's text.
     ///
-    /// The step scrolls the element into view first, inside any container that scrolls it. After the
-    /// click, the step waits for any navigation that the click started.
+    /// If needed, the step scrolls the element into view first, inside any container that scrolls
+    /// it. After the click, the step waits for any navigation that the click started.
     #[track_caller]
     fn click(self, selector: &str) -> Steps<Self::On> {
         act(self, call("click", &[selector]), selector, Action::Click)
@@ -674,7 +702,7 @@ pub trait InteractsWithBrowser: StepsInternals {
         act(self, call("press", &[button]), button, Action::Press)
     }
 
-    /// Submit the page's form by clicking its first submit button.
+    /// Submit the page's form by clicking the first submit button that is visible and enabled.
     #[track_caller]
     fn submit(self) -> Steps<Self::On> {
         act(self, "submit()".to_owned(), SUBMIT_BUTTONS, Action::Click)
@@ -682,8 +710,10 @@ pub trait InteractsWithBrowser: StepsInternals {
 
     /// Replace the value of the field matching `field` with `value`.
     ///
-    /// Nobody types into a date, time, color, or range input, so the step sets its value directly.
-    /// The step fails when one of those inputs, or a number input, can't hold `value`.
+    /// The step enters `value` all at once, so the page gets no key events. To press a key for each
+    /// character, use [`type_in_slowly`](Self::type_in_slowly).
+    ///
+    /// The step fails when a date, time, color, range, or number input can't hold `value`.
     #[track_caller]
     fn fill(self, field: &str, value: impl AsRef<str>) -> Steps<Self::On> {
         let value = value.as_ref();
@@ -774,10 +804,10 @@ pub trait InteractsWithBrowser: StepsInternals {
         act(self, call("clear", &[field]), field, Action::Fill(String::new()))
     }
 
-    /// Select one or several options in the select box matching `field`, by their values or labels.
+    /// Select one or more options in the select box matching `field`, by their values or labels.
     ///
     /// Pass one option, such as `"admin"`, or a list for a select box that accepts several, such as
-    /// `["admin", "editor"]`.
+    /// `["admin", "editor"]`. The step deselects every other option.
     #[track_caller]
     fn select(self, field: &str, options: impl IntoValues) -> Steps<Self::On> {
         let options = options.into_values();
@@ -808,8 +838,9 @@ pub trait InteractsWithBrowser: StepsInternals {
         act(self, title, &field, Action::Check(value))
     }
 
-    /// Uncheck the checkbox matching `field`, or the one with a value, as [`check`](Self::check)
-    /// does.
+    /// Uncheck the checkbox matching `field`.
+    ///
+    /// To uncheck one checkbox of a group, pass its value too, as with [`check`](Self::check).
     #[track_caller]
     fn uncheck(self, field: impl IntoField) -> Steps<Self::On> {
         let title = format!("uncheck({})", argument(&field));
@@ -829,11 +860,11 @@ pub trait InteractsWithBrowser: StepsInternals {
         )
     }
 
-    /// Choose one or several files for the file input matching `field`.
+    /// Choose one or more files for the file input matching `field`.
     ///
     /// Pass one path, or a list such as `["one.jpg", "two.jpg"]` for an input with the `multiple`
-    /// attribute. A relative path resolves against the application's base path. The input may be
-    /// hidden, as styled file inputs often are.
+    /// attribute. The files replace any that the input already has. A relative path resolves against
+    /// the application's base path. The input may be hidden, as styled file inputs often are.
     #[track_caller]
     fn attach(self, field: &str, paths: impl IntoValues) -> Steps<Self::On> {
         let base = &self.application().config().app.base_path;
@@ -851,7 +882,7 @@ pub trait InteractsWithBrowser: StepsInternals {
         )
     }
 
-    /// Focus the element matching `selector` and press one or several keys.
+    /// Focus the element matching `selector` and press one or more keys.
     ///
     /// A key is a character such as `"a"`, a name such as `"Enter"`, or a chord such as
     /// `"Control+a"`. After the last key, the step waits for any navigation that the keys started.
@@ -920,10 +951,10 @@ pub trait InteractsWithBrowser: StepsInternals {
         then(self, call("execute", &[script]), Kind::Execute(script.to_owned()))
     }
 
-    /// Open another URL in the page.
+    /// Open another URL in the page, and wait for it to load.
     ///
-    /// A path opens on the host that the visit opened its own paths on, which is `APP_URL`'s
-    /// unless [`host`](super::PendingPage::host) chose another.
+    /// A path opens on `APP_URL`'s host, or on the one that [`host`](super::PendingPage::host)
+    /// chose, even when the page is on another host.
     #[track_caller]
     fn navigate(self, url: impl AsRef<str>) -> Steps<Self::On> {
         let url = url.as_ref();
@@ -947,7 +978,7 @@ pub trait InteractsWithBrowser: StepsInternals {
         then(self, "forward()".to_owned(), Kind::Forward)
     }
 
-    /// Reload the page.
+    /// Reload the page, and wait for it to load.
     #[track_caller]
     fn refresh(self) -> Steps<Self::On> {
         then(self, "refresh()".to_owned(), Kind::Refresh)
@@ -996,7 +1027,9 @@ pub trait InteractsWithBrowser: StepsInternals {
         then(self, "wait_for_network_idle()".to_owned(), Kind::NetworkIdle)
     }
 
-    /// Disconnect the visit's tabs and their workers from the network, including the tabs that open later.
+    /// Disconnect the visit's tabs and their workers from the network.
+    ///
+    /// Tabs that open later in the visit are offline too.
     ///
     /// ```no_run
     /// # use laravel::testing::prelude::*;
@@ -1014,7 +1047,8 @@ pub trait InteractsWithBrowser: StepsInternals {
         then(self, "offline()".to_owned(), Kind::Offline(true))
     }
 
-    /// Connect the visit's tabs and their workers to the network again, after [`offline`](Self::offline).
+    /// Connect the visit's tabs and their workers to the network again, after
+    /// [`offline`](Self::offline).
     #[track_caller]
     fn online(self) -> Steps<Self::On> {
         then(self, "online()".to_owned(), Kind::Offline(false))
