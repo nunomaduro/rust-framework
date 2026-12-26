@@ -1103,7 +1103,7 @@ fn assert_script_compares_the_value_a_script_returns() {
 }
 
 #[test]
-fn may_assert_javascript_numbers_by_their_value() {
+fn assert_script_compares_numbers_by_value() {
     browse(html("Numbers"), async |app: Application| {
         let page = app
             .visit("/")

@@ -213,7 +213,7 @@ fn path_assertions_check_the_whole_path_or_part_of_it() {
 }
 
 #[test]
-fn may_assert_a_path_as_readable_text_or_percent_encoded() {
+fn path_assertions_accept_readable_or_percent_encoded_text() {
     browse(pages(), async |app: Application| {
         app.visit("/café/crème brûlée")
             .assert_path_is("/café/crème brûlée")
@@ -233,7 +233,7 @@ fn may_assert_a_path_as_readable_text_or_percent_encoded() {
 
 #[test]
 #[should_panic(expected = "expected the path not to be `/café/menu`, but it is")]
-fn may_fail_when_asserting_a_readable_path_is_not_but_it_is() {
+fn asserting_a_readable_path_differs_fails_when_it_matches() {
     browse(pages(), async |app: Application| {
         app.visit("/café/menu").assert_path_is_not("/café/menu").await;
     });
@@ -241,7 +241,7 @@ fn may_fail_when_asserting_a_readable_path_is_not_but_it_is() {
 
 #[test]
 #[should_panic(expected = "expected the path to be `/café/menu`, but it's `/caf%C3%A9/tea`")]
-fn may_fail_when_asserting_a_readable_path_but_it_differs() {
+fn asserting_a_readable_path_fails_when_it_differs() {
     browse(pages(), async |app: Application| {
         app.visit("/café/tea").assert_path_is("/café/menu").await;
     });
@@ -355,7 +355,7 @@ fn asserting_a_query_string_value_fails_when_it_differs() {
 
 #[test]
 #[should_panic(expected = "expected the query string's `tag` to be `2`, but it's `first`, `last`")]
-fn may_fail_when_asserting_a_repeated_query_string_value_but_none_matches() {
+fn asserting_a_repeated_query_string_value_fails_when_none_matches() {
     browse(pages(), async |app: Application| {
         app.visit("/test-query?tag=first&page=2&tag=last")
             .assert_query_string_has("tag", "2")
