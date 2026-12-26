@@ -1,44 +1,32 @@
-// Runs one operation of a browser test step, and returns `{ ok: value }` or `{ fail: message }`...
-async (name, args) => {
-  // A page's own `const history`, `class Event`, or fake timer hides the browser's, which `start.js` keeps...
+// Runs before the scripts of each document, so a page's own `const history`, `class Event`, or fake timer can't hide the browser's...
+window.__laravelBrowser ??= (() => {
   const {
     AbortController, CSS, Date, Element, Error, Event, HTMLDetailsElement, HTMLInputElement,
-    HTMLLabelElement, HTMLSelectElement, HTMLSlotElement, HTMLTextAreaElement, Map, Math, Node, Number, Object,
-    Promise, Reflect, Set, String, Text, XMLSerializer, addEventListener, getComputedStyle, getSelection, history,
-    navigation, parseFloat, requestAnimationFrame, setTimeout,
-  } = window.__laravelBrowserGlobals;
+    HTMLLabelElement, HTMLSelectElement, HTMLSlotElement, HTMLTextAreaElement, Map, Math, Node, Number, Object, Promise,
+    Reflect, Set, String, Text, XMLSerializer, addEventListener, getComputedStyle, getSelection, history, navigation,
+    parseFloat, requestAnimationFrame, setTimeout,
+  } = window;
   // A form's fields hide its own properties, such as a field named `children`, so read them from its prototype...
   const read = (node, property) => Reflect.get(Object.getPrototypeOf(node), property, node);
   const call = (node, method, ...args) => read(node, method).apply(node, args);
 
   // Only a navigation within the page settles, so any other keeps the flag until the page is replaced or the driver sees it dropped...
-  const state = (window.__laravelBrowser ??= (() => {
-    const state = { navigating: false, since: 0, left: null, held: null, marks: 0, marked: new Map() };
-    // A link with a bare `download` attribute has a download request of `""`...
-    navigation.addEventListener('navigate', (event) => {
-      if (event.hashChange || event.downloadRequest !== null) return;
-      state.navigating = true;
-      state.since = Date.now();
-    });
-    const settled = () => {
-      state.navigating = false;
-    };
-    navigation.addEventListener('navigatesuccess', settled);
-    navigation.addEventListener('navigateerror', settled);
-    // A page restored from the back-forward cache still has the flag it left with...
-    addEventListener('pageshow', (event) => {
-      if (event.persisted) settled();
-    });
-    return state;
-  })());
-  // Never answer from a closing tab, so the driver goes on in the next one...
-  if (window.closed) return new Promise(() => {});
-  // The page focuses an `autofocus` element when it first renders, which can be after it loads...
-  if (document.querySelector('[autofocus]')) await (state.rendered ??= new Promise(requestAnimationFrame));
-  // Inertia writes the URL and the state of its first page late, over those of any step that ran before...
-  if (document.querySelector('script[data-page][type="application/json"]') && document.querySelector('script[src], script[type=module]')) {
-    await (state.saved ??= Promise.race([window.__laravelBrowserInertia, new Promise((resolve) => setTimeout(resolve, 5000))]));
-  }
+  const state = { navigating: false, since: 0, left: null, held: null, marks: 0, marked: new Map() };
+  // A link with a bare `download` attribute has a download request of `""`...
+  navigation.addEventListener('navigate', (event) => {
+    if (event.hashChange || event.downloadRequest !== null) return;
+    state.navigating = true;
+    state.since = Date.now();
+  });
+  const settled = () => {
+    state.navigating = false;
+  };
+  navigation.addEventListener('navigatesuccess', settled);
+  navigation.addEventListener('navigateerror', settled);
+  // A page restored from the back-forward cache still has the flag it left with...
+  addEventListener('pageshow', (event) => {
+    if (event.persisted) settled();
+  });
 
   class Failure extends Error {}
   const fail = (message) => {
@@ -770,10 +758,40 @@ async (name, args) => {
     },
   };
 
-  try {
-    return { ok: (await operations[name](...args)) ?? null };
-  } catch (error) {
-    if (error instanceof Failure) return { fail: error.message };
-    return { fail: `the page failed to run \`${name}\`: ${error}` };
-  }
-}
+  // Runs one operation of a browser test step, and returns `{ ok: value }` or `{ fail: message }`...
+  state.run = async (name, args) => {
+    // Never answer from a closing tab, so the driver goes on in the next one...
+    if (window.closed) return new Promise(() => {});
+    // The page focuses an `autofocus` element when it first renders, which can be after it loads...
+    if (document.querySelector('[autofocus]')) await (state.rendered ??= new Promise(requestAnimationFrame));
+    // Inertia writes the URL and the state of its first page late, over those of any step that ran before...
+    if (document.querySelector('script[data-page][type="application/json"]') && document.querySelector('script[src], script[type=module]')) {
+      await (state.saved ??= Promise.race([window.__laravelBrowserInertia, new Promise((resolve) => setTimeout(resolve, 5000))]));
+    }
+
+    try {
+      return { ok: (await operations[name](...args)) ?? null };
+    } catch (error) {
+      if (error instanceof Failure) return { fail: error.message };
+      return { fail: `the page failed to run \`${name}\`: ${error}` };
+    }
+  };
+  return state;
+})();
+// A new tab can keep its window for the next document, so keep which document has run its `defer` and module scripts...
+document.addEventListener('DOMContentLoaded', () => (window.__laravelBrowserReady = document), { once: true });
+// Resolves once Inertia shows its first page or can't...
+window.__laravelBrowserInertia ??= new Promise((resolve) => {
+  // `history.state` can't tell, because the browser keeps it when it loads the same page again...
+  document.addEventListener('inertia:navigate', resolve, { once: true });
+  addEventListener('unhandledrejection', resolve, { once: true });
+  addEventListener(
+    'error',
+    ({ target, filename }) => {
+      // The browser hides the file of an error in another origin's script, such as a widget's...
+      const failed = target === window ? filename !== '' : target instanceof HTMLScriptElement && target.type === 'module';
+      if (failed) resolve();
+    },
+    true,
+  );
+});

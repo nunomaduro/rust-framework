@@ -15,7 +15,6 @@ use super::visit::{Dialog, Tab, Visit, thrown};
 
 const LOAD_TIMEOUT: Duration = Duration::from_secs(15);
 const IDLE_TIME: Duration = Duration::from_millis(500);
-const PAGE_SCRIPT: &str = include_str!("page.js");
 const BLOCKED: &str = "dialog is blocking the page";
 const VIEWPORT: (u32, u32) = (1280, 720);
 const DRAG_STEPS: u32 = 10;
@@ -561,7 +560,7 @@ impl Driver {
     }
 
     pub(super) async fn page(&self, operation: &str, args: &Value) -> Result<Value, Failure> {
-        let script = format!("({PAGE_SCRIPT})({}, {args})", Value::from(operation));
+        let script = format!("window.__laravelBrowser.run({}, {args})", Value::from(operation));
         let reply = loop {
             match self.eval(&script).await {
                 Err(failure) if failure == TAB_CLOSED => {}
