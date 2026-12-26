@@ -63,7 +63,7 @@ impl Driver {
             .browser("Target.createTarget", json!({ "url": "about:blank" }))
             .await?;
         let tab = driver.tab()?;
-        tokio::time::timeout(LOAD_TIMEOUT, driver.wait_for_load(&tab.id, ""))
+        tokio::time::timeout(LOAD_TIMEOUT, driver.wait_for_load(&tab.session, ""))
             .await
             .map_err(|_| format!("the first tab didn't load within {LOAD_TIMEOUT:?}"))??;
 
@@ -115,13 +115,13 @@ impl Driver {
         tokio::select! {
             biased;
             reply = self.chrome.call(Some(&tab.session), method, params) => reply,
-            dialog = self.dialog_opened(tab) => Err(blocked_by(&dialog)),
+            dialog = self.dialog_opened(&tab.session) => Err(blocked_by(&dialog)),
         }
     }
 
-    async fn dialog_opened(&self, tab: &Tab) -> Dialog {
+    async fn dialog_opened(&self, session: &str) -> Dialog {
         self.visit
-            .wait_for(&tab.id, |tab| tab.and_then(|tab| tab.dialog.clone()))
+            .wait_for(session, |tab| tab.and_then(|tab| tab.dialog.clone()))
             .await
     }
 
@@ -161,7 +161,7 @@ impl Driver {
                 Err(failure) if failure == TAB_CLOSED => Ok(()),
                 handled => handled,
             },
-            _ = self.dialog_opened(tab) => Ok(()),
+            _ = self.dialog_opened(&tab.session) => Ok(()),
         }
     }
 
@@ -186,7 +186,7 @@ impl Driver {
                 return Ok(());
             }
 
-            self.wait_for_load(&tab.id, &tab.document).await
+            self.wait_for_load(&tab.session, &tab.document).await
         };
 
         // The page is what's late, even when the command's own time is up too...
@@ -208,9 +208,9 @@ impl Driver {
         Ok(())
     }
 
-    async fn wait_for_load(&self, id: &str, before: &str) -> Result<(), Failure> {
+    async fn wait_for_load(&self, session: &str, before: &str) -> Result<(), Failure> {
         self.visit
-            .wait_for(id, |tab| match tab {
+            .wait_for(session, |tab| match tab {
                 Some(tab) if tab.dialog.is_none() && !tab.has_crashed => {
                     (tab.document != before && tab.is_loaded()).then_some(())
                 }
@@ -330,13 +330,15 @@ impl Driver {
         self.visit.set_offline(is_offline);
 
         for session in self.chrome.sessions_of(&self.visit) {
-            let set = self
-                .chrome
-                .call(Some(&session), "Network.emulateNetworkConditions", &network(is_offline))
-                .await;
-            match set {
-                Err(failure) if failure == TAB_CLOSED => {}
-                set => set.map(drop)?,
+            let params = network(is_offline);
+            tokio::select! {
+                biased;
+                set = self.chrome.call(Some(&session), "Network.emulateNetworkConditions", &params) => match set {
+                    Err(failure) if failure == TAB_CLOSED => {}
+                    set => set.map(drop)?,
+                },
+                // Chrome changes a tab behind a dialog once the dialog is answered...
+                _ = self.dialog_opened(&session) => {}
             }
         }
 

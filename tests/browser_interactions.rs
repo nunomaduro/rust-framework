@@ -2520,6 +2520,28 @@ fn every_tab_of_a_visit_goes_offline() {
     });
 }
 
+#[test]
+fn a_tab_behind_a_dialog_goes_offline_once_it_is_answered() {
+    browse(html(CONNECTION), async |app: Application| {
+        for current in [0, 1] {
+            app.visit("/")
+                .click("Open")
+                .assert_tab_count(2)
+                .switch_to_tab(0)
+                .execute("setTimeout(() => confirm('Still there?'))")
+                .assert_dialog_opened("Still there?")
+                .switch_to_tab(current)
+                .offline()
+                .switch_to_tab(1)
+                .assert_script("navigator.onLine", false)
+                .switch_to_tab(0)
+                .accept_dialog()
+                .assert_script("navigator.onLine", false)
+                .await;
+        }
+    });
+}
+
 const COVERED: &str = r#"
     <style>#cover { position: fixed; inset: 0; }</style>
     <button id="go" onclick="log.textContent = 'button'" oncontextmenu="log.textContent = 'button'; return false">Go</button>

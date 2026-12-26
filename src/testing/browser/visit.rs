@@ -121,11 +121,11 @@ impl Visit {
         self.state().errors.clone()
     }
 
-    pub(super) async fn wait_for<T>(&self, id: &str, find: impl Fn(Option<&Tab>) -> Option<T>) -> T {
+    pub(super) async fn wait_for<T>(&self, session: &str, find: impl Fn(Option<&Tab>) -> Option<T>) -> T {
         loop {
             let mut changed = std::pin::pin!(self.changed.notified());
             changed.as_mut().enable();
-            if let Some(found) = find(self.state().tabs.iter().find(|tab| tab.id == id)) {
+            if let Some(found) = find(self.state().tabs.iter().find(|tab| tab.session == session)) {
                 return found;
             }
 
