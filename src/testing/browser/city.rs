@@ -1,32 +1,20 @@
 /// A city to visit a page from, with [`PendingPage::from`](super::PendingPage::from).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[expect(missing_docs, reason = "the variants name their cities")]
 pub enum City {
-    /// Amsterdam, in Dutch.
     Amsterdam,
-    /// Berlin, in German.
     Berlin,
-    /// Chicago, in American English.
     Chicago,
-    /// Houston, in American English.
     Houston,
-    /// London, in British English.
     London,
-    /// Los Angeles, in American English.
     LosAngeles,
-    /// Miami, in American English.
     Miami,
-    /// New York, in American English.
     NewYork,
-    /// Paris, in French.
     Paris,
-    /// San Francisco, in American English.
     SanFrancisco,
-    /// Sydney, in Australian English.
     Sydney,
-    /// Tokyo, in Japanese.
     Tokyo,
-    /// Toronto, in Canadian English.
     Toronto,
 }
 
