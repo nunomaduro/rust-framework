@@ -777,8 +777,9 @@ fn a_page_may_start_dedicated_and_shared_workers() {
                 .await;
             app.visit("/").assert_see("Shared by 1").await;
 
+            // Chrome can lose the workers of a tab that has an opener: https://issues.chromium.org/issues/582409894...
             first
-                .execute("void window.open('/')")
+                .execute("void window.open('/', '_blank', 'noopener')")
                 .assert_tab_count(2)
                 .assert_see("Shared by 2")
                 .await;
