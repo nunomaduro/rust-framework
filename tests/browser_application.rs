@@ -5,7 +5,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use laravel::Application;
-use laravel::auth::{self, Auth, Authenticatable, Authenticate, Authenticated, TwoFactorCredentials, UserProvider};
+use laravel::auth::{Auth, Authenticatable, Authenticate, Authenticated, TwoFactorCredentials, UserProvider};
 use laravel::axum::response::Html;
 use laravel::container::Inject;
 use laravel::db;
@@ -18,7 +18,7 @@ use laravel::testing::{InteractsWithBrowser, MakesHttpRequests};
 use laravel::validation::{Valid, Validate};
 use serde::Deserialize;
 
-use crate::browser_support::{browse, configure, failure, html, routes};
+use crate::browser_support::{browse, configure, failure, html, routes, show_login};
 use crate::support::TempDir;
 
 db::migrations!(fn users_table = "tests/fixtures/migrations/users");
@@ -220,11 +220,6 @@ impl UserProvider for Users {
     async fn update_remember_token(&self, _: &User, _: &str) -> laravel::Result<()> {
         Ok(())
     }
-}
-
-#[auth::page(login)]
-async fn show_login() -> Html<&'static str> {
-    Html("<h1>Log in</h1>")
 }
 
 async fn dashboard(user: Authenticated<User>) -> Html<String> {

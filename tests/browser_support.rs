@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 
 use laravel::Application;
+use laravel::auth;
 use laravel::axum::response::Html;
 use laravel::foundation::ApplicationBuilder;
 use laravel::routing::Router;
@@ -21,6 +22,11 @@ pub fn html(html: &'static str) -> Application {
     routes(move |route| {
         route.get("/", move || async move { Html(html) });
     })
+}
+
+#[auth::page(login)]
+pub async fn show_login() -> Html<&'static str> {
+    Html("<h1>Log in</h1>")
 }
 
 pub fn browse(app: Application, test: impl AsyncFnOnce(Application)) {

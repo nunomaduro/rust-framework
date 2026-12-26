@@ -3,6 +3,7 @@
 
 mod support;
 
+mod browser_acting_as;
 #[cfg(feature = "database-sqlite")]
 mod browser_application;
 mod browser_assertions;
