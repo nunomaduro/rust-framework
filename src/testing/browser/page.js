@@ -1,4 +1,3 @@
-// Runs before the scripts of each document, so a page's own `const history`, `class Event`, or fake timer can't hide the browser's...
 window.__laravelBrowser ??= (() => {
   const {
     AbortController, CSS, Date, Element, Error, Event, HTMLDetailsElement, HTMLInputElement,
@@ -6,11 +5,9 @@ window.__laravelBrowser ??= (() => {
     Reflect, Set, String, Text, XMLSerializer, addEventListener, getComputedStyle, getSelection, history, navigation,
     parseFloat, requestAnimationFrame, setTimeout,
   } = window;
-  // A form's fields hide its own properties, such as a field named `children`, so read them from its prototype...
   const read = (node, property) => Reflect.get(Object.getPrototypeOf(node), property, node);
   const call = (node, method, ...args) => read(node, method).apply(node, args);
 
-  // Only a navigation within the page settles, so any other keeps the flag until the page is replaced or the driver sees it dropped...
   const state = { navigating: false, since: 0, left: null, held: null, marks: 0, marked: new Map() };
   // A link with a bare `download` attribute has a download request of `""`...
   navigation.addEventListener('navigate', (event) => {
@@ -23,7 +20,6 @@ window.__laravelBrowser ??= (() => {
   };
   navigation.addEventListener('navigatesuccess', settled);
   navigation.addEventListener('navigateerror', settled);
-  // A page restored from the back-forward cache still has the flag it left with...
   addEventListener('pageshow', (event) => {
     if (event.persisted) settled();
   });
@@ -33,7 +29,6 @@ window.__laravelBrowser ??= (() => {
     throw new Failure(message);
   };
 
-  // A soft hyphen, a zero-width space, or a direction mark shows nothing, so it doesn't split a word...
   const unseen = /[\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
   const normalize = (text) => String(text ?? '').replace(unseen, '').normalize('NFC').replace(/\s+/g, ' ').trim();
   const skipped = 'head, script, style, noscript, template';
@@ -42,19 +37,16 @@ window.__laravelBrowser ??= (() => {
     ...(read(root, 'shadowRoot') ? descendants(read(root, 'shadowRoot')) : []),
     ...[...call(root, 'querySelectorAll', '*')].flatMap((element) => [element, ...(read(element, 'shadowRoot') ? descendants(read(element, 'shadowRoot')) : [])]),
   ];
-  // An element with `visibility: hidden` can contain visible ones, so only its own text is hidden...
   const isRemoved = (element) => (getComputedStyle(element).display === 'contents' ? !isVisible(element) : isUnseen(element));
   const showsOwnText = (element) =>
     getComputedStyle(element).visibility === 'visible' && !(element instanceof HTMLDetailsElement && !element.open);
   // Chrome updates every range on each change of the page, so thousands of them would block it...
   const textRange = document.createRange();
-  // The text of an option in a list box has no box of its own, though the option has one...
   const isDrawn = (text) => {
     if (text.parentNode instanceof HTMLOptionElement) return true;
     textRange.selectNodeContents(text);
     return textRange.getClientRects().length > 0;
   };
-  // A line break is a space. A block or a table cell can be read with or without one, so mark where it starts and ends...
   const edgeOf = (element) => {
     const { display } = getComputedStyle(element);
     if (read(element, 'localName') === 'br') return display === 'none' ? '' : ' ';
@@ -63,8 +55,6 @@ window.__laravelBrowser ??= (() => {
   const readings = (text) => (text.includes('\0') ? [' ', ''].map((edge) => text.replaceAll('\0', edge)) : [text]);
   const isText = (node) => node.nodeType === Node.TEXT_NODE;
   const isRead = (node) => read(node, 'nodeType') === Node.ELEMENT_NODE && !isSkipped(node);
-  // Read `root` with a stack of its own, since a page can be deeper than the browser's. Pass each text to `say`, which returns
-  // false to stop, and call what `enter` returns once an element ends. Return the elements whose text isn't part of `root`'s...
   const walk = (root, shown, say, enter) => {
     const apart = [];
     const rest = [root];
@@ -75,7 +65,6 @@ window.__laravelBrowser ??= (() => {
         continue;
       }
       if (isText(next)) {
-        // The browser draws a canvas or a text area without the text inside its tags...
         if ((!shown || next.nodeValue.trim() === '' || isDrawn(next)) && say(next.nodeValue) === false) break;
         continue;
       }
@@ -88,7 +77,6 @@ window.__laravelBrowser ??= (() => {
       } else if (next instanceof HTMLInputElement && ['button', 'submit', 'reset'].includes(next.type)) {
         if (ownText) say(next.value);
       } else {
-        // The options of a select, or what a text area holds, aren't part of the label around it...
         const labeled = next instanceof HTMLLabelElement ? next.control : null;
         for (const node of nodes) {
           if (node === labeled) apart.push(node);
@@ -99,7 +87,6 @@ window.__laravelBrowser ??= (() => {
     return apart;
   };
 
-  // Lowercase first, since only that turns `ẞ` into the `ß` that capitalizes to `SS`...
   const ignoringCase = (text) => normalize(text).toLowerCase().toUpperCase();
   // The letters of a text are those of its parts, wherever it's split and however the edges between them are read...
   const lettersOf = (text, simplify) => (text.trim() === '' ? '' : simplify(text).normalize('NFD').replace(/[ \p{M}]/gu, ''));
@@ -124,8 +111,6 @@ window.__laravelBrowser ??= (() => {
   };
   const shownTextOf = (element) => normalize(readings(textOf(element, true))[0]);
 
-  // Reading the text of every element takes far too long on a deep page, so read the letters of `roots` once, and remember where
-  // those of each element start and end. The elements are in the order that they end...
   const scan = (roots, shown, simplify) => {
     let letters = '';
     const spans = new Map();
@@ -175,7 +160,6 @@ window.__laravelBrowser ??= (() => {
       return isPlace && readings(textOf(element, shown)).some((text) => ignoringCase(text).includes(wanted));
     });
   };
-  // An element is found by the text it shows, and also by all of its text, such as when it's hidden...
   const withText = (needle) => {
     const root = document.documentElement;
     const [wanted, wantedLetters] = [normalize(needle), lettersOf(needle, normalize)];
@@ -218,7 +202,6 @@ window.__laravelBrowser ??= (() => {
     const marked = state.marked.get(selector);
     if (marked !== undefined) return read(marked.element, 'isConnected') ? [marked.element] : [];
     const withValue = value === null ? '' : `[value=${quote(value)}]`;
-    // A value added to the end of a selector list would narrow only its last part...
     if (isCss(selector)) return all(selector).filter((element) => value === null || call(element, 'getAttribute', 'value') === value);
     if (selector.startsWith('@')) {
       const id = quote(selector.replaceAll('@', ''));
@@ -254,14 +237,11 @@ window.__laravelBrowser ??= (() => {
   // Content of a closed `<details>` keeps its box, but `checkVisibility` sees that it's skipped...
   const hasBox = (element) => {
     const { width, height } = call(element, 'getBoundingClientRect');
-    // The box of a straight line in an SVG leaves out its stroke, so it can have no width or no height...
     const isLine = call(element, 'matches', 'line, path, polyline') && getComputedStyle(element).stroke !== 'none';
     return (isLine ? width > 0 || height > 0 : width > 0 && height > 0) && call(element, 'checkVisibility', { visibilityProperty: true });
   };
-  // A step can use a checkbox with no opacity, as its label shows it, but nobody sees one...
   const isUnseen = (element) =>
     getComputedStyle(element).display === 'contents' ? isUnseen(parentOf(element)) : !call(element, 'checkVisibility', { opacityProperty: true });
-  // An element with `position: absolute` or `fixed` can escape the ancestors that clip the rest of their content...
   const containerOf = (element) =>
     ['absolute', 'fixed'].includes(getComputedStyle(element).position) ? (element.offsetParent ?? null) : parentOf(element);
   const sidesOf = (element) => {
@@ -283,7 +263,6 @@ window.__laravelBrowser ??= (() => {
       sides = sides.map(([start, end], axis) => {
         const overflow = [overflowX, overflowY][axis];
         if (overflow === 'visible') return [start, end];
-        // A person can scroll to anything in a box that scrolls, so go on with the box itself...
         return ['auto', 'scroll'].includes(overflow) ? outer[axis] : [Math.max(start, outer[axis][0]), Math.min(end, outer[axis][1])];
       });
       if (sides.some(([start, end], axis) => end - start < smallest[axis])) return true;
@@ -300,7 +279,6 @@ window.__laravelBrowser ??= (() => {
     const assigned = element instanceof HTMLSlotElement ? element.assignedNodes() : [];
     return assigned.length > 0 ? assigned : [...read(read(element, 'shadowRoot') ?? element, 'childNodes')];
   };
-  // An element with `display: contents` has no box, so it's as visible as what it contains...
   const isVisible = (element) =>
     getComputedStyle(element).display === 'contents'
       ? contentsOf(element).some((node) =>
@@ -310,15 +288,12 @@ window.__laravelBrowser ??= (() => {
   const shows = (roots, text) => [...containing(roots, text, true)].some(isVisible);
   const controls = 'a[href], button, input, select, textarea, option, optgroup, [contenteditable], [role]';
   const isDisabled = (element) => {
-    // A control inherits `aria-disabled` from the closest element that sets it...
     const aria = call(element, 'matches', controls) ? call(element, 'closest', '[aria-disabled=true], [aria-disabled=false]') : element;
     if (aria && call(aria, 'getAttribute', 'aria-disabled') === 'true') return true;
     return call(element, 'matches', ':disabled');
   };
-  // A label stands for its field, but an element inside a label can have the focus itself...
   const isFocused = (element) => [element, controlOf(element)].some((target) => call(target, 'getRootNode').activeElement === target);
   const isRichText = (element) => read(element, 'isContentEditable') === true;
-  // The browser ends an empty line with a `<br>`, and keeps a space at the end of a line as a no-break one...
   const richTextOf = (element) => read(element, 'innerText').replace(/\n$/, '').replace(/\u00a0/g, ' ');
   const isCaretAtEnd = (element) => {
     const { anchorNode, anchorOffset, isCollapsed } = getSelection();
@@ -326,7 +301,6 @@ window.__laravelBrowser ??= (() => {
     const rest = document.createRange();
     rest.selectNodeContents(element);
     rest.setStart(anchorNode, anchorOffset);
-    // An empty line holds a `<br>`, so the last one can follow the caret on its own line...
     const after = rest.cloneContents();
     const breaks = after.querySelectorAll('br').length;
     const last = [...call(element, 'querySelectorAll', 'br')].at(-1);
@@ -353,7 +327,6 @@ window.__laravelBrowser ??= (() => {
     return all(selector).filter((element) => [textOf(element, true), textOf(element)].flatMap(readings).some((text) => normalize(text) === normalize(link)));
   };
   const untypeable = ['date', 'datetime-local', 'month', 'week', 'time', 'color', 'range'];
-  // The browser changes a value that an input can't hold, so try it on a copy...
   const canHold = (element, value) => {
     if (element.type === 'color') return CSS.supports('color', value);
     const copy = element.cloneNode();
@@ -361,9 +334,7 @@ window.__laravelBrowser ??= (() => {
     return copy.value !== '' && (element.type !== 'range' || Number(copy.value) === Number(value));
   };
 
-  // An inert field, or one behind a modal dialog, can't take the focus, so what's typed would go to the field that has it...
   const takesFocus = (element) => {
-    // A paragraph of rich text, or an editor inside another, takes the focus through the editor around it...
     for (let target = element; target !== null; target = isRichText(target) ? read(target, 'parentElement') : null) {
       call(target, 'focus');
       if (isFocused(target)) return true;
@@ -375,7 +346,6 @@ window.__laravelBrowser ??= (() => {
     visible: [hasBox, 'visible'],
     focused: [(element) => hasBox(element) && takesFocus(element), 'visible and focused'],
     enabled: [(element) => hasBox(element) && !isDisabled(element), 'visible and enabled'],
-    // A click on the label of a disabled checkbox does nothing...
     checkable: [(element) => hasBox(element) && ![element, controlOf(element)].some(isDisabled), 'visible and enabled'],
     selectable: [(element) => hasBox(element) && !isDisabled(element) && takesFocus(element), 'visible, enabled, and focused'],
     editable: [
@@ -386,7 +356,6 @@ window.__laravelBrowser ??= (() => {
 
   const controlOf = (element) => (call(element, 'matches', controls) ? element : (call(element, 'closest', 'label')?.control ?? element));
 
-  // A component's own text is in a slot, which can be inside a button of its shadow root...
   const aroundTextOf = (element) =>
     [...read(element, 'childNodes')].find((node) => node instanceof Text && node.assignedSlot !== null)?.assignedSlot ?? element;
   const buttonAround = (element) => {
@@ -397,7 +366,6 @@ window.__laravelBrowser ??= (() => {
   };
 
   const isField = (element) => call(element, 'matches', 'input, select, textarea, [contenteditable]') || hasCheckedRole(element);
-  // A heading or a `<meta name>` can match before the field, or its label, that the name or text stands for...
   const fieldsOrLabels = (selector, value) => {
     const found = matching(selector, value);
     const fields = isCss(selector) ? [] : found.filter((element) => isField(controlOf(element)));
@@ -448,12 +416,9 @@ window.__laravelBrowser ??= (() => {
     for (let above = hit && aroundTextOf(hit); above !== null; above = parentOf(above)) if (above === target) return true;
     return hit !== null && call(hit, 'closest', 'a, button, label')?.control === element;
   };
-  // The center of a wrapped link can fall between its lines, so try each line too...
   const hitPoint = (element, position) => {
     if (position) return [pointIn(element, position)].find((point) => reaches(element, point)) ?? null;
-    // A styled checkbox or radio button is often hidden, and its label takes the click...
     const labels = isBox(element) ? [...element.labels] : [];
-    // The middle of a label can be a link, so try the parts of the label too...
     const parts = labels.map((label) => {
       const range = document.createRange();
       range.selectNodeContents(label);
@@ -465,7 +430,6 @@ window.__laravelBrowser ??= (() => {
   const reveal = (element, position) => {
     if (hitPoint(element, position) !== null) return;
     if (!position) return call(element, 'scrollIntoView', { block: 'center', inline: 'center', behavior: 'instant' });
-    // Only the element as a whole can scroll into view, so scroll every box around it to the position...
     const scrollTo = (around, [centerX, centerY]) => {
       const [x, y] = pointIn(element, position);
       around.scrollBy({ left: x - centerX, top: y - centerY, behavior: 'instant' });
@@ -478,7 +442,6 @@ window.__laravelBrowser ??= (() => {
   // A hidden tab may never run an animation frame...
   const nextFrame = () =>
     Promise.race([new Promise(requestAnimationFrame), new Promise((resolve) => setTimeout(resolve, 100))]);
-  // A page can redraw the element between any two calls, so look it up again...
   const latest = (selector) => {
     const marked = state.marked.get(selector);
     if (marked !== undefined && !read(marked.element, 'isConnected')) {
@@ -490,7 +453,6 @@ window.__laravelBrowser ??= (() => {
     }
     return first(selector);
   };
-  // The page can scroll after a step, as Inertia does a frame after it goes back, so wait until the point stays the same...
   const steadyPoint = async (selector, position) => {
     for (let frame = 0; ; frame++) {
       const element = latest(selector);
@@ -502,7 +464,6 @@ window.__laravelBrowser ??= (() => {
     }
   };
   const tag = (element) => `\`<${read(element, 'localName')}${read(element, 'id') ? `#${read(element, 'id')}` : ''}>\``;
-  // Steps skip a hidden field, such as one in the phone's layout. A styled checkbox can be hidden while its label shows...
   const field = (selector, value) => {
     const found = fieldsOrLabels(selector, value);
     return controlOf(found.find((element) => hasBox(element) || hasBox(controlOf(element))) ?? found[0]);
@@ -517,7 +478,6 @@ window.__laravelBrowser ??= (() => {
   };
   const checkable = (selector, value) => checkableIn([field(selector, value)], selector, value)[0];
 
-  // Remember the element instead of changing it, so the page never sees a mark, and the next call finds it at once...
   const mark = (lookUp, keep) => {
     const element = lookUp();
     if (!keep) state.marked.clear();
@@ -527,7 +487,6 @@ window.__laravelBrowser ??= (() => {
   };
 
   const check = (passes, message) => (passes ? null : fail(message));
-  // The page is `interactive` before its `defer` and module scripts run, and a step could come before their listeners...
   const checkReady = () =>
     check(document.readyState === 'complete' || window.__laravelBrowserReady === document, 'the page is still loading');
 
@@ -543,12 +502,10 @@ window.__laravelBrowser ??= (() => {
       state.navigating = false;
       return null;
     },
-    // `history.length` also counts the blank start page and the entries of other origins...
     traverse: (delta) => {
       const canGo = delta < 0 ? navigation.canGoBack : navigation.canGoForward;
       if (!canGo && history.length - navigation.entries().length <= 1) return null;
       const left = (state.left = Math.random().toString(36).slice(2));
-      // The page can undo or cancel the move at once, as an editor with unsaved changes does, so listen for it...
       const listening = new AbortController();
       const moved = () => {
         state.left = null;
@@ -573,12 +530,10 @@ window.__laravelBrowser ??= (() => {
       };
       return mark(lookUp, keep);
     },
-    // Only a script can find an element in a shadow root, so the driver takes it from here...
     hold: (selector) => {
       state.held = first(selector);
       return null;
     },
-    // Return the text that the driver has to type over the selected contents, or null when the value is set...
     setValue: (selector, value) => {
       const element = first(selector);
       const type = element instanceof HTMLInputElement ? HTMLInputElement : element instanceof HTMLTextAreaElement ? HTMLTextAreaElement : null;
@@ -602,7 +557,6 @@ window.__laravelBrowser ??= (() => {
         element.setRangeText(value.slice(0, lastLine), 0, element.value.length, 'end');
         return value.slice(lastLine);
       }
-      // Skip the setter that React puts on the field, so React sees the change...
       Object.getOwnPropertyDescriptor(type.prototype, 'value').set.call(element, value);
       element.dispatchEvent(new Event('input', { bubbles: true }));
       element.dispatchEvent(new Event('change', { bubbles: true }));
@@ -639,13 +593,11 @@ window.__laravelBrowser ??= (() => {
       const element = first(selector);
       call(element, 'focus');
       if (isRichText(element)) {
-        // Moving the caret turns off a style that the user just turned on, such as bold...
         if (isCaretAtEnd(element)) return null;
         getSelection().selectAllChildren(element);
         getSelection().collapseToEnd();
         return null;
       }
-      // Email and number inputs refuse `setSelectionRange`...
       getSelection().modify('move', 'forward', 'documentboundary');
       return null;
     },
@@ -659,7 +611,6 @@ window.__laravelBrowser ??= (() => {
       return point;
     },
 
-    // Moving the pointer can close a hint or open a menu, and that can move the element...
     holds: (selector, point) => check(reaches(latest(selector), point), 'a click would miss the element, since it moved away from the pointer'),
 
     see: (text) =>
@@ -748,7 +699,6 @@ window.__laravelBrowser ??= (() => {
     noBrokenImages: () => {
       const broken = all('img[src], img[srcset], picture > img').filter((image) => !image.complete || image.naturalWidth === 0);
       for (const image of broken.filter((image) => image.loading === 'lazy')) {
-        // The browser starts to load a lazy image once it's eager, and goes on when it's lazy again...
         image.loading = 'eager';
         image.loading = 'lazy';
       }
@@ -762,7 +712,6 @@ window.__laravelBrowser ??= (() => {
     if (window.closed) return new Promise(() => {});
     // The page focuses an `autofocus` element when it first renders, which can be after it loads...
     if (document.querySelector('[autofocus]')) await (state.rendered ??= new Promise(requestAnimationFrame));
-    // Inertia writes the URL and the state of its first page late, over those of any step that ran before...
     if (document.querySelector('script[data-page][type="application/json"]') && document.querySelector('script[src], script[type=module]')) {
       await (state.saved ??= Promise.race([window.__laravelBrowserInertia, new Promise((resolve) => setTimeout(resolve, 5000))]));
     }
@@ -778,9 +727,7 @@ window.__laravelBrowser ??= (() => {
 })();
 // A new tab can keep its window for the next document, so keep which document has run its `defer` and module scripts...
 document.addEventListener('DOMContentLoaded', () => (window.__laravelBrowserReady = document), { once: true });
-// Resolves once Inertia shows its first page or can't...
 window.__laravelBrowserInertia ??= new Promise((resolve) => {
-  // `history.state` can't tell, because the browser keeps it when it loads the same page again...
   document.addEventListener('inertia:navigate', resolve, { once: true });
   addEventListener('unhandledrejection', resolve, { once: true });
   addEventListener(
