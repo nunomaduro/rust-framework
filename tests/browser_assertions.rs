@@ -1,6 +1,8 @@
+use futures_util::future::join_all;
 use laravel::Application;
 use laravel::axum::response::Html;
 use laravel::testing::InteractsWithBrowser;
+use serde_json::json;
 
 use crate::browser_support::{browse, failure, html, routes};
 
@@ -1098,6 +1100,43 @@ fn assert_script_compares_the_value_a_script_returns() {
                 .await;
         },
     );
+}
+
+#[test]
+fn may_assert_javascript_numbers_by_their_value() {
+    browse(html("Numbers"), async |app: Application| {
+        let page = app
+            .visit("/")
+            .assert_script("1 + 1", 2.0)
+            .assert_script("-3", -3.0)
+            .assert_script(
+                "({ total: 20, lines: [{ price: 10 }, { price: 2.5 }] })",
+                json!({ "lines": [{ "price": 10.0 }, { "price": 2.5 }], "total": 20.0 }),
+            )
+            .await;
+
+        let differing = [
+            ("2", json!(2.5)),
+            ("2", json!("2")),
+            ("1", json!(true)),
+            ("[1, 2]", json!([1.0])),
+            ("[1]", json!([1.0, 2.0])),
+            ("[1, 2]", json!([2.0, 1.0])),
+            ("({ a: 1, b: 2 })", json!({ "a": 1.0 })),
+            ("({ a: 1 })", json!({ "a": 1.0, "b": 2.0 })),
+            ("({ a: 1 })", json!({ "b": 1.0 })),
+            // As an `f64`, this ID would equal the one that JavaScript rounded...
+            ("9007199254740993", json!(9_007_199_254_740_993_u64)),
+        ];
+        join_all(differing.iter().map(async |(script, expected)| {
+            let (message, _) = failure(page.assert_script(script, expected)).await;
+            assert!(
+                message.contains(&format!("expected the script to return `{expected}`")),
+                "{script}: {message}"
+            );
+        }))
+        .await;
+    });
 }
 
 #[test]

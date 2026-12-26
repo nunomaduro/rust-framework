@@ -1,8 +1,24 @@
+use std::borrow::Cow;
+
 use ::url::Url;
+use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use serde_json::Value;
 
 use super::chrome::Failure;
 use crate::str::Str as _;
+
+/// What a browser percent-encodes in a path.
+const PATH: &AsciiSet = &CONTROLS
+    .add(b' ')
+    .add(b'"')
+    .add(b'#')
+    .add(b'<')
+    .add(b'>')
+    .add(b'?')
+    .add(b'^')
+    .add(b'`')
+    .add(b'{')
+    .add(b'}');
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Part {
@@ -52,6 +68,13 @@ impl Part {
             Self::Fragment => parse_url(read)?.fragment().unwrap_or_default().to_owned(),
         })
     }
+
+    fn encode(self, text: &str) -> Cow<'_, str> {
+        match self {
+            Self::Url | Self::Path => utf8_percent_encode(text, PATH).into(),
+            _ => text.into(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -66,18 +89,19 @@ pub(super) enum Comparison {
 }
 
 impl Comparison {
-    pub(super) fn check(self, subject: &str, actual: &str, expected: &str) -> Result<(), Failure> {
+    pub(super) fn check(self, part: Part, actual: &str, expected: &str) -> Result<(), Failure> {
+        let encoded = &*part.encode(expected);
         let (passes, wanted) = match self {
-            Self::Is => (actual == expected, "to be"),
-            Self::IsNot => (actual != expected, "not to be"),
-            Self::Resembles => (actual.resembles(expected), "to be"),
+            Self::Is => (actual == encoded, "to be"),
+            Self::IsNot => (actual != encoded, "not to be"),
+            Self::Resembles => (actual.resembles(encoded), "to be"),
             Self::ResemblesUrl => (
-                actual.resembles(expected) || actual.trim_end_matches('/').resembles(expected),
+                actual.resembles(encoded) || actual.trim_end_matches('/').resembles(encoded),
                 "to be",
             ),
-            Self::BeginsWith => (actual.starts_with(expected), "to begin with"),
-            Self::EndsWith => (actual.ends_with(expected), "to end with"),
-            Self::Contains => (actual.contains(expected), "to contain"),
+            Self::BeginsWith => (actual.starts_with(encoded), "to begin with"),
+            Self::EndsWith => (actual.ends_with(encoded), "to end with"),
+            Self::Contains => (actual.contains(encoded), "to contain"),
         };
         if passes {
             return Ok(());
@@ -88,7 +112,33 @@ impl Comparison {
             _ => format!("it's `{actual}`"),
         };
 
-        Err(format!("expected the {subject} {wanted} `{expected}`, but {found}"))
+        Err(format!(
+            "expected the {} {wanted} `{expected}`, but {found}",
+            part.name()
+        ))
+    }
+}
+
+/// Whether two JSON values are equal in JavaScript, where `2` and `2.0` are the same number.
+pub(super) fn same_value(actual: &Value, expected: &Value) -> bool {
+    match (actual, expected) {
+        (Value::Number(actual), Value::Number(expected)) if actual.is_f64() != expected.is_f64() => {
+            actual.as_f64() == expected.as_f64()
+        }
+        (Value::Array(actual), Value::Array(expected)) => {
+            actual.len() == expected.len()
+                && actual
+                    .iter()
+                    .zip(expected)
+                    .all(|(actual, expected)| same_value(actual, expected))
+        }
+        (Value::Object(actual), Value::Object(expected)) => {
+            actual.len() == expected.len()
+                && actual
+                    .iter()
+                    .all(|(key, actual)| expected.get(key).is_some_and(|expected| same_value(actual, expected)))
+        }
+        _ => actual == expected,
     }
 }
 
@@ -99,15 +149,21 @@ pub(super) fn parse_url(url: &Value) -> Result<Url, Failure> {
 }
 
 pub(super) fn query_string_has(url: &Url, name: &str, expected: Option<&str>) -> Result<(), Failure> {
-    let Some((_, actual)) = url.query_pairs().find(|(key, _)| key == name) else {
+    let values: Vec<_> = url
+        .query_pairs()
+        .filter(|(key, _)| key == name)
+        .map(|(_, value)| value)
+        .collect();
+    if values.is_empty() {
         return Err(format!(
             "expected the query string to have `{name}`, but the URL is `{url}`"
         ));
-    };
+    }
 
     match expected {
-        Some(expected) if actual != expected => Err(format!(
-            "expected the query string's `{name}` to be `{expected}`, but it's `{actual}`"
+        Some(expected) if !values.iter().any(|value| value == expected) => Err(format!(
+            "expected the query string's `{name}` to be `{expected}`, but it's `{}`",
+            values.join("`, `")
         )),
         _ => Ok(()),
     }

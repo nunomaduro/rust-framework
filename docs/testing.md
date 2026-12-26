@@ -1583,7 +1583,7 @@ app.visit("/posts")
 | --- | --- |
 | `assert_see(text)`, `assert_dont_see(text)` | That the page shows the text, or doesn't |
 | `assert_see_in(selector, text)`, `assert_dont_see_in(selector, text)` | That an element shows the text, or that no matching element contains it |
-| `assert_see_anything_in(selector)`, `assert_see_nothing_in(selector)` | That an element contains some text, or none |
+| `assert_see_anything_in(selector)`, `assert_see_nothing_in(selector)` | That an element shows some text, or none |
 | `assert_see_link(link)`, `assert_dont_see_link(link)` | That the page has a link with the text, or doesn't |
 | `assert_title(title)`, `assert_title_contains(text)` | The page's exact title, or a part of it |
 | `assert_source_has(code)`, `assert_source_missing(code)` | That the page's HTML contains the code, or doesn't |
@@ -1615,7 +1615,7 @@ app.visit("/posts")
 | `assert_attribute_contains(selector, attribute, value)`, `assert_attribute_doesnt_contain(selector, attribute, value)` | That an attribute contains the value, or doesn't |
 | `assert_aria_attribute(selector, attribute, value)`, `assert_data_attribute(selector, attribute, value)` | The exact value of an `aria-` or `data-` attribute, named without its prefix |
 
-To check something the page keeps only in JavaScript, use `assert_script`, which compares the value of an expression with the one you expect:
+To check something the page keeps only in JavaScript, use `assert_script`, which compares the value of an expression with the one you expect. Numbers compare by value, so `2` equals `2.0`:
 
 ```rust
 page.assert_script("window.cart.items.length", 2).await;
@@ -1661,12 +1661,14 @@ page.assert_route(users::edit, user.id).await;
 | `assert_path_begins_with(path)`, `assert_path_ends_with(path)`, `assert_path_contains(path)` | A part of the page's path |
 | `assert_route(handler, params)` | That the page's path is the path of a handler's route |
 | `assert_url_is(url)` | The page's URL, without its query string and fragment |
-| `assert_query_string_has(name, value)` | That the query string has the parameter set to the value |
+| `assert_query_string_has(name, value)` | That the query string has the parameter set to the value. When the parameter repeats, any of its values may match |
 | `assert_query_string_present(name)`, `assert_query_string_missing(name)` | That the query string has the parameter with any value, or doesn't have it |
 | `assert_fragment_is(fragment)`, `assert_fragment_is_not(fragment)`, `assert_fragment_begins_with(fragment)` | The part of the URL after `#` |
 | `assert_scheme_is(scheme)`, `assert_host_is(host)`, `assert_port_is(port)` | The URL's scheme, host, or port. Each has an `_is_not` form, like `assert_host_is_not` |
 
 You may use `*` in any `_is` assertion that takes text. The `_is_not` assertions compare the exact value.
+
+Write paths as readable text, like `/café`. The URL and path assertions percent-encode it as browsers do, so it matches `/caf%C3%A9`.
 
 <a name="console-assertions"></a>
 #### Console assertions

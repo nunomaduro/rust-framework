@@ -35,6 +35,7 @@ fn pages() -> Application {
             Html(r#"<div id="content">Test Fragment Page</div><script>window.location.hash = "section1-subsection";</script>"#)
         });
         route.get("/users/{id}/edit", || async { Html("Edit user") });
+        route.get("/café/{dish}", || async { Html("Dish") });
     })
 }
 
@@ -212,6 +213,41 @@ fn path_assertions_check_the_whole_path_or_part_of_it() {
 }
 
 #[test]
+fn may_assert_a_path_as_readable_text_or_percent_encoded() {
+    browse(pages(), async |app: Application| {
+        app.visit("/café/crème brûlée")
+            .assert_path_is("/café/crème brûlée")
+            .assert_path_is("/caf%C3%A9/cr%C3%A8me%20br%C3%BBl%C3%A9e")
+            .assert_path_is("/café/*")
+            .assert_path_is_not("/café/crème")
+            .assert_path_begins_with("/café")
+            .assert_path_ends_with("brûlée")
+            .assert_path_contains("é/crème b")
+            .assert_url_is("/café/crème brûlée")
+            .assert_url_is("http://localhost/café/*")
+            .navigate("/café/50%25")
+            .assert_path_is("/café/50%25")
+            .await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected the path not to be `/café/menu`, but it is")]
+fn may_fail_when_asserting_a_readable_path_is_not_but_it_is() {
+    browse(pages(), async |app: Application| {
+        app.visit("/café/menu").assert_path_is_not("/café/menu").await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected the path to be `/café/menu`, but it's `/caf%C3%A9/tea`")]
+fn may_fail_when_asserting_a_readable_path_but_it_differs() {
+    browse(pages(), async |app: Application| {
+        app.visit("/café/tea").assert_path_is("/café/menu").await;
+    });
+}
+
+#[test]
 #[should_panic(expected = "expected the path to be `/wrong-path`, but it's `/test-path`")]
 fn asserting_the_path_fails_when_it_differs() {
     browse(pages(), async |app: Application| {
@@ -290,6 +326,9 @@ fn query_string_assertions_check_parameters_and_their_values() {
             .assert_query_string_has("param", "value")
             .assert_query_string_has("empty", "")
             .assert_query_string_missing("missing")
+            .navigate("/test-query?tag=first&page=2&tag=last")
+            .assert_query_string_has("tag", "first")
+            .assert_query_string_has("tag", "last")
             .await;
     });
 }
@@ -310,6 +349,16 @@ fn asserting_a_query_string_value_fails_when_it_differs() {
     browse(pages(), async |app: Application| {
         app.visit("/test-query?param=value")
             .assert_query_string_has("param", "wrong")
+            .await;
+    });
+}
+
+#[test]
+#[should_panic(expected = "expected the query string's `tag` to be `2`, but it's `first`, `last`")]
+fn may_fail_when_asserting_a_repeated_query_string_value_but_none_matches() {
+    browse(pages(), async |app: Application| {
+        app.visit("/test-query?tag=first&page=2&tag=last")
+            .assert_query_string_has("tag", "2")
             .await;
     });
 }

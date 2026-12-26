@@ -11,7 +11,7 @@ use tokio::time::Instant;
 
 use super::action::Action;
 use super::chrome::Failure;
-use super::comparison::{parse_url, query_string_has, query_string_missing};
+use super::comparison::{parse_url, query_string_has, query_string_missing, same_value};
 use super::driver;
 use super::report::bullets;
 use super::server::{BrowserContext, Interrupted};
@@ -184,7 +184,7 @@ impl Page {
                 retry(deadline, || async {
                     let actual = part.of(&driver.page(part.operation(), &json!([])).await?)?;
 
-                    comparison.check(part.name(), &actual, expected)
+                    comparison.check(*part, &actual, expected)
                 })
                 .await
             }
@@ -236,7 +236,7 @@ impl Page {
 
     async fn expect_script(&self, script: &str, expected: &Value) -> Result<(), Failure> {
         let actual = self.context.driver.script(script).await?;
-        if actual == *expected {
+        if same_value(&actual, expected) {
             return Ok(());
         }
 

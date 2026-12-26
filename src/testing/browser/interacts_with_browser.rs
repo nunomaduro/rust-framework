@@ -166,6 +166,9 @@ fn act<P: StepsInternals>(page: P, title: String, selector: &str, action: Action
 /// anything, as in `assert_path_is("/users/*/edit")`. The `_is_not` assertions compare the exact
 /// value.
 ///
+/// Write paths as readable text, as you write route URIs: the assertions on the URL and path
+/// percent-encode it as browsers do, so `/café` matches `/caf%C3%A9`.
+///
 /// # Dialogs
 ///
 /// A JavaScript `confirm` or `prompt` dialog blocks the page until a step answers it. `alert`
@@ -225,6 +228,8 @@ pub trait InteractsWithBrowser: StepsInternals {
     }
 
     /// Assert that a JavaScript expression evaluates to `expected`, compared as JSON.
+    ///
+    /// Numbers compare by value, so `2` equals `2.0`.
     ///
     /// The script may be an expression, such as `document.title`, a function, or a body that
     /// starts with `return`. It may also be several statements, which return the value of the last
@@ -588,7 +593,7 @@ pub trait InteractsWithBrowser: StepsInternals {
 
     /// Assert that the page's query string has `name` set to `value`.
     ///
-    /// When the query string repeats `name`, the assertion checks the first value.
+    /// When the query string repeats `name`, any of its values may be `value`.
     #[track_caller]
     fn assert_query_string_has(self, name: &str, value: &str) -> Steps<Self::On> {
         then(
