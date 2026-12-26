@@ -6,7 +6,6 @@ use crate::foundation::Application;
 pub(super) struct Site {
     pub(super) url: Url,
     app_host: String,
-    /// The hosts beyond `APP_URL`'s and its subdomains, such as `{account}.example.com`.
     hosts: Vec<String>,
 }
 
@@ -48,7 +47,6 @@ impl Site {
     }
 
     fn with_scheme(&self, input: &str) -> Option<Url> {
-        // The parser would take the first part of a path for a host...
         if input.starts_with('/') {
             return None;
         }
@@ -58,7 +56,6 @@ impl Site {
             return None;
         }
 
-        // The parser drops an explicit default port, so check the original authority before inheriting APP_URL's port...
         let authority = input.split(['/', '\\', '?', '#']).next()?;
         let has_port = authority
             .rsplit_once(':')
@@ -76,7 +73,6 @@ pub(super) fn is_within(host: &str, parent: &str) -> bool {
         .is_some_and(|subdomain| subdomain.is_empty() || subdomain.ends_with('.'))
 }
 
-/// Remove the brackets that a URL keeps around an IPv6 address, since Chrome sends it without them.
 pub(super) fn without_brackets(host: &str) -> &str {
     host.trim_matches(['[', ']'])
 }

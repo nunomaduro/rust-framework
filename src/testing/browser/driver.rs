@@ -43,7 +43,6 @@ impl Driver {
         let version = chrome.call(None, "Browser.getVersion", &json!({})).await?;
         executable.check_version(&version["product"])?;
 
-        // Chrome connects to `localhost` without the proxy, unless the bypass list says otherwise...
         let proxy = json!({ "proxyServer": format!("socks5://{proxy}"), "proxyBypassList": "<-loopback>" });
         let created = chrome.call(None, "Target.createBrowserContext", &proxy).await?;
         let context = created["browserContextId"].as_str().unwrap_or_default().to_owned();
@@ -77,7 +76,6 @@ impl Driver {
     }
 
     pub(super) async fn grant_clipboard(&self, origin: &str) -> Result<(), Failure> {
-        // Set these two alone, since `Browser.grantPermissions` would also deny every other permission...
         for name in ["clipboard-read", "clipboard-write"] {
             let granted = json!({ "origin": origin, "permission": { "name": name }, "setting": "granted" });
             self.browser("Browser.setPermission", granted).await?;
@@ -125,7 +123,6 @@ impl Driver {
             .await
     }
 
-    /// Wait for a `change` to the page, which succeeds when it opens a dialog.
     async fn changed(&self, change: impl Future<Output = Result<Value, Failure>>) -> Result<Value, Failure> {
         if let Some(dialog) = self.dialog() {
             return Err(blocked_by(&dialog));
@@ -137,7 +134,6 @@ impl Driver {
         }
     }
 
-    /// Send input to `tab`, which succeeds when it opens a dialog or closes the tab.
     async fn input(&self, tab: &Tab, events: &[(&'static str, Value)]) -> Result<(), Failure> {
         if let Some(dialog) = &tab.dialog {
             return Err(blocked_by(dialog));
@@ -334,7 +330,6 @@ impl Driver {
                     Err(failure) if failure == TAB_CLOSED => {}
                     set => set.map(drop)?,
                 },
-                // Chrome changes a tab behind a dialog once the dialog is answered...
                 _ = self.dialog_opened(&session) => {}
             }
         }
@@ -441,7 +436,6 @@ impl Driver {
             self.input(&tab, &[self.mouse("mouseMoved", point, "left")]).await?;
         }
 
-        // Chrome sends no `dragover` for the first move over an element, and a page accepts a drop there...
         self.input(
             &tab,
             &[
@@ -483,7 +477,6 @@ impl Driver {
         let released = self.held().pop();
 
         match released {
-            // An open dialog takes the key, so the page never hears of it...
             Some(key) if self.dialog().is_none() => {
                 self.input(&self.tab()?, &[key.event("keyUp", self.modifiers())]).await
             }
@@ -491,7 +484,6 @@ impl Driver {
         }
     }
 
-    /// Find an element, and return `None` when moving the focus to it opens a dialog.
     pub(super) async fn locate(&self, args: &Value) -> Result<Option<String>, Failure> {
         let element = self.changed(self.page("locate", args)).await?;
 
@@ -609,7 +601,6 @@ impl Driver {
                 .await;
         }
 
-        // Rename the syntax errors a script throws as it runs, so any other means that nothing ran...
         let expression = format!(
             "(async () => {{
                 try {{

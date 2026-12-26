@@ -27,7 +27,6 @@ pub(super) struct Request {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Tab {
-    /// The ID of the tab's target, which is also the ID of its main frame.
     pub(super) id: String,
     pub(super) session: String,
     opener: Option<String>,
@@ -35,9 +34,7 @@ pub(super) struct Tab {
     loaded: String,
     pub(super) dialog: Option<Dialog>,
     pub(super) has_crashed: bool,
-    /// The ID of the request for the tab's next document.
     navigation: String,
-    /// When Chrome dropped that request without opening a page, in milliseconds since the Unix epoch.
     pub(super) dropped_at: Option<f64>,
     workers: Vec<String>,
     pub(super) requests: HashMap<String, Request>,
@@ -62,7 +59,6 @@ struct State {
     current: String,
     size: Option<Value>,
     is_offline: bool,
-    /// The commands that set up each tab and worker, such as with a time zone.
     emulation: Vec<(&'static str, Value)>,
     console: Vec<String>,
     errors: Vec<String>,
@@ -160,14 +156,12 @@ impl Visit {
             .any(|tab| tab.workers.iter().any(|worker| worker == session))
     }
 
-    /// Forget a tab or worker, and return the sessions of the workers that closed with it.
     pub(super) fn closed(&self, session: &str) -> Vec<String> {
         let mut workers = Vec::new();
 
         let mut state = self.state();
         for tab in &mut state.tabs {
             tab.workers.retain(|worker| worker != session);
-            // A worker that ends doesn't report how its requests ended...
             tab.requests.retain(|_, request| request.session != session);
         }
         if let Some(index) = state.tabs.iter().position(|tab| tab.session == session) {
@@ -186,7 +180,6 @@ impl Visit {
         workers
     }
 
-    /// Record what a tab or one of its workers did, and return whether it opened a dialog that the driver closes by itself.
     pub(super) fn receive(&self, session: &str, event: &str, params: &Value) -> bool {
         let mut closes_dialog = false;
 
@@ -233,12 +226,12 @@ impl Visit {
                 let values: Vec<String> = params["args"].as_array().into_iter().flatten().map(shown).collect();
                 console.push(format!("[{}] {}", text(&params["type"]), values.join(" ")));
             }
-            // The browser writes its own errors, such as a script that failed to load. A worker reports its errors itself...
+            // The browser writes its own errors, such as a script that failed to load...
             "Log.entryAdded" if params["entry"]["level"] == "error" && params["entry"]["source"] != "worker" => {
                 let entry = &params["entry"];
                 console.push(format!("[error] {} ({})", text(&entry["text"]), text(&entry["url"])));
             }
-            // An event stream stays open, and Chrome never tells the tab that a worker's script, which has no loader, ended...
+            // An event stream stays open...
             "Network.requestWillBeSent"
                 if params["type"] != "EventSource" && (is_worker || params["loaderId"] != "") =>
             {
@@ -256,7 +249,6 @@ impl Visit {
             }
             "Network.loadingFinished" | "Network.loadingFailed" => {
                 let id = params["requestId"].as_str().unwrap_or_default();
-                // Chrome cancels the request of a navigation that opens no page, such as a download or a `204`...
                 if params["canceled"] == true && tab.navigation == id {
                     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
                     tab.dropped_at = Some(now.as_secs_f64() * 1000.0);

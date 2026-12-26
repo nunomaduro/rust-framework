@@ -78,7 +78,6 @@ impl Assets {
     async fn page(&self, page: &str) -> String {
         let page = without_script(page.to_owned(), &format!("new EventSource(\"{}\")", reload::PATH));
 
-        // Vite leaves its hot file behind when it's killed...
         match self.0.hot_url() {
             Some(url) if page.contains(&format!("{url}/@")) && !answers(&url).await => {
                 let page = without_script(page, &format!("'{url}/@react-refresh'"));
@@ -111,7 +110,6 @@ impl Assets {
 
                     Some((entry, tag.split_once(end)?.1))
                 })
-                // The next group may follow on the next line...
                 .filter(|(entry, _)| *entry != CLIENT)
             {
                 entries.push(unescape(entry));

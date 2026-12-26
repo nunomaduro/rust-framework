@@ -285,7 +285,6 @@ impl Page {
 
         let text = match answer {
             Answer::AcceptPrompt(text) => Some(text.as_str()),
-            // OK on an untouched prompt returns its default text...
             Answer::Accept if dialog.is_prompt() => Some(dialog.default.as_str()),
             Answer::Accept | Answer::Dismiss => None,
         };
@@ -293,7 +292,6 @@ impl Page {
         driver.answer_dialog(!matches!(answer, Answer::Dismiss), text).await?;
         self.settle(deadline).await;
 
-        // The answer can open the next dialog, which holds the action up as well...
         if driver.dialog().is_some() {
             return Ok(());
         }
@@ -360,7 +358,6 @@ impl Page {
         Ok(())
     }
 
-    /// Run an action that can't repeat, and return whether it ran before a dialog opened.
     async fn act_once(&self, selector: &str, action: &Action, deadline: Instant) -> Result<bool, Failure> {
         loop {
             let Some(element) = retry(deadline, || self.locate(selector, action)).await? else {
@@ -399,7 +396,6 @@ impl Page {
             Action::MiddleClick => driver.click(element, "middle").await,
             Action::ClickAt(x, y) => driver.click_at(element, *x, *y).await,
             Action::Fill(value) => driver.fill(element, value).await,
-            // Rich text keeps its formatting, so add to it instead of replacing it...
             Action::Append(value) if driver.page("isRichText", &json!([element])).await? == Value::Bool(true) => {
                 driver.page("caretToEnd", &json!([element])).await?;
 
@@ -428,7 +424,6 @@ impl Page {
             Action::Attach(paths) => driver.upload(element, paths).await,
             Action::Hover => driver.hover(element).await,
             Action::Drag(to) => {
-                // Keep the mark of the element being dragged...
                 let args = json!([to, null, "visible", "element", true]);
                 let to = retry(deadline, || driver.page("locate", &args)).await?;
 
@@ -445,7 +440,6 @@ impl Page {
     }
 
     async fn traverse(&self, delta: i32, deadline: Instant) -> Result<(), Failure> {
-        // Going back from the first page can reach the tab's blank start page, so go forward again...
         if self.go(delta, deadline).await?
             && delta < 0
             && self.context.driver.eval("location.href").await? == "about:blank"
@@ -456,10 +450,8 @@ impl Page {
         Ok(())
     }
 
-    /// Go `delta` pages through the history, and return whether that left the page's origin.
     async fn go(&self, delta: i32, deadline: Instant) -> Result<bool, Failure> {
         let driver = &self.context.driver;
-        // The page can't see the entries of other origins, so ask the browser whether one is there...
         if !driver.has_history(delta).await? {
             return Ok(false);
         }

@@ -13,7 +13,6 @@ use super::page::Page;
 
 const SCREENSHOT_LIFETIME: Duration = Duration::from_hours(7 * 24);
 
-/// Read the title from the prototype, since an element named `title` hides the document's own.
 const PAGE: &str = "({ url: location.href, title: Reflect.get(Document.prototype, 'title', document) })";
 
 impl Page {
@@ -90,7 +89,6 @@ pub(super) fn bullets(items: &[String]) -> String {
     })
 }
 
-/// Return the directory of the project's own screenshots, since every project shares the browser tests' directory.
 fn screenshot_directory(project: &Path) -> PathBuf {
     let project = std::path::absolute(project).unwrap_or_else(|_| project.to_owned());
     let hash = hex::encode(Md5::digest(project.as_os_str().as_encoded_bytes()));

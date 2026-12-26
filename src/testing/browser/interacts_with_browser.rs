@@ -14,7 +14,6 @@ use crate::url::RouteParams;
 
 const TYPING_DELAY: Duration = Duration::from_millis(100);
 
-/// A form's button submits it unless its `type` says otherwise.
 const SUBMIT_BUTTONS: &str = "[type=submit], input[type=image], form button:not([type=button], [type=reset]), button[form]:not([type=button], [type=reset])";
 
 macro_rules! checks {

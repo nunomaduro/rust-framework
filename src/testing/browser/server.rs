@@ -27,7 +27,6 @@ use crate::session::SessionSeed;
 
 #[derive(Debug, Default)]
 pub(super) struct Browser {
-    /// The slot that every visit shares, so a test never waits on itself for one.
     slot: OnceCell<Arc<Slot>>,
     /// The contexts of the open pages. The next visit closes those whose page the test dropped.
     contexts: Mutex<Vec<Arc<BrowserContext>>>,
@@ -73,7 +72,6 @@ impl Browser {
     }
 }
 
-/// An action that hasn't run yet, since moving the focus to its element opened a dialog.
 #[derive(Debug)]
 pub(super) struct Interrupted {
     pub(super) title: String,
@@ -198,7 +196,6 @@ impl Served {
 
         let extensions = request.extensions_mut();
         extensions.insert(self.reports.clone());
-        // The debug page shows source code, so an assertion could find its own text there...
         extensions.insert(HideErrorDetails);
         let cookies = self.cookies().clone();
         if !cookies.is_empty() {
@@ -212,7 +209,6 @@ impl Served {
         }
 
         let response = router.oneshot(request).await.unwrap_or_else(|never| match never {});
-        // The error that failed a request is on its response instead of among the reports...
         if let Some(handled) = response
             .extensions()
             .get::<Handled>()
@@ -221,7 +217,6 @@ impl Served {
             self.reports().push(Arc::clone(&handled.error));
         }
 
-        // The browser drops a `Secure` cookie of an HTTP page, such as one that redirects to HTTPS...
         let started = response
             .headers()
             .get_all(header::SET_COOKIE)
@@ -252,7 +247,6 @@ fn router(application: &Application, served: Arc<Served>) -> axum::Router {
         let answer = Arc::clone(&served).answer(inner.clone(), request, session_cookie.clone(), assets.clone());
 
         async {
-            // Finish a request that the browser gives up, or it could stop in the middle of a transaction...
             // The test's runtime owns the task, so whatever still runs stops before the next test starts...
             match tokio::spawn(answer).await {
                 Ok(response) => Ok::<_, Infallible>(response),

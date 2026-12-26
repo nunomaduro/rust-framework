@@ -25,7 +25,6 @@ const CONNECTED: [u8; 10] = [5, 0, 0, 1, 0, 0, 0, 0, 0, 0];
 const REFUSED: [u8; 10] = [5, 5, 0, 1, 0, 0, 0, 0, 0, 0];
 const TLS_HANDSHAKE: u8 = 22;
 
-/// A SOCKS5 proxy that serves the application at its own addresses, and connects to every other server.
 #[derive(Clone)]
 pub(super) struct Proxy {
     site: Site,
@@ -37,7 +36,6 @@ pub(super) struct Proxy {
 impl Proxy {
     pub(super) fn new(site: Site, router: axum::Router, driver: Weak<Driver>) -> Self {
         crate::tls::install_crypto_provider();
-        // Chrome trusts this test key for any host the application serves...
         let certificate = CertificateDer::from_slice(include_bytes!("certificate.der"));
         let key = PrivateKeyDer::try_from(include_bytes!("certificate.key.der").as_slice()).expect("the key is valid");
         let tls = ServerConfig::builder()
@@ -86,7 +84,6 @@ impl Proxy {
         stream.peek(&mut first).await?;
         let scheme = if first == [TLS_HANDSHAKE] { "https" } else { "http" };
 
-        // The proxy sees redirects and new tabs before the page's first script runs...
         let Some(driver) = self.driver.upgrade() else {
             return Ok(());
         };
@@ -113,7 +110,6 @@ impl Proxy {
         let driver = self.driver;
         let router = self.router.map_request(move |mut request: Request<Incoming>| {
             request.extensions_mut().insert(ConnectInfo(address));
-            // The application reads the scheme from the URI, which Chrome sends without one...
             let host = request.headers().get(header::HOST).and_then(|host| host.to_str().ok());
             if let Some(Ok(uri)) = host.map(|host| format!("{scheme}://{host}{}", request.uri()).parse()) {
                 *request.uri_mut() = uri;
@@ -121,7 +117,6 @@ impl Proxy {
 
             request.map(Body::new)
         });
-        // Chrome lets a page send requests while a reload replaces it, even offline, and on a connection that's already open...
         let service = service_fn(move |request| {
             let is_offline = driver.upgrade().is_some_and(|driver| driver.is_offline());
             let router = router.clone();
@@ -151,12 +146,10 @@ async fn read_destination(stream: &mut TcpStream) -> io::Result<(String, u16)> {
     stream.read_exact(&mut vec![0; methods.into()]).await?;
     stream.write_all(&[5, 0]).await?;
 
-    // Chrome sends every host as text, even an IP address...
     let [_version, _command, _reserved, _kind, length] = read(stream).await?;
     let mut host = vec![0; length.into()];
     stream.read_exact(&mut host).await?;
     let host = String::from_utf8(host).map_err(io::Error::other)?;
-    // Use the same canonical host for routing and permissions. SOCKS sends IPv6 without brackets...
     let host = match host.parse::<Ipv6Addr>() {
         Ok(address) => Host::Ipv6(address),
         Err(_) => Host::parse(&host).map_err(io::Error::other)?,

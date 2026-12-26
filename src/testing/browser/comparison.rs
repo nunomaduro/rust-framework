@@ -71,7 +71,6 @@ impl Comparison {
             Self::Is => (actual == expected, "to be"),
             Self::IsNot => (actual != expected, "not to be"),
             Self::Resembles => (actual.resembles(expected), "to be"),
-            // `expected` may leave out the slash that ends the URL...
             Self::ResemblesUrl => (
                 actual.resembles(expected) || actual.trim_end_matches('/').resembles(expected),
                 "to be",

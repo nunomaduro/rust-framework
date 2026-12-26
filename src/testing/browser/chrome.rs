@@ -25,7 +25,6 @@ const ARGUMENTS: [&str; 23] = [
     "--window-size=1280,720",
     "--lang=en-US",
     "--accept-lang=en-US",
-    // Only skip certificate checks for the SHA-256 SPKI fingerprint of `certificate.der`...
     "--ignore-certificate-errors-spki-list=OnSxjPKXfZ+Pq7YggcZjbvMU2SsfsOTr5KlUC4NvGXc=",
     "--no-first-run",
     "--no-default-browser-check",
@@ -50,7 +49,6 @@ const HEADLESS_ARGUMENTS: [&str; 4] = [
     "--hide-scrollbars",
     // Run WebGL on machines without a graphics card...
     "--enable-unsafe-swiftshader",
-    // Report a mouse, so `@media (hover: hover)` and `(pointer: fine)` match...
     "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
 ];
 
@@ -139,7 +137,6 @@ impl Chrome {
         let (events, output) = std::io::pipe()?;
 
         let mut command = piped_command(executable, &log, &alive, &input, &output)?;
-        // On Linux, Chrome takes its language from `LANGUAGE` instead of `--lang`...
         command.args(ARGUMENTS).env("LANGUAGE", "en_US").env("TZ", "UTC");
         let profile_lock = if executable.is_headless() {
             command.args(HEADLESS_ARGUMENTS);
@@ -163,7 +160,6 @@ impl Chrome {
             log,
         });
 
-        // Chrome outlives each test's runtime, so read its messages on a thread...
         let reader = Arc::clone(&chrome);
         std::thread::Builder::new()
             .name(format!("chrome-{slot}"))
@@ -172,7 +168,6 @@ impl Chrome {
                 drop(profile_lock);
             })?;
 
-        // Pause each new tab and worker, so its visit hears everything that it does, and can disconnect it first...
         chrome.notify(
             None,
             "Target.setAutoAttach",
@@ -433,7 +428,6 @@ impl Chrome {
         }
         drop(connection);
 
-        // A page's own worker follows it offline only when the worker's network is enabled...
         for method in ["Runtime.enable", "Network.enable", "Runtime.runIfWaitingForDebugger"] {
             self.notify(Some(session), method, &json!({}));
         }
@@ -481,7 +475,6 @@ impl Chrome {
     }
 }
 
-/// Run Chrome with its commands on descriptor 3 and its messages on descriptor 4.
 #[cfg(unix)]
 const RUN: &str = r#"exec "$@" 3<&0 4>&1 </dev/null >/dev/null 2>"$0""#;
 
@@ -564,7 +557,6 @@ fn new_profile(directory: &Path, slot: usize) -> std::io::Result<(PathBuf, File)
             continue;
         }
 
-        // Another test process can release the slot but keep Chrome running between tests...
         match File::open(entry.path().join("laravel.lock")) {
             Ok(lock) if lock.try_lock().is_ok() => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

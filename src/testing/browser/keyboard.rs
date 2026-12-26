@@ -175,7 +175,6 @@ impl Key {
         if kind == "keyDown" {
             match self.text(modifiers) {
                 Some(text) => event["text"] = text.into(),
-                // Chrome opens a context menu only for the raw event of a key such as `ContextMenu`...
                 None => event["type"] = "rawKeyDown".into(),
             }
             if cfg!(target_os = "macos")
@@ -236,7 +235,6 @@ pub(super) fn press(key: &str, mut held: u8) -> Result<Vec<(&'static str, Value)
 
     match Key::find(rest, modifiers & SHIFT != 0) {
         Some(pressed) => keys.push(pressed),
-        // No key of a US keyboard types a character such as `é`, so its events have no code...
         None if keys.is_empty() && rest.chars().count() == 1 => keys.push(Key {
             name: rest.to_owned(),
             code: String::new(),

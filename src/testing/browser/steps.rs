@@ -34,7 +34,6 @@ const ARGUMENT_LIMIT: usize = 60;
 #[derive(Debug)]
 #[must_use = "steps do nothing unless awaited"]
 pub struct Steps<T> {
-    // This drops before `unrun`, so the panic names a visit that never ran instead of its first step...
     on: T,
     steps: Vec<Step>,
     unrun: Unrun,

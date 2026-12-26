@@ -90,7 +90,6 @@ impl PendingPage {
             .application
             .encrypter()
             .unwrap_or_else(|error| panic!("`acting_as` signs the user's session with `APP_KEY`: {error}"));
-        // Match the session format that `Auth::login` stores...
         let password = user.auth_password().map_or("", |hash| hash.as_str()).as_bytes();
         let two_factor = match user.two_factor() {
             Some(credentials) => credentials.identity(),
@@ -241,7 +240,6 @@ impl PendingPage {
     /// Panics when `timezone` isn't the name of a time zone.
     #[track_caller]
     pub fn timezone(mut self, timezone: &str) -> Self {
-        // Chrome keeps the old time zone when it doesn't know the name, without an error...
         let known = jiff::tz::TimeZone::get(timezone)
             .unwrap_or_else(|_| panic!("`{timezone}` isn't a valid time zone, such as `Asia/Tokyo`"));
         self.timezone = known.iana_name().map(str::to_owned);
@@ -280,7 +278,6 @@ impl PendingPage {
             emulation.push(("Emulation.setLocaleOverride", json!({ "locale": locale })));
         }
         if self.locale.is_some() || self.user_agent.is_some() {
-            // Chrome keeps its own user agent when this one is empty...
             let mut agent = json!({ "userAgent": self.user_agent.as_deref().unwrap_or_default() });
             if let Some(locale) = &self.locale {
                 agent["acceptLanguage"] = locale.as_str().into();
@@ -340,7 +337,6 @@ impl PendingPage {
     }
 }
 
-/// Return what turning off two-factor authentication leaves at the start of the user's remember token.
 fn generation<U: crate::auth::Authenticatable>(user: &U) -> Option<&str> {
     let (generation, _) = user.remember_token()?.split_once(':')?;
 
@@ -351,7 +347,6 @@ fn cookie_domain(session_domain: &str, url: &str) -> Option<String> {
     let domain = session_domain.trim_start_matches('.').to_ascii_lowercase();
     let url = Url::parse(url).ok()?;
 
-    // Chrome shares the cookie with subdomains only when its domain starts with a dot...
     is_within(url.domain()?, &domain).then(|| format!(".{domain}"))
 }
 

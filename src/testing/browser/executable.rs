@@ -89,7 +89,6 @@ impl Product {
             .map(PathBuf::from)
     }
 
-    /// Find the newest install, in `<platform>-<version>/<id>-<platform>/`.
     fn installed(self) -> Option<PathBuf> {
         let binary = if cfg!(target_os = "macos") && self == Self::Chrome {
             "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing".to_owned()
